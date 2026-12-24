@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session
 
 from .config import DATABASE_URL
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# Explicit budget against max_connections=100 (review §5): up to 20 per API process, the worker's system engine keeps
+# SQLAlchemy's default 5+10, Keycloak and migrations take the rest. A request waits at most 10 s for a connection.
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=10, max_overflow=10, pool_timeout=10)
 
 
 @contextmanager

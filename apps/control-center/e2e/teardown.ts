@@ -6,5 +6,5 @@ export default function teardown() {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('unexpected user id')
   execFileSync('bash', ['-c', `set -a && . ../../.env && set +a && uv run python tests/e2e_session.py delete ${id}`],
     { cwd: '../api-server', stdio: 'inherit' })
-  rmSync('e2e/.auth.json', { force: true }); rmSync('e2e/.user', { force: true })
+  rmSync('e2e/.auth.json', { force: true }); rmSync('e2e/.user', { force: true }); rmSync('e2e/.tenant', { force: true })
 }

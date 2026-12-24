@@ -26,5 +26,6 @@ dist-ssr
 # Playwright
 e2e/.auth.json
 e2e/.user
+e2e/.tenant
 test-results
 playwright-report

@@ -13,4 +13,5 @@ export default function setup() {
     origins: [{ origin: base.origin, localStorage: [{ name: 'udcp.tutorial.v2', value: 'done' }] }],
   }))
   writeFileSync('e2e/.user', s.user_id)
+  writeFileSync('e2e/.tenant', s.tenant_id)
 }

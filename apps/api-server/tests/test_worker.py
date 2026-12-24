@@ -106,6 +106,24 @@ def test_reaper_recovers_expired_leases(tenant, kind):
     assert history(retry)[-1] == ("RETRYING", "RECOVERY.LEASE_EXPIRED") and row(retry)["lease_owner"] is None
 
 
+def test_deadline_times_out_running_jobs(tenant, kind):
+    worker.HANDLERS[kind] = lambda j: None
+    retry, done = job(tenant, kind, max_attempts=2), job(tenant, kind, max_attempts=1)
+    claimed = [worker.claim(), worker.claim()]
+    assert all(row(j.id)["deadline_at"] is not None for j in claimed)
+    with system_engine().begin() as s:  # both handlers hang past their deadline while the heartbeat keeps the lease
+        versions = {j.id: worker._move(s, j.id, "RUNNING", j.version, "run.started") for j in claimed}
+        s.execute(text("update platform.jobs set deadline_at = now() - interval '1 second' where id = any(:ids)"),
+                  {"ids": [retry, done]})
+    assert worker.time_out() >= 2
+    assert (row(retry)["state"], row(done)["state"]) == ("RETRYING", "FAILED")
+    assert history(retry)[-2:] == [("TIMEOUT", "TIMEOUT.JOB_DEADLINE"), ("RETRYING", "TIMEOUT.JOB_DEADLINE")]
+    assert row(retry)["result"] == {"error_code": "TIMEOUT.JOB_DEADLINE"} and row(retry)["lease_owner"] is None
+    with pytest.raises(UdcpError) as e, system_engine().begin() as s:  # the hung handler finishing late is fenced off
+        worker._move(s, retry, "COMPLETED", versions[retry], "run.completed")
+    assert e.value.code == "CONFLICT.STATE_CHANGED"
+
+
 def test_concurrent_claims_never_take_the_same_job(tenant, kind):
     worker.HANDLERS[kind] = lambda j: None
     ids = {job(tenant, kind) for _ in range(6)}

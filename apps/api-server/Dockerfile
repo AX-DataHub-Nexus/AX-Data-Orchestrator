@@ -1,6 +1,6 @@
 # API and worker image (ADR-0012 §3). Build context: the repo root (migrations live in database/).
 #   docker build -f apps/api-server/Dockerfile -t udcp-api .
-FROM python:3.13-slim
+FROM python:3.13.18-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 RUN pip install --no-cache-dir uv && useradd --create-home --uid 10001 udcp
 WORKDIR /srv/apps/api-server

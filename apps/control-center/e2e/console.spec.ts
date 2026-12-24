@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 // Real console, real API, real session: no mocks. Each test leaves its objects in the throwaway workspace.
 
@@ -52,4 +53,25 @@ test('public status page reports every part', async ({ page }) => {
   await page.goto('/status')
   await expect(page.getByRole('status')).toHaveText('모든 서비스가 정상이에요.')
   await expect(page.getByText('정상', { exact: true })).toHaveCount(5)
+})
+
+test('a Postgres table imports as a dataset', async ({ page }) => {
+  // the local DB itself, read as the read-only role; run with .env sourced and UDCP_EGRESS_ALLOWLIST=127.0.0.1:$PG_PORT on the API
+  test.skip(!process.env.PG_READER_PASSWORD || !process.env.PG_PORT, 'SKIPPED: PG_READER_PASSWORD/PG_PORT not in the environment')
+  const r = await page.request.post('/api/v1/connections', {
+    headers: { 'X-CSRF': '1', 'X-Tenant-Id': readFileSync('e2e/.tenant', 'utf8').trim() },
+    data: { preset: 'postgresql', name: 'E2E Postgres', config: { host: '127.0.0.1', port: Number(process.env.PG_PORT), database: 'udcp', sslmode: 'disable' },
+      secret: { username: 'udcp_reader', password: process.env.PG_READER_PASSWORD } } })
+  expect(r.ok()).toBeTruthy()
+  await page.goto('/app/data')
+  await page.getByRole('button', { name: /E2E Postgres/ }).click()
+  await page.getByRole('button', { name: '새로 읽기' }).click()
+  await page.getByRole('button', { name: /demo_sales/ }).first().click()
+  await page.getByRole('button', { name: '데이터셋으로 가져오기' }).click()
+  await expect(page.getByText('가져오기를 시작했어요')).toBeVisible()
+  await expect(async () => {
+    await page.reload()
+    await page.getByRole('tab', { name: /가져온 데이터/ }).click()
+    await expect(page.getByText(/SQL 조회 · \d+행/)).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 25_000 })
 })

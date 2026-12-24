@@ -66,19 +66,21 @@ dev-credits:    ## top every workspace up to 10,000 credits (development DB only
 	cd apps/api-server && set -a && . ../../.env && set +a && PYTHONPATH=. uv run python ../../scripts/dev-credits.py
 
 e2e:            ## console E2E (Playwright) against the running stack: make api, make worker, npm run dev; cleans up after
-	cd apps/control-center && npx playwright test; status=$$?; $(MAKE) --no-print-directory -C $(CURDIR) test-clean; exit $$status
+	@# Playwright gets only PG_PORT and PG_READER_PASSWORD from .env, not every secret
+	cd apps/control-center && PG_PORT=$$(. ../../.env && echo $$PG_PORT) PG_READER_PASSWORD=$$(. ../../.env && echo $$PG_READER_PASSWORD) npx playwright test; status=$$?; $(MAKE) --no-print-directory -C $(CURDIR) test-clean; exit $$status
 
 test-clean:     ## delete workspaces created by tests (development DB only)
 	@set -a && . ./.env && set +a && [ "$$APP_ENV" = development ] || { echo "test-clean: APP_ENV must be development"; exit 1; }
 	@$(COMPOSE) exec -T postgres sh -c 'psql -X -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < scripts/test-clean.sql && echo "test-clean: OK"
 
 ci:             ## everything CI checks, against the running local stack (make up first)
+	cd apps/api-server && uv run ruff check udcp tests && uv run lint-imports
 	$(MAKE) --no-print-directory migrate keycloak-sync verify test
 	cd apps/control-center && npm run build && npx oxlint
 
 types:          ## OpenAPI -> packages/types/api.ts (no server needed)
 	$(API) python -c "import json; from udcp.main import app; print(json.dumps(app.openapi(), indent=1))" > ../../packages/types/openapi.json
-	npx -y openapi-typescript@7 packages/types/openapi.json -o packages/types/api.ts
+	npx -y openapi-typescript@7.13.0 packages/types/openapi.json -o packages/types/api.ts
 
 ui:             ## Control Center dev server (proxies /api to make api)
 	cd apps/control-center && npm run dev

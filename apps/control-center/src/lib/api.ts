@@ -95,7 +95,7 @@ export type Research = {
 }
 export type Suggestion = { level: 'info' | 'warn'; code: string; message: string; field: string | null }
 export type DatasetSummary = {
-  id: string; name: string; connection_id: string; brief_id: string | null; source: { path: string; records_path: string }
+  id: string; name: string; connection_id: string; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string }
   created_at: string; version_id: string | null; row_count: number | null; version_at: string | null
   job_state: string | null; job_error: string | null; job_error_message: string | null; warnings: number
   sync_every_hours: 1 | 6 | 24 | null; next_sync_at: string | null

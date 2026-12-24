@@ -18,10 +18,23 @@ dependencies = [
   "redis>=8.2.1",
   "paramiko>=5.1.0",
   "oracledb>=26.2.0",
+  "opentelemetry-sdk>=1.46.2",
+  "opentelemetry-exporter-otlp-proto-http>=1.46.2",
+  "opentelemetry-instrumentation-fastapi>=0.67b2",
+  "opentelemetry-instrumentation-sqlalchemy>=0.67b2",
+  "opentelemetry-instrumentation-httpx>=0.67b2",
+  "opentelemetry-instrumentation-logging>=0.67b2",
+  "greenlet>=3.5.6",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "httpx>=0.27", "hypothesis>=6"]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "hypothesis>=6",
+    "import-linter>=2.18",
+    "ruff>=0.17.8",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -29,3 +42,32 @@ pythonpath = [".", "tests"]
 
 [tool.uv]
 package = false
+
+# ADR-0003 module boundaries, checked by `make ci` (lint-imports)
+[tool.importlinter]
+root_package = "udcp"
+
+[[tool.importlinter.contracts]]
+name = "API process never loads the udcp_system role (AGENTS.md: tenant creation and cross-tenant work stay out of the API)"
+type = "forbidden"
+source_modules = ["udcp.main"]
+forbidden_modules = ["udcp.provisioning"]
+
+[[tool.importlinter.contracts]]
+name = "Core modules do not depend on features or entry points"
+type = "forbidden"
+source_modules = ["udcp.config", "udcp.errors", "udcp.redact", "udcp.db", "udcp.egress", "udcp.vault",
+  "udcp.state_machine", "udcp.ratelimit", "udcp.presets", "udcp.mail", "udcp.provisioning", "udcp.profile",
+  "udcp.sample", "udcp.storage", "udcp.s3probe", "udcp.dbprobe", "udcp.sshtunnel", "udcp.oracleprobe",
+  "udcp.mongoprobe", "udcp.mssqlprobe", "udcp.metrics", "udcp.tracing"]
+forbidden_modules = ["udcp.main", "udcp.worker", "udcp.rekey", "udcp.assistant", "udcp.pipelines", "udcp.tuning",
+  "udcp.research", "udcp.browse", "udcp.connections", "udcp.datasets", "udcp.billing", "udcp.members",
+  "udcp.apitokens", "udcp.webhooks", "udcp.tenants", "udcp.directory", "udcp.notify", "udcp.audit", "udcp.auth",
+  "udcp.session"]
+
+# Bug-finding rules only (pyflakes + syntax); style is left to review. `make ci` runs it.
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "E9"]

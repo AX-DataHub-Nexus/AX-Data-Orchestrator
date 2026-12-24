@@ -226,3 +226,37 @@ def test_example_data_runs_the_whole_flow_without_any_outside_call(ws):
     assert rows["total"] == 200 and rows["rows"][0]["order_id"] == "O0001"
     bad = client.post("/api/v1/datasets", headers=h(owner, tid), json={"connection_id": c["id"], "name": "x", "path": "/nope"}).json()
     assert drain(bad["job_id"])["state"] == "FAILED"
+
+
+def test_a_database_query_becomes_a_dataset_with_whole_values(ws, monkeypatch):
+    import test_db_connections as pgt
+    if not pgt.READER:
+        pytest.skip("SKIPPED: PG_READER_PASSWORD not set (make env)")
+    monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", f"127.0.0.1:{pgt.PORT}")
+    owner, tid = ws()
+    cid = pgt.pg(owner, tid, pgt.READER)["id"]
+    sql = "select * from (values (1, repeat('y', 300), date '2026-01-02'), (2, 'b', null)) as t(id, note, day)"
+    d = client.post("/api/v1/datasets", headers=h(owner, tid), json={"connection_id": cid, "name": "q", "sql": sql})
+    assert d.status_code == 201, d.text
+    job = drain(d.json()["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 2 and job["result"]["truncated"] is False
+    rows = client.get(f"/api/v1/datasets/{d.json()['id']}/rows?limit=5", headers=h(owner, tid)).json()["rows"]
+    assert rows[0] == {"id": 1, "note": "y" * 300, "day": "2026-01-02"} and rows[1]["day"] is None  # not cut to 200
+    with system_engine().begin() as s:
+        raw_key = s.execute(text("select raw_key from platform.dataset_versions where dataset_id = :d"),
+                            {"d": d.json()["id"]}).scalar_one()
+    assert json.loads(storage.get(raw_key))["sql"] == sql  # RAW says what was read
+
+    no_sql = client.post("/api/v1/datasets", headers=h(owner, tid), json={"connection_id": cid, "name": "x", "path": "/a"})
+    assert no_sql.status_code == 422  # VAL.INVALID_INPUT: a database dataset is a query, not a path
+    write = client.post("/api/v1/datasets", headers=h(owner, tid),
+                        json={"connection_id": cid, "name": "w", "sql": "delete from platform.jobs"}).json()
+    job = drain(write["job_id"])  # the read-only guard refuses it at ingest
+    assert job["state"] == "FAILED" and job["result"]["error_code"] == "VAL.INVALID_INPUT"
+
+    import udcp.datasets as dsm  # a wide result stops while reading, before it sits whole in worker memory
+    monkeypatch.setattr(dsm, "MAX_RAW", 1000)
+    wide = client.post("/api/v1/datasets", headers=h(owner, tid), json={
+        "connection_id": cid, "name": "wide", "sql": "select repeat('x', 400) from generate_series(1, 100)"}).json()
+    job = drain(wide["job_id"])
+    assert job["state"] == "FAILED" and job["result"]["error_code"] == "VAL.INVALID_INPUT"

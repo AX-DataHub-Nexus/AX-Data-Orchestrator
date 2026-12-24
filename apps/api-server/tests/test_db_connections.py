@@ -117,10 +117,10 @@ def _mysql_up() -> bool:
 needs_mysql = pytest.mark.skipif(not _mysql_up(), reason="SKIPPED: MySQL fixture not running (make fixtures)")
 
 
-def _mysql_session(user, password, sql=None):
+def _mysql_session(login, password, sql=None):
     """Test-side helper (not product code): log in over TLS without verifying the fixture's self-signed cert."""
     import pymysql
-    c = pymysql.connect(host="127.0.0.1", port=MY_PORT, user=user, password=password,
+    c = pymysql.connect(host="127.0.0.1", port=MY_PORT, user=login, password=password,
                         ssl={"check_hostname": False, "verify_mode": False})
     with c:
         if sql:

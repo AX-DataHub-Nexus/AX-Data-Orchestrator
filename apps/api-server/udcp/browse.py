@@ -423,13 +423,13 @@ QUERY_KINDS = {"postgres"}  # shortcut: Postgres family only; MySQL and others o
 _QUERY_START = re.compile(r"^\s*(select|with|table|values|explain|show)\b", re.I)
 
 
-def _cell(v):
+def _cell(v, full: bool = False):
     if v is None or isinstance(v, (bool, int, float)):
         return v
     if isinstance(v, (bytes, bytearray, memoryview)):
         return f"<binary {len(v)} bytes>"
     s = v.isoformat() if hasattr(v, "isoformat") else str(v)
-    return s if len(s) <= QUERY_CELL else s[:QUERY_CELL] + "…"
+    return s if full or len(s) <= QUERY_CELL else s[:QUERY_CELL] + "…"
 
 
 def _kind_of(v) -> str | None:
@@ -442,11 +442,14 @@ def _kind_of(v) -> str | None:
     return "date" if hasattr(v, "isoformat") else "string" if v is not None else None
 
 
-def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_ROWS) -> dict:
+def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_ROWS, full: bool = False,
+                   max_bytes: int | None = None) -> dict:
     """One read-only statement on a Postgres-family connection, for the agent. Read-only in layers: it must start like
     a query; the session is default_transaction_read_only with a 5 s statement_timeout (dbprobe.probe); stream() uses
     the extended protocol, which rejects a second statement; at most QUERY_ROWS rows are read before the connection
     closes. The login's own grants stay the last word: the guide asks for a read-only account.
+    full keeps whole values (dataset ingest); the agent gets QUERY_CELL characters per value. max_bytes stops reading
+    once the values read so far pass it (rough size), so a wide result never sits whole in worker memory.
     -> {columns, rows, fields (for masking), truncated}"""
     if PRESETS[conn["preset"]].get("kind") not in QUERY_KINDS:
         raise UdcpError("VAL.INVALID_INPUT", "query not supported for this connection kind")
@@ -454,10 +457,14 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
         raise UdcpError("VAL.INVALID_INPUT", "only one read-only query (select, with, explain, show)")
 
     def run(c):
-        cur, rows = c.cursor(), []
+        cur, rows, size = c.cursor(), [], 0
         for r in cur.stream(sql):
             if len(rows) == max_rows:
                 return [d.name for d in cur.description], rows, True
+            if max_bytes:
+                size += sum(len(v) if isinstance(v, (str, bytes)) else 16 for v in r)
+                if size >= max_bytes:
+                    raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; select fewer columns or rows")
             rows.append(r)
         return [d.name for d in cur.description or []], rows, False
     try:
@@ -477,7 +484,7 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
                        "format": "date" if all(_kind_of(v) == "date" for v in vals) and vals else None,
                        "distinct": len({str(v) for v in vals}), "pii": pii_column(name),
                        "distinct_capped": len(raw) < 10})  # too few rows to call a text column a category
-    rows = [{name: _cell(r[i]) for i, name in enumerate(cols)} for r in raw]
+    rows = [{name: _cell(r[i], full) for i, name in enumerate(cols)} for r in raw]
     return {"columns": cols, "rows": rows, "fields": fields, "truncated": truncated}
 
 

@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .config import APP_ENV, EGRESS_IPS
-from . import metrics, ratelimit, storage
+from . import metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
 from .redact import install as install_redaction
@@ -55,7 +55,8 @@ TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
 @app.middleware("http")
 async def trace_id(request: Request, call_next):
     m = TRACEPARENT.match(request.headers.get("traceparent", ""))
-    request.state.trace_id = m.group(1) if m else uuid.uuid4().hex
+    # with tracing on, the trace id is the request span's (Tempo), already continuing an incoming traceparent
+    request.state.trace_id = tracing.current_trace_id() or (m.group(1) if m else uuid.uuid4().hex)
     try:
         response = await call_next(request)
     except Exception:  # the catch-all 500 handler answers outside this middleware
@@ -64,6 +65,9 @@ async def trace_id(request: Request, call_next):
     metrics.count(response.status_code)
     response.headers["X-Trace-Id"] = request.state.trace_id
     return response
+
+
+tracing.setup("udcp-api", app, engine)  # after the middleware above, so the request span wraps it
 
 
 def problem(request: Request, err: UdcpError) -> JSONResponse:

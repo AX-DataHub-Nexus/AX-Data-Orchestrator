@@ -22,14 +22,17 @@ from typing import Callable
 
 from sqlalchemy import text
 
-from . import datasets, directory, metrics, notify, ratelimit, storage, vault
+from . import datasets, directory, metrics, notify, ratelimit, storage, tracing, vault
 from .audit import record
 from .errors import UdcpError
 from .provisioning import system_engine
+from .redact import install as install_redaction
 from .state_machine import transition
 
 log = logging.getLogger("udcp.worker")
 LEASE, HEARTBEAT, SWEEP_EVERY, IDLE = 60, 20, 30, 1.0
+# shortcut: one per-attempt run limit for every kind; give HANDLERS their own limits when a kind needs longer
+DEADLINE = 15 * 60
 ME = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 FENCE = "and lease_owner = :me and lease_until > now()"
 # kind -> handler(job) -> result dict. Use tenant_session(job.tenant_id) for tenant data; the payload is untrusted. Raise UdcpError for a known failure; its catalog entry decides retry.
@@ -45,6 +48,7 @@ class Job:
     attempt: int
     max_attempts: int
     version: int
+    trace_id: str | None = None  # of the request that queued it
 
 
 def _move(s, jid, to: str, version: int, reason: str, *, fenced: bool = True) -> int:
@@ -58,7 +62,7 @@ def claim(kinds=None) -> Job | None:
     if not kinds:
         return None
     with system_engine().begin() as s:
-        r = s.execute(text("""select id, tenant_id, kind, payload, attempt, max_attempts, row_version from platform.jobs
+        r = s.execute(text("""select id, tenant_id, kind, payload, attempt, max_attempts, row_version, trace_id from platform.jobs
             where state = 'QUEUED' and next_attempt_at <= now() and not quarantined and kind = any(:k)
               and tenant_id in (select id from platform.tenants where state = 'ACTIVE')
             order by priority, next_attempt_at for update skip locked limit 1"""), {"k": kinds}).one_or_none()
@@ -66,8 +70,9 @@ def claim(kinds=None) -> Job | None:
             return None
         v = _move(s, r.id, "INITIALIZING", r.row_version, "dispatch.claimed", fenced=False)
         s.execute(text("update platform.jobs set lease_owner = :me, lease_until = now() + make_interval(secs => :l), "
-                       "heartbeat_at = now(), attempt = attempt + 1 where id = :id"), {"me": ME, "l": LEASE, "id": r.id})
-        return Job(r.id, r.tenant_id, r.kind, r.payload, r.attempt + 1, r.max_attempts, v)
+                       "heartbeat_at = now(), attempt = attempt + 1, deadline_at = now() + make_interval(secs => :d) "
+                       "where id = :id"), {"me": ME, "l": LEASE, "d": DEADLINE, "id": r.id})
+        return Job(r.id, r.tenant_id, r.kind, r.payload, r.attempt + 1, r.max_attempts, v, r.trace_id)
 
 
 def _heartbeat(jid, stop: threading.Event) -> None:
@@ -158,6 +163,23 @@ def reap() -> int:
     return _each("reap", """select id, row_version, attempt, max_attempts from platform.jobs
         where state in ('INITIALIZING', 'RUNNING') and lease_until < now() and id <> all(cast(:bad as uuid[]))
         order by lease_until for update skip locked limit 1""", _reap_one)
+
+
+def _time_out_one(s, r) -> None:
+    # Unfenced like the reaper: the worker still running it loses its fenced result write (LEASE_LOST).
+    v = _move(s, r.id, "TIMEOUT", r.row_version, "TIMEOUT.JOB_DEADLINE", fenced=False)
+    to = "RETRYING" if r.attempt < r.max_attempts else "FAILED"
+    _move(s, r.id, to, v, "TIMEOUT.JOB_DEADLINE", fenced=False)
+    s.execute(text("""update platform.jobs set lease_owner = null, lease_until = null,
+        result = '{"error_code": "TIMEOUT.JOB_DEADLINE"}', next_attempt_at = now() + make_interval(secs => :b)
+        where id = :id"""), {"b": _backoff(r.attempt), "id": r.id})
+
+
+def time_out() -> int:
+    """RUNNING jobs past their deadline -> TIMEOUT -> RETRYING, or FAILED when no attempts are left (04 §2.4)."""
+    return _each("time_out", """select id, row_version, attempt, max_attempts from platform.jobs
+        where state = 'RUNNING' and deadline_at < now() and id <> all(cast(:bad as uuid[]))
+        order by deadline_at for update skip locked limit 1""", _time_out_one)
 
 
 def promote() -> int:
@@ -279,7 +301,7 @@ def alive() -> int:
 
 
 def sweep() -> None:
-    for task in (alive, reap, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_audit, directory.sweep_deleted, notify.relay, notify.warn_expiring):
+    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_audit, directory.sweep_deleted, notify.relay, notify.warn_expiring):
         try:
             if done := task():
                 log.info("%s: %d", task.__name__, done)
@@ -288,6 +310,7 @@ def sweep() -> None:
 
 
 def main() -> None:
+    install_redaction()  # same log redaction as the API, before the first record
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     vault.check_environment()  # same boot check as the API (review M3)
     stopping = threading.Event()
@@ -302,13 +325,15 @@ def main() -> None:
                 return
     threading.Thread(target=sweeper, daemon=True).start()
     metrics.start("udcp-worker", metrics.worker)
+    tracing.setup("udcp-worker")
     while not stopping.is_set():
         try:
             job = claim()
             if job is None:
                 stopping.wait(IDLE)
                 continue
-            log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+            with tracing.job_span(f"job {job.kind}", job.trace_id):
+                log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
         except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
             log.exception("worker loop error")
             stopping.wait(5)

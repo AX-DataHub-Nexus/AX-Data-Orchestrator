@@ -9,7 +9,7 @@ x-restart: &restart
 services:
   postgres:
     <<: *restart
-    image: postgres:17
+    image: postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
     profiles: [core]
     environment:
       POSTGRES_USER: ${PG_ADMIN_USER}
@@ -22,7 +22,8 @@ services:
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       TZ: UTC
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10",
-              "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=1000"]
+              "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=1000",
+              "-c", "log_parameter_max_length=0"]  # slow-query log without bound values (review M6)
     ports: ["127.0.0.1:${PG_PORT}:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -35,7 +36,7 @@ services:
     deploy: {resources: {limits: {memory: 2g}}}
 
   mysql-fixture:  # a source DB for connection tests only, not a platform engine (outside ADR-0005's scope)
-    image: mysql:8.4
+    image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
     profiles: [fixtures]
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_FIXTURE_ROOT_PASSWORD}
@@ -52,7 +53,7 @@ services:
     deploy: {resources: {limits: {memory: 1g}}}
 
   clickhouse-fixture:  # a source DB for connection tests only, not a platform engine (outside ADR-0005's scope)
-    image: clickhouse/clickhouse-server:25.8
+    image: clickhouse/clickhouse-server:25.8@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
     profiles: [fixtures]
     environment:
       CLICKHOUSE_DB: fixture
@@ -70,7 +71,7 @@ services:
     deploy: {resources: {limits: {memory: 1g}}}
 
   mongo-fixture:  # a source DB for connection tests only, not a platform engine (outside ADR-0005's scope)
-    image: mongo:8.0
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
     profiles: [fixtures]
     environment:
       MONGO_INITDB_ROOT_USERNAME: udcp_fixture
@@ -85,7 +86,7 @@ services:
     deploy: {resources: {limits: {memory: 1g}}}
 
   mssql-fixture:  # a source DB for connection tests only (Developer edition: dev/test use under Microsoft's EULA)
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
     profiles: [fixtures]
     environment:
       ACCEPT_EULA: "Y"
@@ -101,7 +102,7 @@ services:
     deploy: {resources: {limits: {memory: 2g}}}
 
   es-fixture:  # a source for connection tests only: security on (basic + API keys), HTTP without TLS on loopback
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.3
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.3@sha256:0768db3277f2e60f57fdefdb225ee0be786b5d682feeb1ff162478b95ae13d4c
     profiles: [fixtures]
     environment:
       discovery.type: single-node
@@ -119,7 +120,7 @@ services:
     deploy: {resources: {limits: {memory: 1500m}}}
 
   oracle-fixture:  # a source DB for connection tests only (Oracle Database Free, official image, lite variant)
-    image: container-registry.oracle.com/database/free:latest-lite
+    image: container-registry.oracle.com/database/free:latest-lite@sha256:0d714311690f0481b49819ff6f35f756441ca165ad3d757c90a8e351fbf567da
     profiles: [fixtures]
     environment:
       ORACLE_PWD: ${ORACLE_FIXTURE_PASSWORD}
@@ -133,7 +134,7 @@ services:
     deploy: {resources: {limits: {memory: 2g}}}
 
   openbao-fixture:  # Transit KEK server to verify the vault adapter for real (dev mode: in-memory, loopback only)
-    image: openbao/openbao:2.7.4
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
     profiles: [fixtures]
     command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
     environment:
@@ -149,7 +150,7 @@ services:
 
   keycloak:
     <<: *restart
-    image: quay.io/keycloak/keycloak:26.8.3
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     profiles: [core]
     # start-dev: HTTP on loopback only. Production uses `start` with TLS, a fixed hostname and its own realm export.
     command: ["start-dev", "--import-realm"]
@@ -179,7 +180,7 @@ services:
 
   mailpit:
     <<: *restart
-    image: axllent/mailpit:v1.35.1
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     profiles: [core]
     # dev SMTP sink: sign-up verification and password-reset mail land here, never on the internet
     ports: ["127.0.0.1:${MAILPIT_PORT}:8025", "127.0.0.1:${MAILPIT_SMTP_PORT}:1025"]
@@ -187,7 +188,7 @@ services:
 
   valkey:
     <<: *restart
-    image: valkey/valkey:8
+    image: valkey/valkey:8.1.13@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
     profiles: [core]
     environment:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD}
@@ -204,7 +205,7 @@ services:
   # S3-compatible object storage for local dev (Apache-2.0). Production: AWS S3 / Ceph RGW. See ADR-0004.
   s3:
     <<: *restart
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     profiles: [core]
     command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json",
               "-master.volumeSizeLimitMB=1024"]
@@ -222,7 +223,7 @@ services:
   # ---------- observability ----------
   otel-collector:
     <<: *restart
-    image: otel/opentelemetry-collector-contrib:latest
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     profiles: [observability]
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes: [../monitoring/otel-collector.yaml:/etc/otelcol/config.yaml:ro]
@@ -231,7 +232,7 @@ services:
 
   prometheus:
     <<: *restart
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     profiles: [observability]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--web.enable-remote-write-receiver",
               "--storage.tsdb.retention.time=15d"]
@@ -242,14 +243,14 @@ services:
 
   loki:
     <<: *restart
-    image: grafana/loki:latest
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
     profiles: [observability]
     ports: ["127.0.0.1:${LOKI_PORT}:3100"]
     volumes: [lokidata:/loki]
 
   tempo:
     <<: *restart
-    image: grafana/tempo:latest
+    image: grafana/tempo:3.0.0@sha256:1ce31d6d7ffab62189685e8c47881d4a561c5d38bd0dbd66e40ca83cef07923d
     profiles: [observability]
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
@@ -258,7 +259,7 @@ services:
 
   grafana:
     <<: *restart
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     profiles: [observability]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}

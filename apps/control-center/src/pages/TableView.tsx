@@ -18,6 +18,7 @@ function locate(cat: Catalog, full: string) {
 
 // Plain-language meaning of a column from its name and type (a guess, labelled as such in the UI).
 const short = (t: string) => t.slice(t.lastIndexOf('.') + 1)
+const quote = (n: string) => `"${n.replaceAll('"', '""')}"`  // a Postgres identifier, as text
 const WORDS: [RegExp, string][] = [
   [/^(e_?mail)$|email/, '이메일 주소예요.'], [/phone|mobile|tel/, '전화번호예요.'],
   [/password|passwd|pw_hash/, '비밀번호를 알아볼 수 없게 바꿔 저장한 값이에요.'],
@@ -66,8 +67,23 @@ function meaning(name: string, type: string, isPk: boolean, ref?: [string, strin
   return ''
 }
 
-export function TableView({ cat, full, onNavigate, onClose }: { cat: Catalog; full: string | null; onNavigate: (full: string) => void; onClose: () => void }) {
+// tenant is given only to editors: they may import a Postgres table or view as a dataset (one read-only query).
+export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Catalog; full: string | null; tenant?: string; onNavigate: (full: string) => void; onClose: () => void }) {
   const hit = full ? locate(cat, full) : null
+  // remembered per table, so opening another table starts fresh without an effect
+  const [impAt, setImpAt] = useState<{ full: string | null; state: 'busy' | 'done' | 'idle'; error: unknown }>({ full: null, state: 'idle', error: null })
+  const imp = impAt.full === full ? impAt.state : 'idle'
+  const impErr = impAt.full === full ? impAt.error : null
+  const importable = !!tenant && cat.kind === 'postgres' && (hit?.item.type === 'table' || hit?.item.type === 'view')
+  const doImport = async () => {
+    if (!hit || !tenant) return
+    setImpAt({ full, state: 'busy', error: null })
+    try {
+      await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({
+        connection_id: cat.connection_id, name: hit.item.name.slice(0, 100), sql: `select * from ${quote(hit.group)}.${quote(hit.item.name)}` }) })
+      setImpAt({ full, state: 'done', error: null })
+    } catch (e) { setImpAt({ full, state: 'idle', error: e }) }
+  }
   const it: CatalogItem | undefined = hit?.item
   const pk = new Set(it?.pk ?? [])
   const fkTo = new Map<string, [string, string]>()  // column -> [referenced table, referenced column]
@@ -94,6 +110,18 @@ export function TableView({ cat, full, onNavigate, onClose }: { cat: Catalog; fu
               <p className="mt-1 text-[12px] text-sub">이름과 열로 추정했어요{it.purpose?.why ? ` · 근거: ${it.purpose.why}` : ''}{it.rows != null ? ` · 약 ${it.rows.toLocaleString()}행` : ''}</p>
             </div>
           </section>
+
+          {importable && (
+            <section aria-label="데이터셋으로 가져오기" className="grid gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" className={btn('primary', 'sm')} disabled={imp !== 'idle'} onClick={() => void doImport()}>
+                  {imp === 'busy' ? '가져오는 중…' : imp === 'done' ? '가져오기를 시작했어요' : '데이터셋으로 가져오기'}
+                </button>
+                <p className="text-[13px] text-sub" aria-live="polite">{imp === 'done' ? "'가져온 데이터' 탭에서 진행 상황을 볼 수 있어요." : '읽기만 해요. 앞에서부터 최대 1만 행을 가져와요.'}</p>
+              </div>
+              <ErrorBox error={impErr} />
+            </section>
+          )}
 
           {(parents.length > 0 || children.length > 0) && (
             <section aria-label="이어진 표" className="grid gap-1 rounded-2xl border border-grey-100 px-4 py-3 text-[14px] leading-relaxed text-body">

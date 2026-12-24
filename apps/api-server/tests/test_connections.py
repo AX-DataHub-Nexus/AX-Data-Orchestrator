@@ -347,7 +347,7 @@ def test_app_role_cannot_touch_key_material_or_state_directly(ws):
     from sqlalchemy.exc import DBAPIError
     from udcp.db import tenant_session
     owner, tid, base = ws
-    c = custom(owner, tid, base)
+    custom(owner, tid, base)
     for sql in ("update platform.secret_versions set ciphertext = null",
                 "delete from platform.secret_versions",
                 "delete from platform.connections",

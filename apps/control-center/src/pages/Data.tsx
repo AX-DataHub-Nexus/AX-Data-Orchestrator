@@ -260,7 +260,7 @@ function Browser({ tenant, edit, conns, presets }: { tenant: string; edit: boole
             {q && groups.length === 0 && <Empty icon="search" title={`'${q}'와 맞는 항목이 없어요`} body="다른 이름이나 일부 글자로 찾아보세요." />}
             {cat?.truncated && <p className="text-[13px] text-sub">항목이 많아 앞부분만 보여 드려요.</p>}
           </div>
-          {cat && <TableView cat={cat} full={view} onNavigate={setView} onClose={() => setView(null)} />}
+          {cat && <TableView cat={cat} full={view} tenant={edit ? tenant : undefined} onNavigate={setView} onClose={() => setView(null)} />}
           {['postgres', 'mysql'].includes(cat?.kind ?? '') && <TuningDialog tenant={tenant} connId={current.id} name={current.name} open={tuning} onClose={() => setTuning(false)} />}
         </section>
       )}
@@ -318,7 +318,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
                     onClick={() => setOpen(open === s.id ? null : s.id)}>
                     <span className="flex-1">
                       <span className="block text-[16px] font-semibold">{s.name}</span>
-                      <span className="block text-[13px] text-sub">GET {s.source.path} · {s.row_count != null ? `${s.row_count.toLocaleString()}행` : '데이터 없음'}{s.version_at ? ` · ${ago(s.version_at)}` : ''}</span>
+                      <span className="block text-[13px] text-sub">{s.source.sql ? 'SQL 조회' : `GET ${s.source.path}`} · {s.row_count != null ? `${s.row_count.toLocaleString()}행` : '데이터 없음'}{s.version_at ? ` · ${ago(s.version_at)}` : ''}</span>
                     </span>
                     {s.warnings > 0 && <Chip tone="warn">확인 {s.warnings}</Chip>}
                     <Chip tone={tone}>{label}</Chip>

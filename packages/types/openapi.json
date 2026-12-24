@@ -4678,8 +4678,21 @@
      "path": {
       "type": "string",
       "maxLength": 300,
-      "pattern": "^/[^\\s#]*$",
-      "title": "Path"
+      "pattern": "^(/[^\\s#]*)?$",
+      "title": "Path",
+      "default": ""
+     },
+     "sql": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 5000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sql"
      },
      "records_path": {
       "type": "string",
@@ -4704,8 +4717,7 @@
     "type": "object",
     "required": [
      "connection_id",
-     "name",
-     "path"
+     "name"
     ],
     "title": "DatasetIn"
    },

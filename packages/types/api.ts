@@ -1114,8 +1114,13 @@ export interface components {
             connection_id: string;
             /** Name */
             name: string;
-            /** Path */
+            /**
+             * Path
+             * @default
+             */
             path: string;
+            /** Sql */
+            sql?: string | null;
             /**
              * Records Path
              * @default

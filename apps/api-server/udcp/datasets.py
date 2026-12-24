@@ -4,7 +4,8 @@
   `dataset.ingest` job; the worker runs `ingest`, which lands the response byte for byte in RAW (immutable), parses
   the records, profiles every row and stores the suggestions with the version.
 - Ingest runs under tenant_session (udcp_app, RLS), never on the worker's cross-tenant role.
-- Only HTTP connections can be ingested yet. Databases wait for the read-only SQL guard (security S2).
+- HTTP connections are read with a GET path; Postgres-family connections with one read-only query through the same
+  guard the agent uses (browse.readonly_query: read-only session, one statement, 5 s timeout), up to DB_ROWS rows.
 """
 import csv
 import io
@@ -18,6 +19,7 @@ from sqlalchemy import text
 
 from . import egress, profile, sample, storage, vault
 from .audit import record, require_role
+from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
 from .connections import EDITORS, _request, classify
 from .db import tenant_session
@@ -27,6 +29,7 @@ from .presets import PRESETS
 router = APIRouter(prefix="/api/v1")
 MAX_RAW = 20 * 1024 * 1024
 PREVIEW_ROWS = 50
+DB_ROWS = 10_000  # rows one database ingest reads; more is reported as truncated
 
 
 class BriefIn(BaseModel):
@@ -38,7 +41,8 @@ class BriefIn(BaseModel):
 class DatasetIn(BaseModel):
     connection_id: uuid.UUID
     name: str = Field(min_length=1, max_length=100)
-    path: str = Field(max_length=300, pattern=r"^/[^\s#]*$")
+    path: str = Field(default="", max_length=300, pattern=r"^(/[^\s#]*)?$")  # HTTP connections
+    sql: str | None = Field(default=None, max_length=5000)  # database connections: one read-only query
     records_path: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9_.-]*$")
     brief_id: uuid.UUID | None = None
 
@@ -104,13 +108,22 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
                          {"c": body.connection_id}).one_or_none()
         if conn is None:
             raise UdcpError("VAL.NOT_FOUND", "connection not found")
-        if PRESETS[conn.preset].get("kind", "http") not in ("http", "sample") or PRESETS[conn.preset].get("method"):  # GraphQL/MCP: not a GET
-            raise UdcpError("VAL.INVALID_INPUT", "only API (HTTP) connections can be ingested yet")
+        preset = PRESETS[conn.preset]
+        if preset.get("kind") in QUERY_KINDS:
+            if not (body.sql or "").strip():
+                raise UdcpError("VAL.INVALID_INPUT", "a database dataset needs one read-only query")
+            source = {"sql": body.sql.strip()}
+        elif preset.get("kind", "http") in ("http", "sample") and not preset.get("method"):  # GraphQL/MCP: not a GET
+            if not body.path:
+                raise UdcpError("VAL.INVALID_INPUT", "an API dataset needs a GET path")
+            source = {"path": body.path, "records_path": body.records_path}
+        else:
+            raise UdcpError("VAL.INVALID_INPUT", "this connection kind cannot be ingested yet")
         brief_fields(s, body.brief_id)  # must exist in this tenant
         did = s.execute(text("""insert into platform.datasets (tenant_id, connection_id, brief_id, name, source, created_by)
             values (:t, :c, :b, :n, cast(:src as jsonb), :by) returning id"""),
             {"t": ctx.tenant_id, "c": body.connection_id, "b": body.brief_id, "n": body.name,
-             "src": json.dumps({"path": body.path, "records_path": body.records_path}), "by": ctx.principal.sub}).scalar_one()
+             "src": json.dumps(source), "by": ctx.principal.sub}).scalar_one()
         record(s, ctx.tenant_id, ctx.principal.sub, "dataset.created", "dataset", str(did), {"name": body.name}, trace)
         jid = _queue(s, ctx.tenant_id, ctx.principal.sub, did, trace)
     return {"id": did, "job_id": jid}
@@ -237,6 +250,30 @@ def export_csv(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant
 
 # ---- ingest (worker) ---------------------------------------------------------------------------------------------
 
+def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds) -> tuple[list[dict], object, bytes]:
+    """req is (url, headers) built by the caller, which drops the secret before any network call; None for sample."""
+    if req is None:  # built-in synthetic rows: no network
+        raw = sample.body(ds["source"]["path"])
+        if raw is None:
+            raise UdcpError("VAL.NOT_FOUND", "example data has /orders and /customers only")
+        reply = egress.Reply(200, raw, {})
+    else:
+        url, headers = req
+        try:
+            reply = egress.get(url, headers, max_body=MAX_RAW)
+        except Exception as e:  # classified to a catalog code; the message may carry hosts or IPs
+            raise UdcpError(classify(preset, None, b"", e)[1], type(e).__name__) from None
+        finally:
+            headers.clear()
+    state, code = classify(preset, reply.status, reply.body, None)
+    if state != "CONNECTED":
+        raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", f"HTTP {reply.status}")
+    if len(reply.body) >= MAX_RAW:
+        raise UdcpError("VAL.INVALID_INPUT", "response larger than 20 MB; narrow the request")
+    rows_, doc = profile.rows_from(reply.body, ds["source"].get("records_path") or None)
+    return rows_, doc, reply.body
+
+
 def ingest(job) -> dict:
     """dataset.ingest handler: GET the source, land RAW, parse, profile, store a version. Raises UdcpError."""
     did = uuid.UUID(str(job.payload.get("dataset_id")))
@@ -261,30 +298,24 @@ def ingest(job) -> dict:
                                   vault.aad(tid, conn["id"], v.version))
         wanted = brief_fields(s, ds["brief_id"])
     preset = PRESETS[conn["preset"]]
-    if preset.get("kind") == "sample":  # built-in synthetic rows: no network
-        del secret
-        raw = sample.body(ds["source"]["path"])
-        if raw is None:
-            raise UdcpError("VAL.NOT_FOUND", "example data has /orders and /customers only")
-        reply = egress.Reply(200, raw, {})
-    else:
-        url, headers = _request(conn, secret, ds["source"]["path"])
-        del secret
+    truncated = False
+    if "sql" in ds["source"]:  # database: rows come back already shaped; RAW keeps the query and the rows as read
         try:
-            reply = egress.get(url, headers, max_body=MAX_RAW)
-        except Exception as e:  # classified to a catalog code; the message may carry hosts or IPs
-            raise UdcpError(classify(preset, None, b"", e)[1], type(e).__name__) from None
+            out = readonly_query(conn, secret, ds["source"]["sql"], DB_ROWS, full=True, max_bytes=MAX_RAW)
         finally:
-            headers.clear()
-    state, code = classify(preset, reply.status, reply.body, None)
-    if state != "CONNECTED":
-        raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", f"HTTP {reply.status}")
-    if len(reply.body) >= MAX_RAW:
-        raise UdcpError("VAL.INVALID_INPUT", "response larger than 20 MB; narrow the request")
-    rows_, doc = profile.rows_from(reply.body, ds["source"].get("records_path") or None)
+            del secret
+        rows_, doc, truncated = out["rows"], None, out["truncated"]
+        body = json.dumps({"sql": ds["source"]["sql"], "columns": out["columns"], "rows": rows_, "truncated": truncated},
+                          ensure_ascii=False, default=str).encode()
+        if len(body) >= MAX_RAW:
+            raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; select fewer columns or rows")
+    else:
+        req = None if preset.get("kind") == "sample" else _request(conn, secret, ds["source"]["path"])
+        del secret
+        rows_, doc, body = _fetch_http(preset, req, ds)
     fields, prof, suggestions = profile.analyze(rows_, doc, wanted)
     version = uuid.uuid4()
-    raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", reply.body)
+    raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
     data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl",
                            "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode())
     with tenant_session(tid) as s:
@@ -295,4 +326,5 @@ def ingest(job) -> dict:
              "f": json.dumps(fields, ensure_ascii=False, default=str), "p": json.dumps(prof),
              "sg": json.dumps(suggestions, ensure_ascii=False)})
         record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
-    return {"version_id": str(version), "rows": len(rows_), "warnings": sum(x["level"] == "warn" for x in suggestions)}
+    return {"version_id": str(version), "rows": len(rows_), "truncated": truncated,
+            "warnings": sum(x["level"] == "warn" for x in suggestions)}

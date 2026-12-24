@@ -49,7 +49,7 @@ flowchart LR
 - **관측**: Grafana, Prometheus, Loki ready, OTLP 로그가 collector를 거쳐 **Loki에 실제 도착**(쿼리로 확인)
 
 ## 4. 남은 작업 (이 문서 범위)
-- [ ] 이미지 digest 고정(현재 `:latest`, `:17`, `:8` 태그)
+- [x] 이미지 digest 고정: compose·Dockerfile 모두 `버전태그@sha256:…`(2026-12-24). 올릴 때는 새 버전을 받아 `docker image inspect --format '{{index .RepoDigests 0}}'`로 digest를 바꾼다
 - [ ] 백업: pgBackRest 또는 WAL-G 컨테이너와 복구 리허설 스크립트(retry-recovery §6)
 - [ ] cdc 프로필: `apache/kafka`(KRaft), Debezium Connect, Apicurio
 - [ ] Airflow 3 프로필: LocalExecutor. 메타데이터 DB는 UDCP DB와 분리한다(별도 database)
