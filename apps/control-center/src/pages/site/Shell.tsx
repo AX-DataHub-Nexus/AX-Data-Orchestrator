@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { BRANDS } from '../../lib/brands'
 import { BrandMark, Icon, Wordmark, type IconName } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
 import { btn, Chip } from '../../lib/ui'
-import { LINKS, PRODUCTS, SOON, type Service } from './data'
+import { LINKS, PRODUCTS, type Service } from './data'
+import { BIZ } from './Legal'
 
 export type SiteProps = { signedIn: boolean; onStart: () => void; onLogin: () => void }
 
@@ -14,7 +14,6 @@ export function Link({ to, className, children, onNavigate }: { to: string; clas
     e.preventDefault()
     onNavigate?.()
     navigate(to)
-    window.scrollTo({ top: 0 })
   }
   return <a href={to} onClick={go} className={className} aria-current={window.location.pathname === to ? 'page' : undefined}>{children}</a>
 }
@@ -157,7 +156,16 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
           </ul>
         </div>
       </div>
-      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 border-t border-grey-200 px-6 py-6 text-[13px] text-sub">
+      <div className="mx-auto grid max-w-[1200px] gap-2 border-t border-grey-200 px-6 pt-6 text-[13px] text-sub">
+        <nav aria-label="정책" className="flex flex-wrap gap-x-4 gap-y-1">
+          <Link to="/terms" className="hover:text-ink">이용약관</Link>
+          <Link to="/privacy" className="font-semibold text-body hover:text-ink">개인정보처리방침</Link>
+          <Link to="/refund" className="hover:text-ink">환불 정책</Link>
+          <Link to="/status" className="hover:text-ink">서비스 상태</Link>
+        </nav>
+        <p className="break-words">{BIZ.name} · 대표 {BIZ.ceo} · 사업자등록번호 {BIZ.reg} · 통신판매업 {BIZ.mailOrder} · {BIZ.address} · {BIZ.email}</p>
+      </div>
+      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-6 py-6 text-[13px] text-sub">
         <span>© 2026 Nexus</span>
         <span className="flex items-center gap-1.5"><Icon name="lock" className="size-3.5" />연결에 쓴 키는 암호화해서 보관해요</span>
       </div>
@@ -247,21 +255,6 @@ export function ServiceTile({ s: [name, how, icon] }: { s: Service }) {
         : <BrandMark name={name} />}
       <span className="min-w-0 leading-tight"><span className="block truncate text-[15px] font-semibold text-ink">{name}</span><span className="text-[13px] text-sub">{how}</span></span>
     </li>
-  )
-}
-
-export function SoonList() {
-  return (
-    <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-5">
-      <p className="shrink-0 text-[15px] font-semibold text-sub">곧 열려요</p>
-      <ul className="flex flex-wrap gap-2">
-        {SOON.map((s) => (
-          <li key={s} className={`flex h-10 items-center gap-2 rounded-xl border border-dashed border-grey-300 pr-3 text-[14px] font-medium text-sub ${BRANDS[s] ? 'pl-1.5' : 'pl-3'}`}>
-            {BRANDS[s] && <BrandMark plain name={s} className="size-7 rounded-lg grayscale" />}{s}
-          </li>
-        ))}
-      </ul>
-    </div>
   )
 }
 

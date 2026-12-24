@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Playwright
+e2e/.auth.json
+e2e/.user
+test-results
+playwright-report

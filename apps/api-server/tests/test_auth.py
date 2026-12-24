@@ -17,7 +17,9 @@ from udcp.main import app
 
 pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
-PUBLIC = {"/api/v1/health", "/api/v1/meta/state-machines"}
+PUBLIC = {"/api/v1/health", "/api/v1/meta/state-machines", "/api/v1/meta/egress", "/api/v1/auth/login",
+          "/api/v1/auth/callback", "/api/v1/auth/session", "/api/v1/auth/logout", "/api/v1/auth/backchannel-logout",
+          "/api/v1/auth/dev-login", "/api/v1/status", "/api/v1/hooks/{cid}"}  # status: public page; hooks: HMAC-signed
 
 
 @pytest.fixture

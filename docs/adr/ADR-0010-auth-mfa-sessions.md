@@ -28,3 +28,11 @@
 - 위 값은 `scripts/keycloak-sync.py`가 적용하고, `tests/test_auth.py`가 검증한다(refresh 1회 사용, 폐기 후 갱신 불가, 내보낸 멤버의 기존 토큰 거부).
 - **남은 한계**: Keycloak 세션을 끊어도, 이미 발급된 access token은 최대 5분 동안 서명 검증을 통과한다. 워크스페이스 접근은 즉시 막히지만, `/me` 같은 계정 수준 API는 그 5분 동안 응답한다.
   - BFF 전환 때 서버 세션으로 해소한다(공개 출시 전).
+
+## 개정 (2026-12-23): BFF 세션 적용
+- 브라우저에는 토큰을 두지 않는다. 콘솔은 `/api/v1/auth/login`→Keycloak(PKCE, 기밀 클라이언트 `udcp-bff`)→`/api/v1/auth/callback`으로 로그인하고, HttpOnly 쿠키(https에서는 `__Host-udcp_sid`)만 받는다. 공개 클라이언트 `udcp-console`은 비활성화했다.
+- 토큰은 Valkey에 sid에서 HKDF로 유도한 키로 봉인해 저장한다(키 이름은 sha256(sid)). Valkey가 내려가면 로그인 상태를 만들지 않는다(fail closed).
+- 쿠키로 쓰기 요청을 보내려면 `X-CSRF: 1`과 same-origin Sec-Fetch-Site가 필요하다. 로그인 시작 시 state를 사전 쿠키에 묶어 로그인 CSRF를 막는다.
+- 로그아웃과 "기기에서 끊기"는 Keycloak 세션까지 서버에서 끝내고, 같은 Keycloak 세션에 묶인 BFF 세션도 지운다. 위 '남은 한계'의 5분 창은 콘솔 경로에서는 없어졌다(Bearer로 직접 부르는 API 클라이언트에는 그대로 남는다).
+- backchannel logout 엔드포인트가 있으나, 개발 환경에서는 Keycloak 컨테이너가 호스트 API에 닿지 않아 실제 전달은 확인하지 않았다(`BFF_BACKCHANNEL_URL` 비어 있음).
+- 검증: `tests/test_session.py`(Keycloak 실제 코드 흐름 포함 7건).

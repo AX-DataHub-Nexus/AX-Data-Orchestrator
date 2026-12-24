@@ -567,3 +567,198 @@
   - 가짜 서버: 무응답, TDS 아님, 암호화 강요, 암호화 불가(다운그레이드 거부), LOGINACK 없음, DONE 오류, 잘린 DONE, Azure 방화벽 40615. 단위: LOGIN7 배치, 긴 비밀번호 패킷 분할, 토큰 파서 무작위 300건.
 - 콘솔 폼·사이트: SQL Server 종류(데이터베이스 선택, 비우면 master), Connect·연결 서비스 페이지에 SQL Server 방식 추가, '곧 열려요'에서 뺐다. 로고는 Simple Icons에 없어 이니셜 타일이다.
 - 미검증: Azure SQL 실제 호출(계정 없음), 공인 인증서를 쓰는 SQL Server에 verify-full로 접속.
+
+## (9-11) 2026-12-23 비판적 점검 · 2단계 보안 잔여(키 만료, 키링 시작 검사, SNI 테스트)
+- 환경 복구: 저장소가 `~/Documents/CDP`에서 `~/AX-Data-Orchestrator`로 옮겨졌고 `.env`와 `.local/`이 없었다. 실행 중인 스택은 예전 경로 기준이었다.
+  - `make env`로 새로 만든 뒤, 볼륨에 이미 들어간 값(PG 관리자·롤 비밀번호, Keycloak DB·관리자·테스트 클라이언트, Grafana)만 실행 중인 컨테이너 설정에서 화면 출력 없이 옮겼다. 볼륨은 지우지 않았다.
+  - Vault KEK는 새로 만들었다. 예전 개발용 연결의 키는 더 이상 열 수 없다(개발 데이터, 연결을 다시 만들면 된다).
+- 키 만료(04: NOT_CONFIGURED [secret.expired])
+  - 마이그레이션 0007: `secret_versions.expires_at`(선택). udcp_app은 status만 UPDATE할 수 있어 버전마다 고정이다. 왕복(0006 ↔ 0007) 확인.
+  - API: 키 입력에 `expires_at`(시간대 필수, 미래, 10년 이내). 목록에 `secret_expires_at`. 봉인되는 비밀에는 들어가지 않는다.
+  - 연결 확인 시 만료된 키는 쓰지 않는다. 모든 버전을 파기하고 NOT_CONFIGURED로 전이하고 감사(`secret.expired`)를 남긴 뒤 커밋하고 AUTH.EXPIRED를 돌려준다. 외부 호출은 0회다.
+  - 콘솔: 키 입력란 아래 '키 만료일(선택)', 목록에 '키 만료 D-n'.
+  - shortcut: 만료를 미리 감지하는 스케줄러는 없다. 지금 키를 쓰는 곳은 연결 확인뿐이라 사용 시점 검사로 충분하다. 3단계 워커가 생기면 `udcp_system` 주기 작업으로 옮긴다.
+- 키링 시작 검사: 앱 시작(lifespan)에서 자기 환경 키링을 읽고, 다른 환경의 `UDCP_VAULT_KEYS_*`가 프로세스에 보이면 기동을 거부한다. 첫 키 저장 때 500이 나던 것을 기동 실패로 앞당겼다.
+- SNI 검증 테스트(test_egress_tls.py): 고정한 IP로 접속해도 인증서는 테넌트가 준 호스트 이름으로 검증한다. 다른 이름의 인증서와 고정 IP(127.0.0.1)용 인증서는 모두 hostname mismatch로 거부된다. 테스트 CA만 신뢰 목록에 넣었다.
+- 보안 리뷰(ecc:security-reviewer): Critical/High 없음.
+  - 반영 M1: 만료된 연결을 동시에 확인하면 FOR SHARE 잠금 승격으로 데드락이 날 수 있었다. 연결 확인의 첫 조회를 FOR UPDATE로 바꾸고 두 스레드 테스트를 추가했다.
+  - 반영 Low: 만료일은 최소 5분 뒤부터 받는다(저장 직후 확인이 바로 실패하지 않게). CONNECTED 상태에서도 만료 전이가 되는지 테스트했다. 콘솔 안내에 '그날 자정 전까지 쓴다'를 명시했다.
+  - 보류 M2: 키를 여는 곳이 연결 확인 하나뿐이라 공용 헬퍼와 만료 스케줄러는 3단계 워커와 함께 만든다(위 shortcut).
+  - 보류 M3: 시작 검사는 lifespan에서만 돈다(`--lifespan off`나 별도 워커는 건너뛴다). 워커 프로세스를 만들 때 같은 검사를 넣는다. APP_ENV 기본값(development)도 그때 필수로 바꾼다.
+- 검증: make test **227 PASS**, 0 SKIPPED. make verify 25 PASS. 콘솔 build 통과, oxlint 경고 4건(기존).
+- 미검증: 콘솔 만료일 입력의 브라우저 E2E.
+
+**비판적 점검 (결정 필요)**
+- 가장 큰 공백은 3단계 데이터 코어다. 커넥터 10종은 연결 확인만 하고 데이터를 한 줄도 읽지 않는다. outbox 테이블에 이벤트가 쌓이지만 relay가 없고, job 디스패처·reaper·워커 프로세스가 없다. 커넥터를 더 늘리기보다 3단계를 먼저 시작해야 제품 가치(가공 → 표)가 생긴다.
+- reveal(키 열람)은 AGENTS.md Hard rule 2(비밀은 브라우저로 가지 않는다)와 충돌한다. 지금처럼 키는 쓰기 전용으로 두고 로드맵에서 reveal을 빼는 쪽을 권한다. 4-eyes는 연결 승인·운영 키 회전에만 쓴다.
+- 보안 문서의 역할(integration_engineer, security_officer 등)과 구현 역할(owner/admin/editor/viewer)이 다르다. 문서를 구현에 맞출지, 역할을 추가할지 정해야 한다.
+- 연결 확인 횟수 제한은 프로세스별이다(코드에 shortcut). API를 여러 워커로 띄우기 전에 Valkey로 옮겨야 한다.
+- 운영(production)은 KMS 어댑터가 없어 기동할 수 없다(의도된 차단). 출시 전에 필요하다.
+
+## (10) 2026-12-23 결정 반영 · 3a 워커(디스패처, reaper, 키 만료 스윕)
+**사용자 결정**: 권장안대로 진행한다.
+- 키는 쓰기 전용이다. reveal(키 열람)은 두지 않는다(Hard rule 2). security-architecture §2, ERD, 로드맵에서 뺐다. 4-eyes는 연결 승인·운영 키 회전에만 남긴다.
+- 역할은 구현에 맞춘다: owner, admin, editor, viewer. 세분화가 필요하면 역할 대신 리소스 grant로 더한다(security-architecture §2).
+- 3단계를 워커부터 시작한다.
+
+**한 일**
+- `udcp/worker.py`(`make worker`, udcp_system으로 접속, API 프로세스와 분리)
+  - 디스패치: 실행할 때가 된 QUEUED job을 `FOR UPDATE SKIP LOCKED`로 하나 점유한다. INITIALIZING 전이와 lease(60초)·attempt 증가를 한 트랜잭션에서 한다. 핸들러가 있는 kind만 가져가므로 버전이 다른 워커끼리 큐를 나눠 쓸 수 있다.
+  - 실행 중 상태 쓰기는 모두 `lease_owner = me and lease_until > now()`로 펜싱한다. lease를 잃은 워커는 결과를 쓰지 못하고 LEASE_LOST로 끝난다. heartbeat가 20초마다 lease를 늘린다.
+  - 결과: UdcpError는 카탈로그의 retryable로 RETRYING/FAILED를 정한다. 모르는 예외는 시도 횟수가 남으면 재시도한다. result에는 오류 코드와 예외 타입 이름만 남기고 메시지는 남기지 않는다. 재시도 백오프는 5초에서 두 배씩, 최대 5분.
+  - reaper(30초 주기): lease가 끝난 INITIALIZING/RUNNING → RETRYING(시도 소진 시 FAILED), 사유 RECOVERY.LEASE_EXPIRED. 때가 된 RETRYING → QUEUED.
+  - 키 만료 스윕: 만료된 current 키를 테넌트와 상관없이 파기하고, 연결을 NOT_CONFIGURED로 전이하고, 감사(`secret.expired`, 주체 system:worker)를 남긴다. 리뷰 M2(스케줄러 없음)를 해결했다.
+  - 시작할 때 API와 같은 키링 검사를 한다(리뷰 M3). `APP_ENV`는 이제 기본값이 없다. 빠지면 import 단계에서 기동을 거부한다.
+- DB 리뷰(ecc:database-reviewer): Critical 없음.
+  - 반영 H4: 만료 스윕이 조회와 잠금 사이에 커밋된 키 교체를 보지 못하면 **새 키까지 파기**할 수 있었다. 잠금 뒤 같은 버전이 아직 current이고 만료됐는지 다시 확인하고, 그 버전 이하만 파기한다. 테스트 추가.
+  - 반영 H2·H3: heartbeat가 DB 일시 오류로 멈추면 실행 중인 job이 다른 워커에 넘어가 중복 실행될 수 있었다. heartbeat와 메인 루프가 예외를 기록하고 계속 돈다.
+  - 반영 M1·M2·M3·M5·M6: 실패한 행은 그 회차에서 건너뛴다(뒤 행 굶김 방지, 정렬 고정). heartbeat는 실행 중 상태일 때만 lease를 늘린다. 핸들러는 payload가 아니라 Job을 받는다(테넌트는 job.tenant_id만 믿는다). 만료 조회 인덱스(마이그레이션 0008, 왕복 확인). 스윕은 별도 스레드에서 돈다.
+  - 반박 H1: system_engine()은 이미 @cache라 엔진을 매번 만들지 않는다. M4: 0002에서 디스패치 인덱스를 (priority, next_attempt_at)으로 이미 바꿨다.
+  - 남은 것: 테넌트 간 공정성이 없다(한 테넌트의 대량 job이 다른 테넌트를 밀어낼 수 있다). 핸들러에 취소 신호를 주지 않는다. 실제 핸들러가 생길 때 다룬다.
+- 검증: make test **238 PASS**, 0 SKIPPED(워커 11건: 성공 경로와 전이 이력, kind 필터, 재시도·백오프·재큐·시도 소진, 재시도 불가·예상 밖 예외, lease를 잃은 워커의 쓰기 차단, reaper, 동시 점유 3스레드 중복 0, 만료 스윕, 교체 경합, heartbeat 일시 오류). `make worker` 실제 기동 확인(핸들러 0개). 테스트 뒤 잔여 job·테넌트 0.
+- 아직 없는 것(정직 표기): 등록된 실제 핸들러가 없다. 다음 단계는 첫 실제 job인 "연결 → RAW(S3 불변) 적재"다. outbox relay는 소비자(SSE 등)가 생길 때 만든다. deadline_at → TIMEOUT, 체크포인트, DLQ도 남았다.
+
+## (11) 2026-12-23 데이터 비서 흐름 (니즈 → 리서치 → 연결 → 데이터셋 → 방향 제안)
+**사용자 요청**: "1. 채팅으로 원하는 내용을 기입 2. 분석 3. 외부, API, OPENAPI 등 리서치 4. 데이터 파이프라인 및 연결 5. 1번의 원하는 니즈의 활용용 데이터를 제공 6. 3번의 각각 모든 데이터를 확인 후, 더 좋은 방향성을 제공". 추가: "1번 대화는 기능중 하나고, 이건 유로 플랜일 경우에만 사용 가능하게, 2번은 시작할때 튜토리얼 같은거 알려주는 UI 가 있어야해".
+- 해석: 대화는 pro 플랜 전용 기능이다. 같은 흐름을 모든 플랜이 화면으로 쓸 수 있다. 처음 들어오면 단계 안내(튜토리얼)를 띄운다.
+
+**한 일**(설계: docs/architecture/12)
+- 마이그레이션 0009: `tenants.plan`(free/pro), `briefs`, `datasets`, `dataset_versions`(앱 롤은 추가만 가능). 셋 다 RLS FORCE이고 복합 FK로 테넌트를 고정한다. 왕복을 확인했다.
+- `research.py`: OpenAPI 3.x·Swagger 2.0 분석, 니즈 커버리지 순위, 연결 초안.
+- `profile.py`: 행 평탄화, 열 프로필, 방향 제안.
+- `storage.py`: S3 write-once.
+- `datasets.py`: 니즈·데이터셋 API, 적재 핸들러, 미리보기, CSV.
+- `assistant.py`: Claude Messages API 도구 루프. pro 전용이고, 쓰기는 제안만 한다. 서버 측 거절 폴백을 켰다.
+- 콘솔:
+  - 데이터셋 화면: 니즈, 리서치, 데이터셋, 방향 제안
+  - AI 비서 화면: 무료 플랜에는 안내를 보여 준다.
+  - 첫 방문 튜토리얼: 5단계이고, 메뉴의 "사용 방법"으로 다시 볼 수 있다.
+  - 홈 체크리스트에 데이터셋 단계를 넣었다.
+- 보안 리뷰(ecc:security-reviewer) 반영:
+  - H1: AI로 가는 열 표본·문자열 min/max를 뺐다. 표본 행은 안전 열만 보이게 기본 차단한다.
+  - H2: YAML 별칭 거부, 1MB 상한, `str()` 펼침 제거.
+  - M3: 깊은 중첩과 이상한 모양은 `VAL.INVALID_SPEC`/`DATA.NO_RECORDS`로 바꾼다.
+  - M4: 비서 시간당 30회 한도.
+  - M5: 데이터셋당 적재 하나.
+  - M6: 감싸기 이스케이프, 모든 도구 결과를 감싼다.
+  - M7: `research.fetched` 감사, 비서 감사에 보낸 데이터셋·호스트를 남긴다.
+  - L8: 제안을 같은 모델로 검증한다.
+  - L10: CSV 숫자를 보존한다.
+  - L11: allOf 20개 상한.
+  - 남김: L9는 의도대로 뷰어도 읽기·내보내기를 할 수 있다. L12 S3 object lock은 운영 버킷 정책에서 다룬다. L13은 경로의 쿼리를 허용하는 것이 의도다. 토큰 예산은 결제가 생길 때 다룬다.
+- 검증:
+  - make test **265 PASS**, 0 SKIPPED.
+  - 콘솔 build 통과. oxlint 경고는 기존 4건 그대로다.
+  - `make worker` 기동 확인(kinds=['dataset.ingest']). make types 재생성.
+- 정직 표기:
+  - 실제 AI 호출은 **SKIPPED**다(ANTHROPIC_API_KEY 없음). 비서 테스트는 로컬 가짜 Messages 서버(**mock**)다.
+  - 브라우저에서 화면을 직접 눌러 보지 않았다.
+  - 플랜 변경 화면은 없다. 지금은 DB에서 바꿔야 한다.
+
+## (12) 2026-12-23 데이터 브라우저, 메뉴 재구성, 개발 로그인, 로고, 커스텀 드롭다운
+- 데이터셋 = 연결된 데이터 모아 보기 (사용자 지시: 니즈·API 기능이 아니라 실제 연결 데이터를 모아 보는 화면).
+  - `udcp/browse.py`: `GET/POST /api/v1/connections/{id}/catalog`. 연결 테스트와 같은 로그인·egress pin·TLS·마감 시간 위에서 고정 읽기 전용 목록 쿼리를 보낸다.
+    - Postgres/MySQL/SQL Server/ClickHouse: 스키마·테이블·열. Postgres 열 목록은 information_schema 기준이라 권한 있는 테이블만 나온다.
+    - MongoDB: DB·컬렉션.
+    - Redis: 키 공간 수와 db0 키 샘플 100개.
+    - S3: 최상위 폴더와 객체. 정규식 파싱이라 XML 엔티티를 쓰지 않는다.
+    - HTTP: 기본 주소와 데이터셋 경로. 외부 호출은 하지 않는다.
+  - 마이그레이션 0010: `connections.catalog/catalog_at`. udcp_app에는 이 두 열의 update 권한만 준다. 설정이 바뀌면 캐시를 지운다. 새로 고침은 편집자만, 조회는 멤버 누구나 할 수 있다. 감사 로그 `connection.catalog_refreshed`에는 개수만 남긴다.
+  - SQL Server 프로브에 SQL batch와 NVARCHAR 행 리더(`_query`)를 추가했다. 알 수 없는 토큰이나 타입이 오면 실패로 닫는다.
+  - 테스트 `tests/test_browse.py`는 실제 픽스처 7종을 대상으로 15개 모두 통과했다. 전체 `make test` 281 통과.
+- OpenAPI 리서치를 데이터셋에서 데이터 연결 화면의 'OpenAPI로 연결' 카드로 옮겼다. 데이터셋 화면의 니즈 폼과 API 경로 데이터셋 폼은 뺐다. 니즈(briefs) API는 그대로 두었고 AI 비서가 쓴다.
+- 메뉴: 시작/데이터/AI 분석/관리 카테고리로 나누고 메뉴마다 용도 한 줄을 붙였다. '사용 방법' 버튼은 없앴다. 튜토리얼은 첫 실행 때만 뜨고 같은 메뉴 정의로 카테고리별 단계를 보여 준다(`udcp.tutorial.v2`).
+- 정직 표기:
+  - 브라우저에서 확인한 것: 튜토리얼, 메뉴, 로컬 Postgres 목록, OpenAPI 카드.
+  - 로컬 Postgres 목록은 API를 `UDCP_EGRESS_ALLOWLIST=127.0.0.1:15432`로 띄워서 확인했다. 기본 설정에서는 사설 주소를 막는다(설계대로).
+  - 남은 일: AI 비서 채팅 UI 재설계, '곧 열려요' 커넥터(GraphQL·웹훅·MCP·Oracle·Elasticsearch).
+
+## (13) 2026-12-23 — 테이블 관계·튜닝, 에이전트, 구독(결제), 기기 관리, 연결 가이드, 화면 상태
+- 테이블 용도 추정(browse.purpose)과 관계 뷰(TableView): 외래키 들어오는/나가는 표, 삭제 규칙별 영향, 연쇄 삭제 범위. 휴대폰에서는 세로 목록.
+- 최적화·보안 튜닝(tuning.py): Postgres 점검 → 소유자·관리자가 '적용'을 입력해야 실행. 서버가 다시 점검해서 일치하는 항목만, 되돌리는 SQL 함께. 테스트: test_tuning 2개(실제 DB).
+- 'AI 비서' → '에이전트'. 채팅형 전체 화면, 연결·카탈로그에서 뽑은 추천 질문. 실제 AI 호출은 ANTHROPIC_API_KEY가 없어 SKIPPED.
+- 구독(billing.py, 마이그레이션 0011): subscriptions(상태 머신 PENDING/ACTIVE/PAST_DUE/CANCELED, guard_state), payments(기록 전용), ai_usage(월 사용량, 원자적 차감).
+  - 토스페이먼츠 자동결제: authKey → billingKey(볼트로 봉인) → 첫 결제 → ACTIVE. 갱신·실패(3회 후 해지)·해지 예약은 워커.
+  - tenants.plan은 워커(udcp_system)가 구독 상태에서 맞춘다. API는 쓰지 않는다.
+  - 키 없음: development는 provider 'mock'(화면·기록에 '모의' 표기, 돈 이동 없음), 그 외 환경은 BILLING.NOT_CONFIGURED(SKIPPED).
+  - 테스트: test_billing 4개(모의 결제·갱신·해지·플랜 반영·쿼터·미설정). 실제 토스 호출은 키가 없어 SKIPPED(검증 안 됨).
+  - 브라우저: 모의 결제 → 약 6초 뒤 프로 플랜 반영 확인.
+- 보안·기기 관리(/me/devices, /me/sessions/{id}): 사용자 본인 토큰으로 Keycloak Account API 중계(관리자 자격 없음). 테스트 1개(실제 Keycloak).
+- 공개 사이트 /docs: 커넥터별 연결 가이드와 FAQ. 내용은 probe/browse 코드 동작에 맞춰 작성.
+- 화면 상태: 공통 Skeleton/Empty/ErrorBox(다시 시도), 페이지 오류 가드, 없는 주소·권한 없음 화면. 로딩 중 '0명'/'연결 없음'이 잠깐 보이던 문제 수정.
+- 레이아웃: 콘솔 본문 grid 열이 내용 따라 늘던 문제(모바일 가로 넘침) 수정, 페이지 이동 시 스크롤 맨 위로.
+- 검증: make test 289 passed, npm run build 성공, oxlint 경고만(set-state-in-effect 등).
+
+## (14) 2026-12-23 — P0: 에이전트 DB 조회, 결제 보안 수정, 분산 제한, 카드 변경·영수증, 약관, KMS 어댑터, CSP
+- 보안 리뷰(ecc:security-reviewer) 반영: confirm은 행 잠금 아래에서 상태 재확인 후 결제(중복 결제·롤백 방지), 주문번호 결정적(재시도 시 Toss Idempotency-Key 재사용), httpx 로그 WARNING(빌링키 URL 노출 차단), 미결제 구독은 수동 플랜을 내리지 않음, 0012로 udcp_app INSERT 열 제한·plan UPDATE 회수, mock 구독은 development 밖에서 결제 거부, 포기한 결제의 키 파기, 튜닝 적용 전 시작 감사 + sql/rollback 기록, 기기 relay 404→VAL.NOT_FOUND.
+- 에이전트 도구 get_catalog, query_connection(Postgres 계열만, 한 문장, read-only 세션 5초, stream으로 100행, PII·소량 문자열 마스킹, 감사에 connections_queried). 실제 로컬 Postgres로 검증.
+- 호출 제한을 Valkey로(udcp/ratelimit.py, t:{tid}:rl:*, 장애 시 프로세스 창으로 폴백). 실제 Valkey로 검증.
+- 카드 변경(/billing/card, /card/confirm; PAST_DUE면 즉시 재시도), 결제별 영수증 링크(0013 receipt_url). mock으로만 검증, Toss 실호출 SKIPPED.
+- 공개 /terms /privacy /refund(초안, 사업자 정보 자리표시자), 푸터 사업자 정보, 가입 동의 문구.
+- 고정 출구 IP: EGRESS_IPS → 공개 /api/v1/meta/egress → 연결 가이드·DB 연결 모달 표시. 실제 고정 IP는 인프라 결정 대기.
+- vault Transit 어댑터(OpenBao/Vault Transit API, kek_id transit:<key>, AAD=associated_data, rewrap으로 키링→Transit 이전). MOCK Transit 서버로만 검증, 실제 OpenBao/KMS SKIPPED.
+- 콘솔 프로덕션 빌드에 CSP(meta) 추가. vite preview에서 위반 없음 확인.
+- make test 299 PASS, tsc·build OK. 남음: SSH 터널(또는 온프렘 에이전트), BFF 세션, 배포·백업·알림, MySQL 조회, Google·Toss·Anthropic 실검증(키 필요).
+
+### (15) 2026-12-23 — REST API 연결 통합, 에이전트 키 없음 에러 분리, 튜닝 REVOKE 오탐
+- "OpenAPI 문서로 연결"을 REST API 양식 안의 '문서로 자동 채우기'로 합침(Swagger Petstore 실문서로 채우기 확인). 프리셋 이름 "REST API", 코드 아이콘.
+- ANTHROPIC_API_KEY 없음은 AI.NOT_CONFIGURED(관리자 문의, 재시도 없음)로 분리. 실제 Anthropic 호출은 여전히 SKIPPED(키 없음).
+- 튜닝: 다른 역할이 준 권한의 REVOKE는 경고만 내고 바뀌지 않음 → 적용 후 재스캔해 남아 있으면 PERM.DENIED로 기록(테스트 추가).
+- 진행 중: 워크스페이스 삭제(0014_tenant_lifecycle.py 작성, 미적용). API/워커/화면 미구현.
+- 데이터셋 표 보기: 연결 관계 그림 대신 ERD 카드(PK/FK/IX, 타입, 열마다 쉬운 말 설명은 이름·타입 추정, 이어진 표 한 문장). Postgres 열 목록을 information_schema → pg_attribute로 바꿔 권한 없는 표도 구조(이름·타입)는 보임(값은 읽지 않음).
+- 워크스페이스 삭제 진행 중: tenant 상태 머신·TENANT.DELETION_SCHEDULED·auth.tenant_any 추가(0014 미적용이라 동작 변화 없음). make test 301 PASS.
+
+### (16) 2026-12-23 — P1: 워크스페이스 삭제·계정 삭제, ERD 설명 패널
+- 워크스페이스 삭제: 0014(tenant 상태 머신 ACTIVE→DELETION_SCHEDULED→DELETED, 7일 유예), 소유자+slug 입력, 유예 중 모든 API 409 TENANT.DELETION_SCHEDULED·작업 미실행·갱신 결제 중지, 복구 시 삭제가 멈춘 갱신만 재개. 워커 purge_tenants: S3 객체·연결·키·데이터셋·멤버 삭제, 구독 해지+키 파기, 결제·감사·AI 사용량은 보존, 이름·slug 익명화 묘비. 실DB 테스트.
+- 계정 삭제: DELETE /me(살아 있는 워크스페이스의 유일한 소유자면 TENANT.LAST_OWNER) → Keycloak kc_action=delete_account. keycloak-sync 5단계 실제 적용(OK). Keycloak 화면 자체의 실제 삭제 클릭은 미확인.
+- 보안 리뷰 반영: 복구 시 갱신 재개, 삭제 예정 워크스페이스 작업 미실행, 탈퇴 시 복구 불가 안내. 미해결: Keycloak 계정 화면에서 바로 탈퇴하면 소속이 남는 문제(관리자 권한 없이 감지 불가), 결제사 쪽 빌링키 폐기(Toss 연동 후).
+- 데이터셋 ERD: 행 안 설명 제거, 오른쪽 설명 패널(쉬운 말 설명·담는 값·이어진 표). 행 미리보기는 사용자 요청으로 제거.
+- make test 306 PASS, build OK.
+
+## 2026-12-23 (17) 예약 동기화 · 에이전트 DB 변경 · 데이터 진단 리포트 · 가이드 분리
+- 예약 동기화: 0015(datasets.sync_every_hours 1/6/24, next_sync_at), PUT /datasets/{id}/schedule(편집자), 워커 sync_datasets(ACTIVE 워크스페이스, 진행 중 적재 있으면 건너뜀, 다음 시각은 지금 기준). 데이터셋 상세에 '자동 새로고침' 선택.
+- 에이전트 DB 변경: propose_sql 도구(제안만) → 콘솔 SqlCard에서 소유자·관리자가 정확한 문장 확인 + '실행' 입력 → POST /connections/{id}/sql. 연결 계정 권한으로 한 문장만(prepare=True, 다문장은 서버가 거부), 위험 문장(DROP/TRUNCATE/WHERE 없는 DELETE·UPDATE) 경고, 감사 sql_started/sql_executed(redact). Postgres 계열만.
+- 원인 기록: '로컬 Postgres' 연결은 UDCP 자체 메타 DB를 읽기 전용 계정으로 붙인 것이라 변경이 거부됨(코드가 막은 것 아님). 진단은 이제 소유자가 아니면 미리 OWNER_REQUIRED로 표시.
+- 데이터 진단(구 최적화·보안 튜닝): 적용 기능 UI 제거(사용자 요청), 최적화·고도화·튜닝·보안 4관점(쓰이지 않는 인덱스, 변경 시각 열, 큰 표 파티셔닝 추가), 관점·항목별 접기, 리포트 PDF(브라우저 인쇄 → PDF 저장, 라이브러리 없음). 적용 API(/tuning/apply)는 남아 있으나 UI에서 쓰지 않음.
+- 연결 가이드: /docs(시작하기), /docs/databases, /docs/storage, /docs/api, /docs/security, /faq 별도 페이지.
+- make test 308 PASS, tsc·build OK.
+- 보안 리뷰 반영: 빈 SQL 422, 위험 판정을 '확인된 안전 문장 외 전부 경고'로 바꿈(주석·문자열·$$ 제거 후 판정), 감사 로그 문자열 값 가림, AI 설명 '검증되지 않음' 표시, 위험 문장은 연결 이름 입력. 미반영: 승인을 서버에서 제안과 묶기(토큰 인증이라 CSRF 없음, 관리자는 같은 계정 권한을 이미 가짐), 하향된 플랜의 예약 동기화, 실패 반복 시 예약 자동 해제.
+- (18) P0 마무리 2026-12-23: BFF 세션(ADR-0010 개정) — 브라우저 토큰 제거, HttpOnly 쿠키, Valkey 봉인 저장, CSRF 헤더, Keycloak 세션 서버 종료, oidc-client-ts 제거. 로컬 OpenBao Transit 실제 검증(fixtures 프로필). make test 316 PASS, make verify 26 PASS, build OK. 미확인: backchannel logout 실제 전달(dev 네트워크상 불가).
+- (19) 2026-12-23: 남은 P0 결정을 ADR-0012로 기록(SSH 터널 우선, 단일 VM 공인 IP를 출구 IP로, 무료 VM+compose, 매일 pg_dump 2곳+복구 리허설, Grafana 알림, 같은 서버 OpenBao). 키: ANTHROPIC_API_KEY 설정, 인증 200 확인, 대화 호출은 크레딧 부족 400(미연결). 토스 결제위젯 문서 키는 자동결제 API에서 NOT_FOUND_MERCHANT라 넣지 않음(dev는 mock 유지). Google 값은 OAuth 클라이언트가 아닌 API 키라 넣지 않음.
+- (20) 2026-12-23: 에이전트 멀티 AI — Claude + OpenAI 호환(OpenAI, Gemini, Grok, 직접 지정 서버) 같은 도구 루프, GET /assistant/models(실제 모델 목록, 10분 캐시), 에이전트 화면 'AI 모델' 선택(브라우저에 기억), 감사 로그에 사용 모델 기록. 테스트는 가짜 서버 MOCK(test_assistant 9 PASS). 실제: Anthropic 모델 목록 호출 성공, 대화는 크레딧 부족. 다른 Provider 키 없음(SKIPPED).
+- (21) 2026-12-23: 데이터셋 '연결된 데이터'에 목록/다이어그램 전환 — 표 상자와 외래 키 선(pages/Diagram.tsx, 라이브러리 없음), 폭 맞춤·확대/축소·크게 보기, 상자 누르면 표 상세. 브라우저 확인(로컬 Postgres 표 19, 관계 23). 앞 80개 표까지만 그림.
+- (22) 2026-12-23: Google OAuth 클라이언트 적용(.env, make keycloak-sync: identity provider google created). 실제 흐름: /api/v1/auth/login → Keycloak → broker → accounts.google.com 로그인 화면 200(client_id 일치, redirect_uri 127.0.0.1:18080 broker endpoint, mismatch 없음). dev-login 404(Google 설정 시 꺼짐). 사람이 Google 계정으로 끝까지 로그인하는 것은 미확인. 데이터셋 도구 영역(보기·찾기·용도) 간격 정리.
+- (23) 2026-12-23: 토스 API 개별 연동 테스트 키 적용(.env). 실제 호출: 우리 시크릿 키로 /v1/billing/authorizations/issue → NOT_FOUND_BILLING(키 인증 통과, 가짜 authKey라 거절), 틀린 키 → UNAUTHORIZED_KEY. API·worker 재시작, test_billing 10 PASS. 카드 등록 화면에서 끝까지 결제하는 흐름은 미확인. 보안 키(웹훅용)는 쓰는 코드가 없어 저장하지 않음.
+- (24) 2026-12-23: Gemini·OpenAI 키 적용. Gemini 실제 도구 호출 성공, OpenAI는 결제 미활성(429). Perplexity(Router) 추가, Grok 유지. test_assistant 9 PASS.
+- (25) 2026-12-23: BYOK — platform.ai_keys(0016, RLS, vault 봉인, key_id별 AAD), /assistant/keys 저장·삭제(실제 확인 후 저장), 모델 목록은 워크스페이스 키 우선(서버 env 키는 개발만), 결제 꺼진 키는 AI.KEY_BILLING_INACTIVE. 보안 리뷰 반영: 열 수 없는 키는 그 Provider만 끔, 키 형식 검증, 보기 전용은 외부 AI 불가, test-clean에 ai_keys, 입력 키 즉시 지움. 미반영(문서화): KEK 회전 시 ai_keys rewrap 작업 없음(secret_versions도 같음), 요청당 unseal 반복.
+- (26) 2026-12-23: 내부 무료 모델 — Ollama(compose ai 프로필), nexus-agent = Qwen3 4B Instruct(thinking 모델은 CPU에서 너무 느려 제외), make ai-models. 실제 API 대화 27초 성공. ADR-0013(용도별 운영·성장 루프), make ai-eval(평가 세트 12건): nexus-agent 83%, Gemini flash-lite 100%, OpenAI 결제 꺼짐 SKIPPED. 학습은 GPU 없어 SKIPPED. 세션 테스트는 Google 설정 시 테스트 사용자 토큰으로 세션 생성(6 PASS, 비밀번호 화면 흐름 1건 SKIPPED). make test 314 PASS.
+- (27) 2026-12-23: 데이터 가공(파이프라인) — platform.pipelines(0017, RLS), /pipelines CRUD·run·export.csv, 메모리 DAG 실행(소스: 데이터셋·PG 표·SQL, 변환: filter/select/rename/sort/limit/aggregate/join/union, AI, 출력). 화면은 n8n식 블록(@xyflow/react, MIT): 데이터 고르기 → 'AI에게 맡기기' → 결과. 데이터셋 다이어그램 제거.
+- (28) 2026-12-23: AI 단계 — 한국어 지시 → AI가 단계 계획(JSON)만 만들고 실행은 서버에서. 보내는 것은 열 이름·타입과 가린 표본 5행. 계획은 노드에 저장돼 재실행·CSV는 AI 호출 없음. 실제: Gemini로 "지역별 매출 합계를 큰 순으로" → aggregate+sort, 손계산과 일치.
+- (29) 2026-12-23: 에이전트 화면 상단 모델 선택(ChatGPT식), 다른 화면으로 가도 에이전트·가공 화면 유지(마운트 유지, 브라우저 확인). Ollama·nexus-agent 제거(ADR-0013 철회), 무료 모델 = Gemini. ollamadata 볼륨은 삭제 승인 대기.
+- (30) 2026-12-23: 구독 → 크레딧 충전(ADR-0014). 0018_credits(credit_balances·credit_ledger·topups, subscriptions·tenants.plan 삭제), 토스 일반 결제, 무료 모델 월 30건, 모델별 크레딧 가격, BYOK 무료, 보기 전용은 무료 사용량만. 크레딧 화면·에이전트/가공 모델 가격 표시. 보안 리뷰 반영: 최종 거절 코드만 FAILED, 충전 횟수 제한, 보기 전용 경합 시 크레딧 차감 차단, 0 이하 가격 거부, CSV(GET)는 AI 호출 안 함(VAL.PREVIEW_REQUIRED), 잘못된 노드 설정 500 방지. make test 320 PASS(1 SKIPPED), build OK. 실제: 토스 샌드박스 결제창 열림(상품명·금액 확인), 카드사 본인인증 단계에서 중단 → 결제 완료·confirm 실제 호출은 미확인(가짜 토스 서버 테스트로만 확인, MOCK). 미반영: AI 실패 자동 환불, 잔액-원장 DB 트리거, 표본 가림 강화(숫자 ID 열).
+- (31) 2026-12-23: P0-1 SSH 터널(ADR-0012 §1) — udcp/sshtunnel.py(paramiko, 연결마다 Ed25519, 개인키는 연결 시크릿과 함께 봉인, 공개키만 화면), PostgreSQL 계열만. 첫 테스트는 배스천 지문을 돌려주고(NET.SSH_HOST_KEY_UNVERIFIED) PUT /connections/{id}/ssh-host-key로 고정(마지막 테스트에서 같은 배스천에 본 지문만, 바꾸기는 replace=true + 소유자·관리자). 터널은 프로브 동안만, 루프백 리스너는 한 연결만 받음, 전체 10초 기한·세션 130초 상한, paramiko 로그 끔. 실제 확인: OpenSSH(공식 alpine 이미지 임시 컨테이너, 확인 후 삭제)를 거쳐 compose Postgres 로그인·조회 성공, 지문은 ssh-keygen 출력과 일치, 잘못된 사용자 AUTH.SSH_KEY_REJECTED, 지문 불일치 NET.SSH_HOST_KEY_CHANGED, AllowTcpForwarding no → NET.SSH_FORWARD_DENIED. 테스트: 프로세스 내 paramiko SSH 서버(실제 프로토콜)로 test_ssh_tunnel 2 PASS. 보안 리뷰 반영(지문 고정 범위, 기한, 로그, hint). 미반영: 다른 DB 종류, 테넌트별 동시 터널 수 제한.
+- (32) 2026-12-23: AI 키 정책 — 운영자 키는 Gemini만, Claude·GPT·Grok·Perplexity는 워크스페이스 키(BYOK)만(서버 강제). 모델 선택에 Provider 로고(Simple Icons 16.41.0 Perplexity, svgl.app xAI 파일). 무료 안내는 데이터 가공 화면으로 이동, '1. 데이터 고르기'는 지금 연결된 데이터만, 가공 블록 이름 'AI Agent' / '다른 옵션'. 자주 묻는 질문을 별도 페이지(site/Faq.tsx)로: 검색(주소 ?q= 유지), 분류 탭, 서비스별 질문 60여 개.
+- (33) 2026-12-23: AI는 Gemini만 — 채팅·가공 AI 단계 모두 서버에서 FREE_MODEL 강제(`assistant.MODEL_CHOICE=False`), 에이전트·가공 화면의 모델 선택 제거(에이전트 상단엔 'Gemini · 무료 N건 남음' 표시만). 충전 1:1(보너스 제거, 약관·FAQ 문구 정리). `make dev-credits`(scripts/dev-credits.py): 개발 DB에서 워크스페이스마다 10,000 크레딧까지 grant — 실행 확인(2곳 0→10000, 재실행 시 변화 없음).
+- (34) 2026-12-23: P0 마무리(ADR-0012 §3~§6).
+  - KEK 교체: udcp/rekey.py + `make rewrap`. secret_versions는 udcp_system(0006에서 udcp_app의 키 재작성 금지), ai_keys는 udcp_app(RLS). 열 수 없는 행은 세고 종료 코드 1. 실제 DB 테스트(test_rewrap_job_moves_stored_keys_to_the_new_kek) PASS, 로컬 실행 0건 이동/0건 실패.
+  - 백업: scripts/backup.py + `make backup`/`make restore-check`. udcp·keycloak DB pg_dump → AES-256-GCM(객체 이름이 AAD) → 로컬 S3(udcp-backups), 외부 S3는 BACKUP_S3_* 없으면 SKIPPED, 14개 보관. 실제 실행: 백업 2건 업로드, 복구 리허설 PASS(마이그레이션 0018 일치, 표 20개), 임시 DB 삭제 확인.
+  - 알림: udcp/metrics.py가 OTLP/HTTP로 API 요청·5xx 수, 워커 신호, 백업·리허설 시각, 디스크·메모리, 인증서 만료를 수집기로 보냄(UDCP_OTLP_URL 있을 때만, 테스트는 끔). Grafana 규칙 7개 + 이메일 contact point(dev: Mailpit). 실제 확인: Prometheus에 지표 7개 도착, 워커를 멈추자 '[FIRING:1] 워커 정지' 메일이 Mailpit에 도착.
+  - 운영 compose: compose.prod.yaml(api·worker·web(Caddy+콘솔)·openbao·keycloak start), apps/api-server/Dockerfile, web.Dockerfile, Caddyfile, openbao config, .dockerignore, docs/operations/deploy.md. 확인: `make prod-config` OK, 두 이미지 빌드, API 이미지가 compose 네트워크의 DB에 접속, `caddy validate` OK. 실제 서버 배포·TLS 발급·OpenBao 초기화는 미실행(승인 필요).
+  - UI: 크레딧 화면을 '설정'(탭: 크레딧·AI 가격·충전 내역·사용 내역)으로, 빈 상태를 공용 Empty로 통일, Select 드롭다운이 빈 목록일 때 안내 줄 표시·트리거보다 넓게 펼침.
+- (35) 2026-12-24: P1 진행.
+  - 실패 알림(P1-1): udcp/notify.py가 outbox를 읽어 가져오기 실패·키 만료·만료 임박(7일)을 소유자·관리자에게 메일(Bcc), Valkey로 하루 1회 중복 제거, 1시간 지난 이벤트는 메일 없이 처리 표시. 실제 확인: Mailpit에 도착, 보기 전용에겐 안 감, 기술 상세 없음(test_notify).
+  - 에이전트 대화 저장·실시간 답변(P1-2): 0019 conversations/conversation_messages(RLS, 본인만), POST /assistant/messages/stream(SSE: status·delta·done·error), 지난 대화 목록·열기·지우기. 화면은 fetch 스트림 파서(lib/api.ts stream)와 '지난 대화' 창. 실제 Gemini 스트림 호출 PASS(test_real_gemini_streams_an_answer). 파서는 브라우저에서 잘린 이벤트·error·끊김을 MOCK fetch로 확인. 로그인(Google)을 할 수 없어 화면 끝까지의 수동 확인은 못 함.
+  - 보안 리뷰 반영: 메일 제목 한 줄로(이름의 줄바꿈), 메일 실패가 다른 메일을 막지 않고 중복 키 해제, Valkey 장애 시 만료 임박 메일 반복 방지, 스윕 500건 제한, 스트림 동시 16개 제한(RATE.LIMITED)·브라우저가 떠나면 다음 단계에서 중단·15초 keepalive, 저장 전 비밀 패턴 가림, 대화 180일 보관(워커 삭제), 하루 지난 제안 카드는 다시 열면 글만, 메시지 500개까지 조회. 미반영: 저장된 AI 답을 다음 대화에서 신뢰 턴으로 재사용(이전 클라이언트 history와 같은 권한), 사용자 단위 RLS, 평문 SMTP(운영은 SMTP 설정 확인 필요).
+  - API 토큰(P1-3): 0020 api_tokens(SHA-256만 저장, editor/viewer만, 최대 1년, 만든 사람이 나가면 무효), api_token_lookup(SECURITY DEFINER), /api-tokens 만들기·목록·폐기(소유자·관리자), 감사 행위자 token:<id>. 토큰은 tenant 의존성만 통과, /me·워크스페이스 생성 등 계정 라우트는 거부. 설정 화면 'API 토큰' 탭. test_apitokens PASS. SSO: Google SSO 유지, 회사별 SSO는 운영자 작업으로 결정(deploy.md).
+  - Keycloak 계정 삭제 정리(P1-4): udcp/directory.py + keycloak-sync 9단계 udcp-directory(읽기 전용 view-users + kc-admin-api 범위 — Keycloak 26.8은 이 범위 없으면 401). 워커가 6시간마다 404인 계정의 멤버십·대화 삭제, 마지막 소유자는 남김, 404 외 응답이면 중단. 실제 Keycloak 테스트 PASS(쓰기 시도 403 확인).
+  - make test 331 PASS(1 SKIPPED), test-clean, make types, build OK.
+- (36) 2026-12-24: P1 잔여 + P2.
+  - 에이전트 SQL 승인 서버 결속: /connections/{id}/sql에 proposal_id 필수. 본인 대화(0021 owner-only RLS)의 1일 이내 제안, 같은 연결, 같은 문장일 때만 실행. idempotency_keys로 제안당 1회(두 번째는 CONFLICT.DUPLICATE_RUN). API 토큰은 editor/viewer라 실행 불가(MANAGERS).
+  - MySQL 실행·진단: 승인 SQL 실행(pymysql, 다중 문장 서버 거부), 진단 스캔(기본키 없음·겹치는 인덱스·미사용 인덱스·넓은 권한·평문 연결, 문장 없는 조언만). SQL Server는 제외: T-SQL 배치는 여러 문장을 막을 방법이 없고 TDS 클라이언트가 NVARCHAR 결과만 읽음.
+  - 커넥터 5종(곧 열려요 → 정식): GraphQL(POST {__typename}, **mock 서버로만 검증**), Elasticsearch(공식 9.2.3 픽스처, basic·API 키 실제 PASS), MCP(공식 레퍼런스 서버 server-everything, Streamable HTTP initialize 실제 PASS, SSE 응답 해석), Oracle(python-oracledb thin, 공식 Oracle Free lite 픽스처, 로그인·오류 코드·데이터 목록 실제 PASS; TCPS 성공 경로는 픽스처에 TLS가 없어 미검증, 평문 리스너에 TLS 요청 시 실패만 확인; 리스너 리다이렉트는 고정 안 된 호스트로 못 감), 웹훅 받기(0022 webhook_events, POST /api/v1/hooks/{id}, HMAC-SHA256 GitHub 형식, 본문 해시로 1회 저장, 30일 보관, 첫 이벤트에 CONNECTED, 새 오류 코드 NET.NO_EVENTS).
+  - 예시 데이터: preset sample(가상 주문 200·고객 50, 고정 시드, 외부 호출 없음). 연결→데이터셋→가공 흐름 실제 PASS.
+  - 공개 상태 페이지: GET /api/v1/status(구성 요소별 UP/DOWN만, 15초 캐시, 단일 갱신), 워커가 Valkey에 살아 있음 키, 사이트 /status.
+  - UI E2E: Playwright(apps/control-center/e2e, make e2e). 테스트 사용자+zz_test_ 워크스페이스+실제 BFF 세션(tests/e2e_session.py, development에서만). 투어, 예시 데이터 연결, 웹훅 주소, API 토큰 1회 표시·폐기, 지난 대화, 상태 페이지 6 PASS.
+  - 정리: 제가 만든 Keycloak 테스트 계정 t-e7fb95dade@example.com 삭제(워크스페이스는 삭제 예약, 유예 후 워커가 지움).
+  - 보안 리뷰 반영: 웹훅 서명 형식 검사(비ASCII 헤더 500 방지), 서명 전 사전 한도(훅 id당 600/분), 검증된 이벤트만 훅 한도에 계산, Oracle 리다이렉트 차단, status 단일 갱신, E2E 헬퍼 development 가드.
+  - make test 353 PASS(1 SKIPPED), make e2e 6 PASS, test-clean, make types, build OK.

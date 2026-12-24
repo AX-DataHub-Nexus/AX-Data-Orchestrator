@@ -35,37 +35,36 @@ def _q(s: str) -> str:
 
 
 def sign(method: str, url: str, region: str, access_key: str, secret_key: str,
-         now: datetime | None = None) -> dict[str, str]:
-    """AWS Signature Version 4 headers for a request with an empty body."""
+         now: datetime | None = None, payload_sha256: str = EMPTY_SHA256) -> dict[str, str]:
+    """AWS Signature Version 4 headers (empty body unless payload_sha256 is given)."""
     u = urlsplit(url)
     amz = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     date = amz[:8]
-    headers = {"host": u.netloc, "x-amz-content-sha256": EMPTY_SHA256, "x-amz-date": amz}
+    headers = {"host": u.netloc, "x-amz-content-sha256": payload_sha256, "x-amz-date": amz}
     signed = ";".join(sorted(headers))
     query = "&".join(sorted(f"{_q(k)}={_q(v)}" for k, v in parse_qsl(u.query, keep_blank_values=True)))
     canonical = "\n".join([method, quote(u.path or "/", safe="/-_.~"), query,
-                           "".join(f"{k}:{headers[k]}\n" for k in sorted(headers)), signed, EMPTY_SHA256])
+                           "".join(f"{k}:{headers[k]}\n" for k in sorted(headers)), signed, payload_sha256])
     scope = f"{date}/{region}/s3/aws4_request"
     to_sign = "\n".join(["AWS4-HMAC-SHA256", amz, scope, hashlib.sha256(canonical.encode()).hexdigest()])
     key = _h(_h(_h(_h(("AWS4" + secret_key).encode(), date), region), "s3"), "aws4_request")
     signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
-    return {"x-amz-date": amz, "x-amz-content-sha256": EMPTY_SHA256,
+    return {"x-amz-date": amz, "x-amz-content-sha256": payload_sha256,
             "Authorization": f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed}, "
                              f"Signature={signature}"}
 
 
-def url(cfg: dict) -> str:
-    q = "?list-type=2&max-keys=1"
+def url(cfg: dict, q: str = "?list-type=2&max-keys=1") -> str:
     if cfg.get("endpoint"):  # S3-compatible service: path-style
         return f"{cfg['endpoint']}/{cfg['bucket']}{q}"
     return f"https://{cfg['bucket']}.s3.{cfg['region']}.amazonaws.com/{q}"  # AWS: virtual-hosted
 
 
-def probe(cfg: dict, secret: dict) -> egress.Reply:
-    target = url(cfg)
+def probe(cfg: dict, secret: dict, q: str | None = None, max_body: int = egress.MAX_BODY) -> egress.Reply:
+    target = url(cfg, q) if q else url(cfg)
     headers = sign("GET", target, cfg["region"], secret["username"], secret["password"])
     try:
-        return egress.get(target, headers)
+        return egress.get(target, headers, max_body)
     finally:
         headers.clear()
 

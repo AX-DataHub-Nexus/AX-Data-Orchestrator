@@ -1,0 +1,17 @@
+# Where alerts go: email (dev: Mailpit via GF_SMTP_*). A messenger webhook can be added as a second receiver;
+# its URL is a secret, so it comes from the environment, never from this file.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: ops
+    receivers:
+      - uid: ops-email
+        type: email
+        settings: {addresses: "${UDCP_ALERT_EMAIL}", singleEmail: true}
+policies:
+  - orgId: 1
+    receiver: ops
+    group_by: [alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

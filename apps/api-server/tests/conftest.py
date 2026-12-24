@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+os.environ.setdefault("UDCP_OTLP_URL", "")  # tests never push ops metrics (udcp.metrics)
 for line in (Path(__file__).resolve().parents[3] / ".env").read_text().splitlines():
     if "=" in line and not line.lstrip().startswith("#"):
         k, v = line.split("=", 1)

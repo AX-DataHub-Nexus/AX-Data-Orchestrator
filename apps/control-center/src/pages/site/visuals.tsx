@@ -56,7 +56,7 @@ export function FlowCanvas() {
   return (
     <figure data-reveal className="relative overflow-hidden rounded-[32px] bg-grey-50 ring-1 ring-grey-100">
       <figcaption className="absolute bottom-4 left-4 z-10 md:bottom-5 md:left-5"><Chip>예시</Chip></figcaption>
-      <svg viewBox="0 0 1000 420" role="img" aria-label="API, 데이터베이스, 파일 저장소의 데이터가 AI 비서를 거쳐 표가 되고, 엑셀, API, 레시피 URL로 나가는 흐름" className="hidden w-full md:block">
+      <svg viewBox="0 0 1000 420" role="img" aria-label="API, 데이터베이스, 파일 저장소의 데이터가 에이전트를 거쳐 표가 되고, 엑셀, API, 레시피 URL로 나가는 흐름" className="hidden w-full md:block">
         <defs>
           <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.2" fill="#d1d6db" /></pattern>
           <filter id="lift" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="6" floodColor="#001733" floodOpacity="0.07" /></filter>
@@ -79,7 +79,7 @@ export function FlowCanvas() {
         ))}
         <g filter="url(#lift)" className="rv" style={{ '--i': 3 } as CSSProperties}>
           <rect x="312" y="62" width="280" height="296" rx="20" fill="#fff" />
-          <text x="334" y="96" fontSize="15" fontWeight="700" fill="#191f28">AI 비서</text>
+          <text x="334" y="96" fontSize="15" fontWeight="700" fill="#191f28">에이전트</text>
           <text x="572" y="96" textAnchor="end" fontSize="13" fontWeight="600" fill="#646e7b">곧 열려요</text>
           <rect x="370" y="114" width="202" height="40" rx="14" fill="#2a6de6" />
           <text x="471" y="139" textAnchor="middle" fontSize="14" fill="#fff">지난달 결제를 고객별로</text>
@@ -137,7 +137,7 @@ function MobileFlow({ src }: { src: readonly (readonly [string, string, number, 
       </div>
       {join}
       <div className={box}>
-        <p className="flex justify-between text-[15px] font-bold">AI 비서{soon}</p>
+        <p className="flex justify-between text-[15px] font-bold">에이전트{soon}</p>
         <p className="mt-3 w-fit rounded-[14px] bg-primary px-3 py-2 text-[14px] text-white">지난달 결제를 고객별로</p>
         <p className="mt-3 text-[14px] text-body">고객별 결제 합계 · 주별 추이</p>
       </div>

@@ -15,7 +15,7 @@ const FAMILIES: [IconName, string, string, string[]][] = [
   ['db', 'Redis 방식', '로그인과 PING만 보내요. 키나 값은 읽지 않아요.', REDIS],
   ['db', 'ClickHouse', 'HTTPS로 SELECT 1을 한 번 보내요. 테이블은 읽지 않아요.', CLICKHOUSE],
   ['box', 'S3 호환 저장소', '서명한 요청으로 버킷 목록을 한 건만 읽어 봐요. 시크릿 키는 보내지 않아요.', S3],
-  ['code', 'REST API', '정해 둔 경로로 요청을 한 번 보내고, 응답 코드로 결과를 판단해요.', ['직접 입력한 REST API', ...AI, ...WORK]],
+  ['code', 'REST API', '정해 둔 경로로 요청을 한 번 보내고, 응답 코드로 결과를 판단해요.', ['REST API', ...AI, ...WORK]],
 ]
 const RESULTS: ConnState[] = ['CONNECTED', 'AUTH_FAILED', 'PERMISSION_DENIED', 'RATE_LIMITED', 'TIMEOUT', 'CONNECTION_FAILED', 'DEGRADED']
 

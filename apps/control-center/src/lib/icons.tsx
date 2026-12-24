@@ -1,9 +1,10 @@
 import { useId } from 'react'
-import { BRANDS } from './brands'
+import { BRANDS, LOGOS } from './brands'
 
 // Inline SVG icons (stroke 1.75, 24 grid). Decorative by default: pair with visible text or pass a label.
 const P: Record<string, string> = {
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   plug: 'M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
   table: 'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14',
@@ -28,6 +29,8 @@ const P: Record<string, string> = {
   code: 'M8 7l-5 5 5 5M16 7l5 5-5 5',
   menu: 'M4 7h16M4 12h16M4 17h16',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
 }
 export type IconName = keyof typeof P
 
@@ -71,13 +74,15 @@ export function Wordmark({ className = 'h-8 w-auto' }: { className?: string }) {
   )
 }
 
-/** A service's logo on a tile (real mark when Simple Icons has it, otherwise the neutral initial; never a lookalike). */
+/** A service's logo on a tile: Simple Icons mark, else the vendor's original file, else the neutral initial. */
 export function BrandMark({ name, className = 'size-10 rounded-xl', plain = false }: { name: string; className?: string; plain?: boolean }) {
   const b = BRANDS[name]
+  const file = b ? undefined : LOGOS[name]
   return (
-    <span aria-hidden="true" className={`grid shrink-0 place-items-center ${b?.dark ? 'bg-ink' : plain ? 'bg-grey-50' : 'bg-white ring-1 ring-grey-200'} ${className}`}>
+    <span aria-hidden="true" className={`grid shrink-0 place-items-center overflow-hidden ${b?.dark ? 'bg-ink' : plain ? 'bg-grey-50' : 'bg-white ring-1 ring-grey-200'} ${className}`}>
       {b
         ? <svg viewBox="0 0 24 24" className="size-[52%]" fill={b.hex}><path d={b.path} /></svg>
+        : file ? <img src={file} alt="" className="size-[60%] object-contain" loading="lazy" decoding="async" />
         : <span className="text-[0.95em] font-bold text-sub">{name[0]}</span>}
     </span>
   )

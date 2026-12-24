@@ -1,0 +1,93 @@
+"""Ops signals for the Grafana alert rules (ADR-0012 §5), pushed as OTLP/HTTP JSON to the collector.
+
+The API pushes its request and 5xx counters; the worker pushes a heartbeat, the backup and restore-check ages,
+disk and memory headroom, and the TLS certificate expiry of UDCP_PUBLIC_HOST. Pushing is opt-in: it runs only
+when UDCP_OTLP_URL is set (tests set it empty). A push that fails is dropped: alerts see the gap, nothing blocks.
+"""
+import logging
+import os
+import shutil
+import socket
+import ssl
+import threading
+import time
+
+import httpx
+
+log = logging.getLogger("udcp.metrics")
+PUSH_EVERY = 30
+_start, _lock, _http = time.time_ns(), threading.Lock(), {"requests": 0, "errors": 0}
+
+
+def count(status: int) -> None:
+    with _lock:
+        _http["requests"] += 1
+        _http["errors"] += status >= 500
+
+
+def _gauge(name: str, value: float) -> dict:
+    return {"name": name, "gauge": {"dataPoints": [{"asDouble": float(value), "timeUnixNano": str(time.time_ns())}]}}
+
+
+def _sum(name: str, value: int) -> dict:
+    return {"name": name, "sum": {"aggregationTemporality": 2, "isMonotonic": True, "dataPoints": [
+        {"asInt": str(value), "startTimeUnixNano": str(_start), "timeUnixNano": str(time.time_ns())}]}}
+
+
+def api() -> list[dict]:
+    with _lock:
+        return [_sum("udcp_http_requests", _http["requests"]), _sum("udcp_http_errors", _http["errors"])]
+
+
+def _cert_expiry(host: str) -> float:
+    """notAfter of the certificate the host serves. Not verified on purpose: an expired or broken certificate must
+    still report a time (in the past), or the alert would see no data and stay quiet."""
+    from cryptography import x509
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    with socket.create_connection((host, 443), timeout=5) as raw, ctx.wrap_socket(raw, server_hostname=host) as s:
+        return x509.load_der_x509_certificate(s.getpeercert(binary_form=True)).not_valid_after_utc.timestamp()
+
+
+def worker() -> list[dict]:
+    from .ratelimit import _client  # the same Valkey the API uses
+    out = [_gauge("udcp_worker_last_seen", time.time())]
+    disk = shutil.disk_usage("/")
+    out.append(_gauge("udcp_disk_free_ratio", disk.free / disk.total))
+    mem = dict(line.split(":", 1) for line in open("/proc/meminfo"))
+    out.append(_gauge("udcp_memory_available_ratio", int(mem["MemAvailable"].split()[0]) / int(mem["MemTotal"].split()[0])))
+    try:
+        for key, name in (("udcp:backup:last_ok", "udcp_backup_last_ok"), ("udcp:backup:restore_ok", "udcp_restore_check_last_ok")):
+            if v := _client().get(key):
+                out.append(_gauge(name, float(v)))
+    except Exception as e:  # Valkey down: the backup gauges go missing and their alerts fire
+        log.warning("backup marks unreadable: %s", type(e).__name__)
+    if host := os.environ.get("UDCP_PUBLIC_HOST"):
+        try:
+            out.append(_gauge("udcp_tls_cert_expiry", _cert_expiry(host)))
+        except (OSError, ssl.SSLError) as e:
+            log.warning("certificate check failed: %s", type(e).__name__)
+    return out
+
+
+def push(service: str, metrics: list[dict]) -> None:
+    body = {"resourceMetrics": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]},
+                                 "scopeMetrics": [{"scope": {"name": "udcp"}, "metrics": metrics}]}]}
+    try:
+        httpx.post(os.environ["UDCP_OTLP_URL"].rstrip("/") + "/v1/metrics", json=body, timeout=5, trust_env=False).raise_for_status()
+    except httpx.HTTPError as e:
+        log.warning("metrics push failed: %s", type(e).__name__)
+
+
+def start(service: str, collect) -> None:
+    if not os.environ.get("UDCP_OTLP_URL"):
+        return
+
+    def loop() -> None:
+        while True:
+            try:
+                push(service, collect())
+            except Exception:  # a broken collector must never take the API or the worker down
+                log.exception("metrics collect failed")
+            time.sleep(PUSH_EVERY)
+    threading.Thread(target=loop, daemon=True, name="metrics").start()

@@ -1,0 +1,228 @@
+"""Briefs, datasets and ingest end to end: real Keycloak user, real Postgres, real S3 (SeaweedFS), a real local HTTP
+provider, the real worker claiming and running the job. Profile rules are also tested as pure functions."""
+import csv
+import io
+import json
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+import kc
+from test_members import h, workspace
+from udcp import profile, research, storage, worker
+from udcp.errors import UdcpError
+from udcp.main import app
+from udcp.provisioning import system_engine
+
+client = TestClient(app, raise_server_exceptions=False)
+GOOD = "good-key-" + "x" * 30
+ORDERS = {"data": [
+    {"id": 1, "total": 12.5, "ordered_at": "2026-01-03", "customer": {"email": "a@example.com"}, "tags": ["x"], "note": None},
+    {"id": 2, "total": 7.0, "ordered_at": "2026-02-11", "customer": {"email": "b@example.com"}, "tags": [], "note": None},
+    {"id": 3, "total": -1, "ordered_at": "2026-03-30", "customer": {"email": "=HYPERLINK(\"http://x\")"}, "tags": [], "note": "ok"},
+], "next_cursor": "abc"}
+
+
+# ---- pure rules ------------------------------------------------------------------------------------------------
+
+def test_records_found_automatically_or_by_path():
+    assert profile.records([{"a": 1}], None) == [{"a": 1}]
+    assert profile.records({"meta": {}, "items": [{"a": 1}]}, None) == [{"a": 1}]
+    assert profile.records({"a": {"b": [{"x": 1}]}}, "a.b") == [{"x": 1}]
+    with pytest.raises(UdcpError) as e:
+        profile.records({"a": 1}, "a.b")
+    assert e.value.code == "DATA.NO_RECORDS"
+
+
+def test_suggestions_come_from_the_data():
+    rows, doc = profile.rows_from(json.dumps(ORDERS).encode(), "")
+    assert rows[0]["customer.email"] == "a@example.com"  # nested object flattened
+    fields, prof, sug = profile.analyze(rows, doc, ["order_id", "total", "email"])
+    codes = {(s["code"], s["field"]) for s in sug}
+    assert prof == {"rows": 3, "columns": 6}
+    assert ("KEY", "id") in codes and ("MORE_PAGES", None) in codes and ("PII", "customer.email") in codes
+    assert ("DATE", "ordered_at") in codes and ("NESTED_LIST", "tags") in codes and ("MOSTLY_EMPTY", "note") in codes
+    cov = next(s for s in sug if s["code"] == "BRIEF_COVERAGE")
+    assert cov["level"] == "warn" and "order_id" in cov["message"]  # total and email are there, order_id is not
+
+
+def test_research_ranks_operations_by_brief_coverage():
+    result = {"operations": [
+        {"path": "/users", "fields": [{"name": "name"}], "records_path": "", "ready": True},
+        {"path": "/orders", "fields": [{"name": "id"}, {"name": "total"}], "records_path": "data", "ready": True},
+    ]}
+    ranked = research.rank(result, ["total", "id"])
+    assert ranked["best_for_brief"] == "/orders" and ranked["operations"][0]["coverage"]["score"] == 1.0
+
+
+def test_storage_is_write_once():
+    key = f"raw/zz_test/{uuid.uuid4()}.json"
+    storage.put(key, b"{}")
+    assert storage.get(key) == b"{}"
+    with pytest.raises(UdcpError) as e:
+        storage.put(key, b"overwrite")
+    assert e.value.code == "CONFLICT.ALREADY_EXISTS" and storage.get(key) == b"{}"
+
+
+# ---- end to end ------------------------------------------------------------------------------------------------
+
+class Provider(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        if GOOD not in self.headers.get("Authorization", ""):
+            self.send_response(401)
+            self.end_headers()
+            return
+        body = {"/orders": json.dumps(ORDERS).encode(), "/html": b"<html>hi</html>"}.get(self.path, b"[]")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture(scope="module")
+def base():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+@pytest.fixture
+def ws(base, monkeypatch):
+    if not kc.reachable():
+        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", base.split("//")[1])
+    users = []
+
+    def make():
+        u = kc.User()
+        users.append(u)
+        return u, workspace(u)
+    yield make
+    for u in users:
+        u.delete()
+
+
+def connection(u, tid, base, key=GOOD):
+    r = client.post("/api/v1/connections", headers=h(u, tid), json={
+        "preset": "custom_rest", "name": "shop-" + uuid.uuid4().hex[:6], "auth_type": "bearer",
+        "config": {"endpoint": base, "test_path": "/orders"}, "secret": {"value": key}})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def drain(jid) -> dict:
+    """Run the real worker over queued ingest jobs until ours has finished."""
+    while (j := worker.claim(["dataset.ingest"])) is not None:
+        worker.run(j)
+    with system_engine().begin() as s:
+        return dict(s.execute(text("select state, result from platform.jobs where id = :id"), {"id": jid}).mappings().one())
+
+
+def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    b = client.post("/api/v1/briefs", headers=h(u, tid), json={"title": "월별 매출", "goal": "주문 합계", "fields": ["total", "order_id"]})
+    assert b.status_code == 201
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "orders", "path": "/orders", "brief_id": b.json()["id"]}).json()
+    assert client.get("/api/v1/datasets", headers=h(u, tid)).json()[0]["job_state"] == "QUEUED"
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 3
+
+    got = client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()
+    assert got["row_count"] == 3 and got["job_state"] == "COMPLETED"
+    codes = {s["code"] for s in got["latest"]["suggestions"]}
+    assert {"KEY", "MORE_PAGES", "PII", "BRIEF_COVERAGE"} <= codes
+    assert client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2", headers=h(u, tid)).json()["total"] == 3
+
+    r = client.get(f"/api/v1/datasets/{d['id']}/export.csv", headers=h(u, tid))
+    table = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+    assert table[0][:2] == ["id", "total"] and len(table) == 4
+    assert table[3][table[0].index("customer.email")].startswith("'=")  # formula neutralised
+    assert table[3][table[0].index("total")] == "-1"  # numbers are not formulas
+
+    with system_engine().begin() as s:
+        raw_key = s.execute(text("select raw_key from platform.dataset_versions where dataset_id = :d"),
+                            {"d": d["id"]}).scalar_one()
+    assert raw_key.startswith(f"raw/{tid}/") and json.loads(storage.get(raw_key)) == ORDERS  # byte-for-byte source
+
+    again = client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()
+    twice = client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()
+    assert twice == {"job_id": again["job_id"], "already_queued": True}  # no pile-up while one is queued
+    assert drain(again["job_id"])["state"] == "COMPLETED"
+    assert len(client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()["versions"]) == 2
+
+
+@pytest.mark.parametrize("key,path,code", [("wrong", "/orders", "AUTH.INVALID_CREDENTIALS"),
+                                           (GOOD, "/html", "DATA.NO_RECORDS")])
+def test_ingest_failures_are_classified_and_not_retried(ws, base, key, path, code):
+    u, tid = ws()
+    cid = connection(u, tid, base, key)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "x", "path": path}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "FAILED" and job["result"] == {"error_code": code}
+    assert client.get("/api/v1/datasets", headers=h(u, tid)).json()[0]["job_error"] == code
+
+
+def test_another_workspace_cannot_see_or_use_a_dataset(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"}).json()
+    other, otid = ws()
+    assert client.get(f"/api/v1/datasets/{d['id']}", headers=h(other, otid)).json()["error_code"] == "VAL.NOT_FOUND"
+    assert client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(other, otid)).json()["error_code"] == "VAL.NOT_FOUND"
+    r = client.post("/api/v1/datasets", headers=h(other, otid), json={"connection_id": cid, "name": "steal", "path": "/orders"})
+    assert r.json()["error_code"] == "VAL.NOT_FOUND"  # someone else's connection (and its key) is invisible
+
+
+def test_scheduled_refresh_queues_once_when_due(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"}).json()
+    drain(d["job_id"])
+    url = f"/api/v1/datasets/{d['id']}/schedule"
+    assert client.put(url, headers=h(u, tid), json={"every_hours": 2}).json()["error_code"] == "VAL.INVALID_INPUT"
+    assert client.put(url, headers=h(u, tid), json={"every_hours": 6}).json()["every_hours"] == 6
+    assert client.get("/api/v1/datasets", headers=h(u, tid)).json()[0]["sync_every_hours"] == 6
+    count = "select count(*) from platform.jobs where payload->>'dataset_id' = :d"
+    with system_engine().begin() as s:
+        before = s.execute(text(count), {"d": d["id"]}).scalar_one()
+        s.execute(text("update platform.datasets set next_sync_at = now() - interval '1 minute' where id = :d"), {"d": d["id"]})
+    worker.sync_datasets()
+    worker.sync_datasets()  # not due any more: no second job
+    with system_engine().begin() as s:
+        assert s.execute(text(count), {"d": d["id"]}).scalar_one() == before + 1
+        nxt = s.execute(text("select next_sync_at > now() + interval '5 hours' from platform.datasets where id = :d"),
+                        {"d": d["id"]}).scalar_one()
+    assert nxt
+    assert client.put(url, headers=h(u, tid), json={"every_hours": None}).json()["next_sync_at"] is None
+
+
+def test_a_connection_with_datasets_cannot_be_deleted(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"})
+    r = client.delete(f"/api/v1/connections/{cid}", headers=h(u, tid))
+    assert r.status_code == 409 and r.json()["error_code"] == "CONFLICT.IN_USE"  # was a 500 (FK violation)
+
+
+def test_example_data_runs_the_whole_flow_without_any_outside_call(ws):
+    owner, tid = ws()
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json={"preset": "sample", "name": "예시"}).json()
+    assert c["state"] == "CONFIGURED"
+    assert client.post(f"/api/v1/connections/{c['id']}/test", headers=h(owner, tid)).json()["result"] == "CONNECTED"
+    d = client.post("/api/v1/datasets", headers=h(owner, tid), json={
+        "connection_id": c["id"], "name": "orders", "path": "/orders", "records_path": "data"}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 200
+    rows = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2", headers=h(owner, tid)).json()
+    assert rows["total"] == 200 and rows["rows"][0]["order_id"] == "O0001"
+    bad = client.post("/api/v1/datasets", headers=h(owner, tid), json={"connection_id": c["id"], "name": "x", "path": "/nope"}).json()
+    assert drain(bad["job_id"])["state"] == "FAILED"

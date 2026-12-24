@@ -143,3 +143,32 @@ def test_audit_chain_records_and_detects_tampering(user):
     r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
     assert r["chain_intact"] is False and r["first_broken_seq"] == 3
     admin.dispose()
+
+
+def test_my_devices_lists_and_ends_only_my_sessions():
+    u, other = kc.User(), kc.User()
+    try:
+        devices = client.get("/api/v1/me/devices", headers=h(u)).json()
+        sid = devices[0]["sessions"][0]["id"]
+        assert devices[0]["current"] is True
+        assert client.delete("/api/v1/me/sessions/../x", headers=h(u)).status_code in (404, 422)
+        client.delete(f"/api/v1/me/sessions/{sid}", headers=h(other))  # someone else's id: Keycloak scopes it to the caller
+        assert any(s["id"] == sid for d in client.get("/api/v1/me/devices", headers=h(u)).json() for s in d["sessions"])
+    finally:
+        u.delete()
+        other.delete()
+
+
+def test_pruned_audit_keeps_a_verifiable_chain(user, monkeypatch):
+    """Retention (0021): old events go, the anchor keeps the chain checkable, and new events continue from it."""
+    from udcp import worker
+    owner = user()
+    tid = workspace(owner)
+    client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune@example.com", "role": "viewer"})
+    monkeypatch.setattr(worker, "KEEP_AUDIT", "0 days")
+    assert worker.prune_audit(only=tid) >= 2
+    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    assert r["events"] == [] and r["chain_intact"] is True
+    client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune2@example.com", "role": "viewer"})
+    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    assert r["events"][0]["seq"] == 3 and r["chain_intact"] is True  # continues after the anchor (seq 1-2 pruned)

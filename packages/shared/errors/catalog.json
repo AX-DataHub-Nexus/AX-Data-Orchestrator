@@ -35,11 +35,23 @@
   "recovery_action": "NONE",
   "ko": "AI 결과가 요구 형식과 맞지 않습니다."
  },
+ "AI.KEY_BILLING_INACTIVE": {
+  "status": 402,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "이 AI 키는 결제가 활성화되지 않았거나 크레딧이 부족합니다. 해당 AI 서비스의 결제 설정을 확인하세요."
+ },
+ "AI.NOT_CONFIGURED": {
+  "status": 503,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "이 AI의 키가 아직 없습니다. 관리자가 에이전트 화면의 'AI 키'에서 넣을 수 있어요."
+ },
  "AI.PROVIDER_UNAVAILABLE": {
   "status": 503,
   "retryable": true,
   "recovery_action": "FALLBACK_PROVIDER",
-  "ko": "AI Provider를 사용할 수 없습니다."
+  "ko": "AI 서비스에 잠시 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
  },
  "AI.RATE_LIMITED": {
   "status": 429,
@@ -77,11 +89,41 @@
   "recovery_action": "RETRY_BACKOFF",
   "ko": "인증 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
  },
+ "AUTH.SSH_KEY_REJECTED": {
+  "status": 401,
+  "retryable": false,
+  "recovery_action": "CHECK_ENDPOINT",
+  "ko": "SSH 서버가 Nexus의 공개키를 거절했어요. 공개키를 해당 사용자의 authorized_keys에 넣었는지 확인해 주세요."
+ },
  "AUTH.UNAUTHENTICATED": {
   "status": 401,
   "retryable": false,
   "recovery_action": "REAUTHORIZE",
   "ko": "로그인이 필요합니다."
+ },
+ "BILLING.CREDITS_REQUIRED": {
+  "status": 402,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "크레딧이 부족해요. '크레딧' 화면에서 충전하거나, 이번 달 무료 사용량이 남은 무료 모델을 고르세요."
+ },
+ "BILLING.NOT_CONFIGURED": {
+  "status": 503,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "결제 연동이 아직 설정되지 않았습니다. 관리자에게 문의하세요."
+ },
+ "BILLING.PAYMENT_FAILED": {
+  "status": 402,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "결제가 승인되지 않았습니다. 카드 정보를 확인하거나 다른 카드로 다시 시도하세요."
+ },
+ "BILLING.PROVIDER_UNAVAILABLE": {
+  "status": 502,
+  "retryable": true,
+  "recovery_action": "RETRY_BACKOFF",
+  "ko": "결제사와 통신하지 못했습니다. 잠시 후 다시 시도하세요."
  },
  "CONFLICT.ALREADY_EXISTS": {
   "status": 409,
@@ -107,6 +149,12 @@
   "recovery_action": "RELOAD",
   "ko": "같은 요청을 처리하고 있습니다."
  },
+ "CONFLICT.IN_USE": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이 항목을 쓰는 데이터셋이 있어요. 그 데이터셋을 먼저 지운 뒤 다시 시도하세요."
+ },
  "CONFLICT.STATE_CHANGED": {
   "status": 409,
   "retryable": true,
@@ -124,6 +172,12 @@
   "retryable": false,
   "recovery_action": "FIX_SOURCE",
   "ko": "데이터 정합성 규칙을 위반했습니다."
+ },
+ "DATA.NO_RECORDS": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "응답에서 표로 만들 목록을 찾지 못했습니다. 목록이 들어 있는 경로를 지정하세요."
  },
  "DATA.RECONCILIATION_MISMATCH": {
   "status": 409,
@@ -257,11 +311,41 @@
   "recovery_action": "RETRY_BACKOFF",
   "ko": "연결이 중간에 끊어졌습니다."
  },
+ "NET.SSH_FAILED": {
+  "status": 502,
+  "retryable": true,
+  "recovery_action": "RETRY_BACKOFF",
+  "ko": "SSH 서버(배스천)와 연결하지 못했어요. 주소와 포트를 확인해 주세요."
+ },
+ "NET.SSH_FORWARD_DENIED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "CHECK_ENDPOINT",
+  "ko": "SSH 서버가 DB로의 포트 전달을 막았어요. 배스천 sshd_config에서 이 사용자의 AllowTcpForwarding을 local(또는 yes)로 켜 주세요."
+ },
+ "NET.SSH_HOST_KEY_CHANGED": {
+  "status": 502,
+  "retryable": false,
+  "recovery_action": "CHECK_ENDPOINT",
+  "ko": "SSH 서버(배스천)의 지문이 고정한 것과 달라요. 서버를 바꾼 게 아니라면 가로채기일 수 있으니 연결하지 않았어요."
+ },
+ "NET.SSH_HOST_KEY_UNVERIFIED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "CHECK_ENDPOINT",
+  "ko": "SSH 서버(배스천)의 지문을 아직 확인하지 않았어요. 화면에 보이는 지문이 서버의 지문과 같은지 확인한 뒤 고정해 주세요."
+ },
  "NET.TLS_FAILED": {
   "status": 502,
   "retryable": true,
   "recovery_action": "CHECK_ENDPOINT",
   "ko": "보안 연결(TLS)에 실패했습니다."
+ },
+ "NET.NO_EVENTS": {
+  "status": 409,
+  "retryable": true,
+  "recovery_action": "CHECK_ENDPOINT",
+  "ko": "아직 받은 이벤트가 없어요. 보내는 서비스에 받는 주소와 서명 비밀값을 넣고 테스트 이벤트를 보내 보세요."
  },
  "NET.UNEXPECTED_RESPONSE": {
   "status": 502,
@@ -377,11 +461,23 @@
   "recovery_action": "NONE",
   "ko": "현재 상태에서는 이 작업을 할 수 없습니다."
  },
+ "STORAGE.UNAVAILABLE": {
+  "status": 503,
+  "retryable": true,
+  "recovery_action": "RETRY_BACKOFF",
+  "ko": "데이터 보관소에 잠시 접근할 수 없습니다. 잠시 후 다시 시도하세요."
+ },
  "TENANT.CONTEXT_MISSING": {
   "status": 500,
   "retryable": false,
   "recovery_action": "CONTACT_ADMIN",
   "ko": "테넌트 정보가 없어 요청을 처리할 수 없습니다."
+ },
+ "TENANT.DELETION_SCHEDULED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "삭제 예정인 워크스페이스입니다. 소유자가 복구하면 다시 쓸 수 있습니다."
  },
  "TENANT.LAST_OWNER": {
   "status": 409,
@@ -425,6 +521,12 @@
   "recovery_action": "FIX_INPUT",
   "ko": "입력값이 올바르지 않습니다."
  },
+ "VAL.INVALID_SPEC": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "OpenAPI 문서를 읽을 수 없습니다. 주소가 OpenAPI(JSON 또는 YAML) 문서를 가리키는지 확인하세요."
+ },
  "VAL.INVITATION_INVALID": {
   "status": 400,
   "retryable": false,
@@ -442,6 +544,12 @@
   "retryable": false,
   "recovery_action": "FIX_INPUT",
   "ko": "요청한 대상을 찾을 수 없습니다."
+ },
+ "VAL.PREVIEW_REQUIRED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "AI 단계가 아직 실행되지 않았어요. 먼저 '실행'으로 결과를 확인한 뒤 내보내 주세요."
  },
  "VAL.SECRET_REQUIRED": {
   "status": 409,

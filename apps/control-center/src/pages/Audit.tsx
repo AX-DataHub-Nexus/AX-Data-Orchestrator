@@ -1,25 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, type AuditPage } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { ACTION_KO } from '../lib/labels'
-import { Card, Chip, ErrorBox, PageTitle } from '../lib/ui'
+import { Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
 
 const DETAIL_KO: Record<string, string> = { email: '이메일', role: '역할', name: '이름', preset: '서비스', version: '키 버전' }
 
 export function Audit({ tenant }: { tenant: string }) {
   const [page, setPage] = useState<AuditPage | null>(null)
   const [error, setError] = useState<unknown>(null)
-  useEffect(() => { api<AuditPage>('/audit-events?limit=200', { tenant }).then(setPage, setError) }, [tenant])
+  const load = useCallback(() => { setError(null); api<AuditPage>('/audit-events?limit=200', { tenant }).then(setPage, setError) }, [tenant])
+  useEffect(load, [load])
 
   return (
     <>
-      <PageTitle title="활동 기록" sub="누가 언제 무엇을 바꿨는지 남겨요. 기록이 조작되면 바로 알 수 있어요."
+      <PageTitle title="활동 기록" sub="누가 언제 무엇을 바꿨는지 기록해요. 기록이 지워지거나 고쳐지면 표시돼요."
         action={page && (page.chain_intact
           ? <Chip tone="ok"><Icon name="check" className="mr-1 size-3.5" />기록이 온전해요</Chip>
           : <span role="alert"><Chip tone="err">{page.first_broken_seq}번째 기록부터 바뀐 흔적이 있어요</Chip></span>)} />
-      <ErrorBox error={error} />
+      <ErrorBox error={error} onRetry={page ? undefined : load} />
       <Card className="p-2 md:p-3">
-        {page && page.events.length === 0 && <p className="p-5 text-[15px] text-sub">아직 기록이 없어요.</p>}
+        {!page && !error && <div className="p-2"><Skeleton className="h-14" count={5} /></div>}
+        {page && page.events.length === 0 && <Empty icon="log" title="아직 기록이 없어요" body="데이터를 연결하거나 멤버를 초대하면 누가 언제 했는지 여기에 남아요." />}
         <ul>
           {page?.events.map((e) => {
             const detail = Object.entries(e.detail).filter(([k, v]) => DETAIL_KO[k] && v != null)

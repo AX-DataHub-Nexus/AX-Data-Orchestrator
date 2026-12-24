@@ -12,7 +12,12 @@ dependencies = [
   "email-validator>=2",
   "httpx>=0.28",
   "pymysql>=1.1",
-  "dnspython>=2.6",  # MongoDB mongodb+srv lookup (already pulled in by email-validator)
+  "dnspython>=2.6",
+  "pyyaml>=6",  # OpenAPI documents in YAML (already pulled in by uvicorn[standard])  # MongoDB mongodb+srv lookup (already pulled in by email-validator)
+  "anthropic>=1",
+  "redis>=8.2.1",
+  "paramiko>=5.1.0",
+  "oracledb>=26.2.0",
 ]
 
 [dependency-groups]

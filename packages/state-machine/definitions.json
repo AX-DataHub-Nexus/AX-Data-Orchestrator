@@ -382,5 +382,20 @@
     "FAILED"
    ]
   }
+ },
+ "tenant": {
+  "initial": "ACTIVE",
+  "terminal": [
+   "DELETED"
+  ],
+  "transitions": {
+   "ACTIVE": [
+    "DELETION_SCHEDULED"
+   ],
+   "DELETION_SCHEDULED": [
+    "ACTIVE",
+    "DELETED"
+   ]
+  }
  }
 }

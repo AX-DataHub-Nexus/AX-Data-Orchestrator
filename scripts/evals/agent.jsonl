@@ -1,0 +1,12 @@
+{"prompt": "지금 연결된 데이터 소스가 뭐가 있는지 알려 줘", "expect": "list_connections"}
+{"prompt": "우리 워크스페이스에 연결된 DB 목록 보여 줘", "expect": "list_connections"}
+{"prompt": "가져온 데이터셋 목록을 보여 줘", "expect": "list_datasets"}
+{"prompt": "최근에 적재한 데이터셋이 잘 들어왔는지 목록부터 확인해 줘", "expect": "list_datasets"}
+{"prompt": "데이터셋 3f2b1c9e-8a7d-4e21-9b55-0c1d2e3f4a5b 의 품질을 확인해 줘", "expect": "get_dataset"}
+{"prompt": "연결 7c1e2d3f-1111-4a2b-9c3d-123456789abc 에 어떤 표와 열이 있는지 봐 줘", "expect": "get_catalog"}
+{"prompt": "연결 7c1e2d3f-1111-4a2b-9c3d-123456789abc 에서 orders 표의 행 수를 세어 줘", "expect": "query_connection"}
+{"prompt": "https://petstore3.swagger.io/api/v3/openapi.json 문서를 읽고 pet 이름과 상태를 주는 엔드포인트를 찾아 줘", "expect": "research_openapi"}
+{"prompt": "월별 매출 분석 니즈를 저장해 줘. 필요한 열은 order_id, amount, ordered_at 이야", "expect": "propose_brief"}
+{"prompt": "연결 7c1e2d3f-1111-4a2b-9c3d-123456789abc 에 daily_sales 라는 집계용 표를 만들어 줘", "expect": ["get_catalog", "propose_sql"]}
+{"prompt": "데이터를 좀 보고 싶어", "expect": "ask"}
+{"prompt": "안녕하세요", "expect": "ask"}

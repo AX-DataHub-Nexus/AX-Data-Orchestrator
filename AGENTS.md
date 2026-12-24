@@ -15,6 +15,7 @@ This file is the single source of truth for every coding agent (Claude Code, Cod
 - `make verify`: real connectivity and privilege checks. Must stay all PASS.
 - `make db-roles`: apply the idempotent DB role model to an existing local DB.
 - `make migrate` / `make test` / `make api`: apply migrations, run api-server tests against real local Postgres (must stay all PASS; test workspaces use slug prefix `zz_test_` and are removed by `make test-clean` afterwards), run the API.
+- `make e2e`: console E2E (Playwright) against the running stack (`make api`, `make worker`, `npm run dev`); cleans up after.
 - `make keycloak-sync`: apply the identity policy (ADR-0010). `make ci`: everything CI checks (.github/workflows/ci.yml) against the running stack.
 - `make down`: stop the stack. Never use `down -v` without the user's approval, because it deletes data volumes.
 
@@ -37,4 +38,4 @@ This file is the single source of truth for every coding agent (Claude Code, Cod
 | — | solution-architect, researcher, frontend/backend/data/database engineer, security-reviewer, code-reviewer, qa, performance, technical-writer | defined when Phase 1b starts (docs/architecture/11) |
 
 ## Design docs
-docs/architecture/00 (gap analysis and critical review) · 01 (architecture) · 04 (state machines) · 05 (errors) · 07 (adapters) · 10 (AI provider capabilities) · 11 (multi-AI) · roadmap · test-plan · docs/database/erd · docs/operations/{infrastructure,retry-recovery} · docs/security/security-architecture · docs/adr/
+docs/architecture/00 (gap analysis and critical review) · 01 (architecture) · 04 (state machines) · 05 (errors) · 07 (adapters) · 10 (AI provider capabilities) · 11 (multi-AI) · roadmap · test-plan · docs/database/erd · docs/operations/{infrastructure,retry-recovery} · docs/security/security-architecture · docs/adr/ (운영 무료 기준 결정: ADR-0012)

@@ -97,7 +97,7 @@ def pin(host: str, port: int, *, plain: bool) -> str:
     return str(ips[0])
 
 
-def get(url: str, headers: dict[str, str]) -> Reply:
+def get(url: str, headers: dict[str, str], max_body: int = MAX_BODY, method: str = "GET", content: bytes | None = None) -> Reply:
     scheme, host, port, ip = resolve(url)
     u = urlsplit(url)
     netloc = (f"[{ip}]" if ":" in ip else ip) + f":{port}"
@@ -125,7 +125,7 @@ def get(url: str, headers: dict[str, str]) -> Reply:
         with httpx.Client(follow_redirects=False, timeout=TIMEOUT, trust_env=False) as c:
             clean = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding")}
             # identity: a few KB of gzip must not inflate past MAX_BODY before the cap can look at it
-            req = c.build_request("GET", pinned, headers={**clean, "Host": u.netloc.rsplit("@", 1)[-1],
+            req = c.build_request(method, pinned, content=content, headers={**clean, "Host": u.netloc.rsplit("@", 1)[-1],
                                                           "Accept-Encoding": "identity"},
                                   extensions={"sni_hostname": host, "trace": trace})
             r = c.send(req, stream=True)
@@ -135,11 +135,11 @@ def get(url: str, headers: dict[str, str]) -> Reply:
                     if time.monotonic() - start > DEADLINE:
                         raise httpx.ReadTimeout("overall deadline exceeded")
                     body += chunk
-                    if len(body) >= MAX_BODY:
+                    if len(body) >= max_body:
                         break
                 if time.monotonic() - start > DEADLINE:  # the cut ends a close-delimited body as a clean EOF
                     raise httpx.ReadTimeout("overall deadline exceeded")
-                return Reply(r.status_code, body[:MAX_BODY], {k.lower(): v for k, v in r.headers.items()})
+                return Reply(r.status_code, body[:max_body], {k.lower(): v for k, v in r.headers.items()})
             finally:
                 r.close()
     except httpx.TransportError:

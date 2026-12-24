@@ -1,13 +1,13 @@
 import type { CSSProperties } from 'react'
 import { Icon } from '../../lib/icons'
 import { AI, CLICKHOUSE, MONGO, MSSQL, MYSQL, PG, REDIS, S3, TOTAL, WORK, type Service } from './data'
-import { CtaBand, ServiceTile, SiteShell, SoonList, type SiteProps } from './Shell'
+import { CtaBand, ServiceTile, SiteShell, type SiteProps } from './Shell'
 
 const GROUPS: [string, Service[]][] = [
   ['데이터베이스', [...PG.map((n): Service => [n, 'PostgreSQL 방식', 'db']), ...MYSQL.map((n): Service => [n, 'MySQL 방식', 'db']), ...MSSQL.map((n): Service => [n, 'SQL Server 방식', 'db']), ...MONGO.map((n): Service => [n, 'MongoDB 방식', 'db']), ...REDIS.map((n): Service => [n, 'Redis 방식', 'db']), ...CLICKHOUSE.map((n): Service => [n, 'ClickHouse HTTP', 'db'])]],
   ['파일 저장소', S3.map((n): Service => [n, 'S3 호환 저장소', 'box'])],
   ['AI', AI.map((n): Service => [n, 'AI API', 'spark'])],
-  ['업무 · 개발 · 수집', [['REST API 직접 입력', '어떤 REST API든', 'code'], ...WORK.map((n): Service => [n, 'REST API', 'plug'])]],
+  ['업무 · 개발 · 수집', [['REST API', '어떤 REST API든', 'code'], ...WORK.map((n): Service => [n, 'REST API', 'plug'])]],
 ]
 
 export function Integrations(p: SiteProps) {
@@ -36,10 +36,9 @@ export function Integrations(p: SiteProps) {
           </section>
         ))}
         <div className="grid gap-6 border-t border-grey-200 pt-10">
-          <SoonList />
           <p className="flex items-start gap-2 text-[15px] leading-[1.7] text-body">
             <Icon name="code" className="mt-1 size-4 shrink-0 text-primary" />
-            찾는 서비스가 없나요? ‘REST API 직접 입력’으로 주소와 키만 있으면 대부분의 API를 연결할 수 있어요.
+            찾는 서비스가 없나요? ‘REST API’로 주소와 키만 있으면 대부분의 API를 연결할 수 있어요.
           </p>
         </div>
       </div>

@@ -68,3 +68,25 @@ def test_missing_tenant_context_maps_to_common_error():
     r = client.get("/api/v1/_test/no-tenant")
     assert r.status_code == 500 and r.json()["error_code"] == "TENANT.CONTEXT_MISSING"
     assert r.json()["error_message"].startswith("테넌트")
+
+
+def test_egress_ips_are_public_and_parsed_strictly(monkeypatch):
+    import pytest
+    from udcp import config, main
+    assert config.parse_ips("203.0.113.10, 198.51.100.0/29") == ["203.0.113.10", "198.51.100.0/29"]
+    with pytest.raises(ValueError):
+        config.parse_ips("203.0.113.300")  # a typo fails at start-up instead of misleading customers
+    monkeypatch.setattr(main, "EGRESS_IPS", ["203.0.113.10"])
+    assert client.get("/api/v1/meta/egress").json() == {"ips": ["203.0.113.10"]}
+
+
+def test_public_status_names_components_only():
+    from udcp import worker
+    worker.alive()
+    r = client.get("/api/v1/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body["components"]) == {"api", "database", "cache", "storage", "worker"}
+    assert set(body["components"].values()) <= {"UP", "DOWN"} and body["status"] in ("UP", "DEGRADED")
+    assert body["components"]["database"] == "UP" and body["components"]["worker"] == "UP"
+    assert "environment" not in body and "error" not in r.text.lower()

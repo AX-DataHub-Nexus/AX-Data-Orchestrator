@@ -1,0 +1,62 @@
+"""Workspace API tokens (0020) against real Postgres and real Keycloak users."""
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+import kc
+from test_members import h, workspace
+from udcp.main import app
+from udcp.provisioning import system_engine
+
+client = TestClient(app)
+
+
+@pytest.fixture
+def team():
+    if not kc.reachable():
+        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    owner, admin = kc.User(), kc.User()
+    tid = workspace(owner)
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'admin')"),
+                  {"t": tid, "u": admin.id, "e": admin.email})
+    yield owner, admin, tid
+    owner.delete()
+    admin.delete()
+
+
+def bearer(token, tid=None):
+    return {"Authorization": f"Bearer {token}"} | ({"X-Tenant-Id": str(tid)} if tid else {})
+
+
+def test_token_acts_in_its_workspace_only_and_dies_with_revoke_or_its_creator(team):
+    owner, admin, tid = team
+    r = client.post("/api/v1/api-tokens", headers=h(admin, tid), json={"name": "nightly\njob"})
+    assert r.status_code == 422  # control characters never reach a name
+    viewer = client.post("/api/v1/api-tokens", headers=h(admin, tid), json={"name": "대시보드", "days": 30}).json()
+    editor = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "적재", "role": "editor"}).json()
+    assert viewer["token"].startswith("nx_") and viewer["role"] == "viewer" and viewer["prefix"] == viewer["token"][:10]
+
+    assert client.get("/api/v1/connections", headers=bearer(viewer["token"])).status_code == 200  # no tenant header needed
+    other = workspace(owner)
+    assert client.get("/api/v1/connections", headers=bearer(viewer["token"], other)).status_code == 403
+    assert client.post("/api/v1/briefs", headers=bearer(viewer["token"]), json={"title": "x"}).status_code == 403
+    assert client.post("/api/v1/briefs", headers=bearer(editor["token"]), json={"title": "x"}).status_code == 201
+    # people-only routes and manager routes refuse tokens
+    assert client.get("/api/v1/me", headers=bearer(editor["token"])).status_code == 403
+    assert client.post("/api/v1/tenants", headers=bearer(editor["token"]), json={"slug": "zz_test_tok", "name": "x"}).status_code == 403
+    assert client.post("/api/v1/api-tokens", headers=bearer(editor["token"]), json={"name": "y"}).status_code == 403
+    assert client.get("/api/v1/connections", headers=bearer("nx_" + "A" * 43)).status_code == 401
+
+    with system_engine().connect() as s:
+        assert s.execute(text("select count(*) from platform.api_tokens where prefix = :p and token_hash is not null"),
+                         {"p": viewer["prefix"]}).scalar() == 1
+        assert s.execute(text("select count(*) from audit.audit_events where tenant_id = :t and actor_sub = :a"),
+                         {"t": tid, "a": f"token:{editor['id']}"}).scalar() >= 1  # the brief it made is audited as the token
+    listed = client.get("/api/v1/api-tokens", headers=h(owner, tid)).json()
+    assert {t["name"] for t in listed} == {"대시보드", "적재"} and all("token" not in t and "token_hash" not in t for t in listed)
+
+    assert client.delete(f"/api/v1/api-tokens/{editor['id']}", headers=h(owner, tid)).status_code == 204
+    assert client.get("/api/v1/connections", headers=bearer(editor["token"])).status_code == 401
+    assert client.delete(f"/api/v1/members/{admin.id}", headers=h(owner, tid)).status_code == 204
+    assert client.get("/api/v1/connections", headers=bearer(viewer["token"])).status_code == 401  # its creator left

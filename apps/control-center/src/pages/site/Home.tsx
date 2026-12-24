@@ -3,7 +3,7 @@ import { Icon, type IconName } from '../../lib/icons'
 import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
 import { APIS, DATA, PRODUCTS, TOTAL } from './data'
-import { Link, ServiceTile, SiteShell, SoonList, type SiteProps } from './Shell'
+import { Link, ServiceTile, SiteShell, type SiteProps } from './Shell'
 import { AgentSample, AutomationSample, FlowCanvas } from './visuals'
 
 export function Home(p: SiteProps) {
@@ -42,7 +42,8 @@ export function Home(p: SiteProps) {
         <div className="mt-12 grid gap-3">
           {[DATA, APIS].map((row, r) => (
             <div key={r} className="marquee">
-              <div className={`marquee-track${r ? ' marquee-track--rev' : ''}`}>
+              {/* duration per tile, so both rows move at the same speed whatever their length */}
+              <div className={`marquee-track${r ? ' marquee-track--rev' : ''}`} style={{ '--marquee-dur': `${row.length * 2.4}s` } as CSSProperties}>
                 {[0, 1].map((copy) => (
                   <ul key={copy} aria-hidden={copy === 1 || undefined} className="flex gap-3">
                     {row.map((s) => <ServiceTile key={s[0]} s={s} />)}
@@ -52,7 +53,6 @@ export function Home(p: SiteProps) {
             </div>
           ))}
         </div>
-        <div className="mx-auto mt-10 max-w-[1200px] px-6"><SoonList /></div>
       </section>
 
       <section className="mx-auto max-w-[1200px] px-6 py-24 md:py-32">

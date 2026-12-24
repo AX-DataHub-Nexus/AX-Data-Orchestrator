@@ -119,4 +119,4 @@ def test_every_preset_is_public_and_complete(user):  # noqa: F811
     listed = {p["key"]: p for p in client.get("/api/v1/connection-presets", headers=h(user())).json()}
     assert set(listed) == set(PRESETS)
     for p in listed.values():
-        assert p["name"] and p["category"] and p["kind"] and (p["docs_url"] or p["key"] == "custom_rest")
+        assert p["name"] and p["category"] and p["kind"] and (p["docs_url"] or p["key"] in ("custom_rest", "sample"))

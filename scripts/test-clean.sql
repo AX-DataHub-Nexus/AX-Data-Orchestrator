@@ -6,8 +6,24 @@
 begin;
 set local session_replication_role = replica;
 create temp table gone on commit drop as
-  select id from platform.tenants where slug like 'zz\_test\_%' or slug ~ '^(t|w)_[0-9a-f]{12}$';
+  select id from platform.tenants where slug like 'zz\_test\_%' or slug ~ '^(t|w)_[0-9a-f]{12}$'
+  -- purged test workspaces lose their slug (zdel_...): find them by the slug they were created with
+  or (state = 'DELETED' and exists (select 1 from audit.audit_events a where a.tenant_id = platform.tenants.id
+        and a.action = 'tenant.created' and a.detail->>'slug' like 'zz\_test\_%'));
+delete from platform.ai_usage       where tenant_id in (select id from gone);
+delete from platform.payments       where tenant_id in (select id from gone);
+delete from platform.topups         where tenant_id in (select id from gone);
+delete from platform.credit_ledger  where tenant_id in (select id from gone);
+delete from platform.credit_balances where tenant_id in (select id from gone);
+delete from platform.dataset_versions where tenant_id in (select id from gone);
+delete from platform.datasets       where tenant_id in (select id from gone);
+delete from platform.briefs         where tenant_id in (select id from gone);
 delete from platform.secret_versions where tenant_id in (select id from gone);
+delete from platform.ai_keys where tenant_id in (select id from gone);
+delete from platform.api_tokens where tenant_id in (select id from gone);
+delete from platform.pipelines where tenant_id in (select id from gone);
+delete from platform.conversation_messages where tenant_id in (select id from gone);
+delete from platform.conversations where tenant_id in (select id from gone);
 delete from platform.connections    where tenant_id in (select id from gone);
 delete from audit.audit_events      where tenant_id in (select id from gone);
 delete from platform.invitations    where tenant_id in (select id from gone);

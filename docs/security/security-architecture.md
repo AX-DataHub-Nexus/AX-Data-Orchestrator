@@ -8,17 +8,18 @@
 - 세션은 짧은 액세스 토큰(15분)과 refresh 토큰으로 운영한다. 브라우저에는 HttpOnly·Secure·SameSite=Lax 쿠키를 쓰고 CSRF 토큰을 함께 둔다.
 
 ## 2. 권한 (RBAC + 리소스 grant)
+워크스페이스 역할은 구현과 같은 4개다(2026-12-23 결정: 문서를 구현에 맞춘다). 역할 검사는 라우터가 아니라 서비스 계층에서 다시 한다(S3).
+
 | 롤 | 핵심 권한 |
 |---|---|
-| admin | 전체 |
-| integration_engineer | 연결 생성·수정·테스트, secret **입력**(조회 불가), 파이프라인 작성 |
-| security_officer | secret reveal·회전·폐기, 연결 승인, 감사 조회, rekey, grant 관리 |
-| data_engineer | 파이프라인 실행, 데이터셋, Change Request 작성 |
-| analyst | SQL Studio(읽기 전용 롤), 데이터셋 조회, export(분류 등급 제한) |
+| owner | 전체. 마지막 owner는 나가거나 강등될 수 없다(UT002) |
+| admin | 멤버 초대·역할 변경, 감사 조회, 연결 관리 |
+| editor | 연결 생성·수정·확인, 키 **입력과 교체**(조회 불가), 파이프라인 작성 |
 | viewer | 조회 |
 
-- **복호화 권한 분리**: "사용(use)"은 커넥터 내부 메모리에서만 일어나고 평문이 밖으로 나가지 않는다. "열람(reveal)"은 security_officer만 할 수 있으며 사유 입력이 필수다. 모든 열람은 감사 기록에 남는다.
-- **4-eyes**: 연결 승인, Change Request, 운영 환경 secret 회전은 요청자와 승인자가 달라야 한다.
+- 세분화가 필요해지면(분석가의 SQL 읽기 전용, 데이터 분류 등급) 역할을 늘리지 않고 리소스 grant로 더한다.
+- **키는 쓰기 전용이다(2026-12-23 결정)**: 저장한 키를 다시 보여 주는 기능(reveal)은 두지 않는다. AGENTS.md Hard rule 2(비밀은 브라우저로 가지 않는다)와 충돌하기 때문이다. "사용(use)"은 커넥터 내부 메모리에서만 일어나고, 키를 잃어버리면 새 키로 교체한다.
+- **4-eyes**: 연결 승인, Change Request, 운영 환경 secret 회전은 요청자와 승인자가 달라야 한다(reveal은 없다).
 - 데이터 접근: `datasets.classification`과 사용자 clearance를 비교한다. restricted 열은 마스킹된 뷰로만 노출한다.
 
 ## 3. Secrets Vault (봉투 암호화)

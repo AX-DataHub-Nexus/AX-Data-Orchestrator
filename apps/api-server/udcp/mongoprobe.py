@@ -23,6 +23,7 @@ DEADLINE = 10.0
 MAX_MESSAGE = 65536
 MAX_ITERATIONS = 100_000  # PBKDF2 runs outside the socket timer: a hostile server must not pick the CPU cost
 OP_MSG = 2013
+MAX_CATALOG = 2 * 1024 * 1024
 
 
 class MongoReply(Exception):
@@ -111,12 +112,12 @@ def _read(sock, n: int, deadline: float) -> bytes:
     return bytes(buf)
 
 
-def _call(sock, deadline: float, doc: dict) -> dict:
+def _call(sock, deadline: float, doc: dict, limit: int = MAX_MESSAGE) -> dict:
     body = struct.pack("<I", 0) + b"\x00" + _enc(doc)
     rid = int.from_bytes(os.urandom(4), "little") & 0x7FFFFFFF
     sock.sendall(struct.pack("<iiii", 16 + len(body), rid, 0, OP_MSG) + body)
     length, _, response_to, op = struct.unpack("<iiii", _read(sock, 16, deadline))
-    if op != OP_MSG or response_to != rid or not 26 <= length <= MAX_MESSAGE:
+    if op != OP_MSG or response_to != rid or not 26 <= length <= limit:
         raise MongoReply("not a MongoDB reply")
     rest = _read(sock, length - 16, deadline)
     if struct.unpack_from("<I", rest)[0] & 1:  # checksumPresent: CRC-32C trailer, TLS already protects the bytes
@@ -193,13 +194,15 @@ def _target(cfg: dict, deadline: float) -> tuple[str, int]:
     raise socket.gaierror("no usable SRV target")
 
 
-def probe(cfg: dict, secret: dict) -> None:
+def probe(cfg: dict, secret: dict, then=None):
     deadline = time.monotonic() + DEADLINE
     host, port = _target(cfg, deadline)
     with dbprobe._dial(host, port, cfg, deadline) as sock:
         try:
             _scram(sock, deadline, cfg["database"], secret["username"], secret["password"])
             _ok(_call(sock, deadline, {"ping": 1, "$db": cfg["database"]}))
+            if then:  # catalog: commands on the same login, still inside DEADLINE
+                return then(lambda doc: _ok(_call(sock, deadline, doc, MAX_CATALOG)))
         except dbprobe.BadCredential:
             raise
         except UnicodeEncodeError:  # a lone surrogate in a credential: our input, not the server's reply

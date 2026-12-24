@@ -1,0 +1,318 @@
+"""Background worker (stage 3 foundation, docs/architecture/04 §1).
+
+- Dispatch: claim a due QUEUED job (SKIP LOCKED), take a lease, run its handler, record the outcome. Every write
+  while running is fenced on `lease_owner = me and lease_until > now()`, so a worker that lost its lease cannot
+  overwrite the result of the worker that took over.
+- Heartbeat every 20 s extends the lease to 60 s ahead. The reaper moves jobs whose lease ran out to RETRYING
+  (or FAILED when attempts are used up); due RETRYING jobs go back to QUEUED.
+- Secret expiry sweep (04: NOT_CONFIGURED [secret.expired]): expired keys are destroyed even if nobody tests them.
+
+Runs as udcp_system (cross-tenant), never inside the API process (AGENTS.md). A worker only claims kinds it has a
+handler for, so workers of different versions can share the queue. Run: make worker.
+"""
+import json
+import logging
+import os
+import signal
+import socket
+import threading
+import uuid
+from dataclasses import dataclass
+from typing import Callable
+
+from sqlalchemy import text
+
+from . import datasets, directory, metrics, notify, ratelimit, storage, vault
+from .audit import record
+from .errors import UdcpError
+from .provisioning import system_engine
+from .state_machine import transition
+
+log = logging.getLogger("udcp.worker")
+LEASE, HEARTBEAT, SWEEP_EVERY, IDLE = 60, 20, 30, 1.0
+ME = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+FENCE = "and lease_owner = :me and lease_until > now()"
+# kind -> handler(job) -> result dict. Use tenant_session(job.tenant_id) for tenant data; the payload is untrusted. Raise UdcpError for a known failure; its catalog entry decides retry.
+HANDLERS: dict[str, Callable[["Job"], dict | None]] = {"dataset.ingest": datasets.ingest}
+
+
+@dataclass
+class Job:
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    kind: str
+    payload: dict
+    attempt: int
+    max_attempts: int
+    version: int
+
+
+def _move(s, jid, to: str, version: int, reason: str, *, fenced: bool = True) -> int:
+    return transition(s, "job", jid, to, expected_version=version, actor_type="system", actor_id=ME,
+                      reason_code=reason, extra_where=FENCE if fenced else "",
+                      extra_params={"me": ME} if fenced else None)
+
+
+def claim(kinds=None) -> Job | None:
+    kinds = list(HANDLERS if kinds is None else kinds)
+    if not kinds:
+        return None
+    with system_engine().begin() as s:
+        r = s.execute(text("""select id, tenant_id, kind, payload, attempt, max_attempts, row_version from platform.jobs
+            where state = 'QUEUED' and next_attempt_at <= now() and not quarantined and kind = any(:k)
+              and tenant_id in (select id from platform.tenants where state = 'ACTIVE')
+            order by priority, next_attempt_at for update skip locked limit 1"""), {"k": kinds}).one_or_none()
+        if r is None:
+            return None
+        v = _move(s, r.id, "INITIALIZING", r.row_version, "dispatch.claimed", fenced=False)
+        s.execute(text("update platform.jobs set lease_owner = :me, lease_until = now() + make_interval(secs => :l), "
+                       "heartbeat_at = now(), attempt = attempt + 1 where id = :id"), {"me": ME, "l": LEASE, "id": r.id})
+        return Job(r.id, r.tenant_id, r.kind, r.payload, r.attempt + 1, r.max_attempts, v)
+
+
+def _heartbeat(jid, stop: threading.Event) -> None:
+    while not stop.wait(HEARTBEAT):
+        try:  # a transient DB error must not end the heartbeat: the reaper would hand a live job to another worker
+            with system_engine().begin() as s:
+                n = s.execute(text(f"update platform.jobs set lease_until = now() + make_interval(secs => :l), "
+                                   f"heartbeat_at = now() where id = :id and state in ('INITIALIZING', 'RUNNING') {FENCE}"),
+                              {"l": LEASE, "id": jid, "me": ME}).rowcount
+        except Exception:
+            log.exception("heartbeat failed job=%s", jid)
+            continue
+        if not n:
+            log.warning("lease lost or job ended elsewhere job=%s", jid)
+            return
+
+
+def _backoff(attempt: int) -> int:
+    return min(300, 5 * 2 ** (attempt - 1))  # 5 s, 10 s, 20 s ... capped at 5 min
+
+
+def run(job: Job) -> str:
+    """Run one claimed job to its next resting state. Returns that state, or 'LEASE_LOST'."""
+    stop = threading.Event()
+    beat = threading.Thread(target=_heartbeat, args=(job.id, stop), daemon=True)
+    beat.start()
+    try:
+        with system_engine().begin() as s:
+            version = _move(s, job.id, "RUNNING", job.version, "run.started")
+        try:
+            result, to, reason = HANDLERS[job.kind](job) or {}, "COMPLETED", "run.completed"
+        except UdcpError as e:
+            # catalog code only: exception text can carry hosts or values from the source
+            result, reason = {"error_code": e.code}, e.code
+            to = "RETRYING" if e.entry["retryable"] else "FAILED"
+        except Exception as e:  # unknown failure: retry until attempts run out
+            log.exception("job failed job=%s kind=%s", job.id, job.kind)
+            result, to, reason = {"error_code": "INTERNAL.UNEXPECTED", "type": type(e).__name__}, "RETRYING", "INTERNAL.UNEXPECTED"
+        if to == "RETRYING" and job.attempt >= job.max_attempts:
+            to = "FAILED"
+        with system_engine().begin() as s:
+            _move(s, job.id, to, version, reason)  # fenced: raises if another worker took the job over
+            # same transaction as the fenced transition, which holds the row lock; the owner check is belt and braces
+            s.execute(text("""update platform.jobs set result = cast(:r as jsonb), lease_owner = null, lease_until = null,
+                next_attempt_at = case when :to = 'RETRYING' then now() + make_interval(secs => :b) else next_attempt_at end
+                where id = :id and lease_owner = :me"""),
+                      {"r": json.dumps(result), "to": to, "b": _backoff(job.attempt), "id": job.id, "me": ME})
+        return to
+    except UdcpError as e:
+        if e.code != "CONFLICT.STATE_CHANGED":
+            raise
+        log.warning("lease lost before the result was written job=%s", job.id)
+        return "LEASE_LOST"
+    finally:
+        stop.set()
+        beat.join()
+
+
+def _each(name: str, select: str, act: Callable) -> int:
+    """Lock and handle matching rows one per transaction. `select` takes :bad (ids to skip) and returns `id`.
+    A row whose handling fails is skipped for the rest of this pass, so it cannot starve the rows behind it."""
+    n, bad = 0, []
+    while True:
+        rid = None
+        try:
+            with system_engine().begin() as s:
+                r = s.execute(text(select), {"bad": bad}).one_or_none()
+                if r is None:
+                    return n
+                rid = r.id
+                n += bool(act(s, r) is not False)
+        except Exception:
+            if rid is None:
+                raise
+            log.exception("%s failed id=%s", name, rid)
+            bad.append(rid)
+
+
+def _reap_one(s, r) -> None:
+    to = "RETRYING" if r.attempt < r.max_attempts else "FAILED"
+    _move(s, r.id, to, r.row_version, "RECOVERY.LEASE_EXPIRED", fenced=False)
+    s.execute(text("update platform.jobs set lease_owner = null, lease_until = null, "
+                   "next_attempt_at = now() + make_interval(secs => :b) where id = :id"), {"b": _backoff(r.attempt), "id": r.id})
+
+
+def reap() -> int:
+    """Jobs whose lease ran out (worker crashed or hung) -> RETRYING, or FAILED when no attempts are left."""
+    return _each("reap", """select id, row_version, attempt, max_attempts from platform.jobs
+        where state in ('INITIALIZING', 'RUNNING') and lease_until < now() and id <> all(cast(:bad as uuid[]))
+        order by lease_until for update skip locked limit 1""", _reap_one)
+
+
+def promote() -> int:
+    """Due RETRYING jobs -> QUEUED (the job machine has no RETRYING -> INITIALIZING edge)."""
+    return _each("promote", """select id, row_version from platform.jobs
+        where state = 'RETRYING' and next_attempt_at <= now() and id <> all(cast(:bad as uuid[]))
+        order by next_attempt_at for update skip locked limit 1""",
+                 lambda s, r: _move(s, r.id, "QUEUED", r.row_version, "retry.due", fenced=False))
+
+
+def _expire_one(s, r):
+    # Re-check under the connection lock: a rotation that committed after the select above must not lose its new key.
+    if s.execute(text("select 1 from platform.secret_versions where connection_id = :c and version = :v "
+                      "and status = 'current' and expires_at <= now()"), {"c": r.id, "v": r.version}).first() is None:
+        return False
+    s.execute(text("""update platform.secret_versions set status = 'destroyed', ciphertext = null, wrapped_dek = null,
+        kek_id = null, destroyed_at = now() where connection_id = :c and status <> 'destroyed' and version <= :v"""),
+              {"c": r.id, "v": r.version})
+    state, version = s.execute(text("select state, row_version from platform.connections where id = :c"), {"c": r.id}).one()
+    if state != "NOT_CONFIGURED":
+        transition(s, "connection", r.id, "NOT_CONFIGURED", expected_version=version, actor_type="system",
+                   actor_id=ME, reason_code="secret.expired")
+    record(s, r.tenant_id, "system:worker", "secret.expired", "connection", str(r.id), {"version": r.version})
+
+
+def expire_secrets() -> int:
+    """Destroy every expired current key and drop its connection to NOT_CONFIGURED, across tenants."""
+    return _each("expire_secrets", """select c.id, c.tenant_id, v.version
+        from platform.secret_versions v join platform.connections c on c.id = v.connection_id
+        where v.status = 'current' and v.expires_at <= now() and c.id <> all(cast(:bad as uuid[]))
+        order by v.expires_at for update of c skip locked limit 1""", _expire_one)
+
+
+# Deleted with the workspace, children first. Kept by law or for evidence: payments, top-ups and the credit ledger and
+# balance (billing records), audit events, state history, AI usage. The tenants row stays as an anonymised DELETED tombstone.
+PURGE_TABLES = ("conversation_messages", "conversations", "dataset_versions", "datasets", "briefs", "jobs", "idempotency_keys", "outbox",
+                "secret_versions", "webhook_events", "connections", "ai_keys", "api_tokens", "pipelines", "invitations", "memberships")
+
+
+def _purge_one(s, r) -> None:
+    keys = s.execute(text("select raw_key, data_key from platform.dataset_versions where tenant_id = :t"), {"t": r.id}).all()
+    for raw, data in keys:  # idempotent: a retried purge finds them already gone
+        storage.delete(raw)
+        storage.delete(data)
+    for table in PURGE_TABLES:
+        s.execute(text(f"delete from platform.{table} where tenant_id = :t"), {"t": r.id})
+    schemas = s.execute(text("select platform.drop_tenant_schemas(:s)"), {"s": r.slug}).scalar_one()  # ADR-0007 data layers
+    transition(s, "tenant", r.id, "DELETED", expected_version=r.row_version, actor_type="system", actor_id=ME,
+               reason_code="tenant.purged")
+    s.execute(text("update platform.tenants set name = '삭제된 워크스페이스', delete_after = null, "
+                   "slug = 'zdel_' || left(replace(id::text, '-', ''), 30) where id = :t"), {"t": r.id})
+    record(s, r.id, "system:worker", "tenant.purged", "tenant", str(r.id), {"objects": 2 * len(keys), "schemas": schemas})
+
+
+def purge_tenants() -> int:
+    """Workspaces past their deletion grace period: delete their data and leave a DELETED tombstone."""
+    return _each("purge_tenants", """select id, slug, row_version from platform.tenants
+        where state = 'DELETION_SCHEDULED' and delete_after <= now() and id <> all(cast(:bad as uuid[]))
+        order by delete_after for update skip locked limit 1""", _purge_one)
+
+
+KEEP_AUDIT = "730 days"  # PIPA access-log minimum is 1-2 years; older events (member ids, emails) are pruned (0021)
+
+
+def prune_audit(only=None) -> int:
+    """Audit events past KEEP_AUDIT, per tenant. The last pruned event becomes the anchor the chain is verified from."""
+    pruned = 0
+    with system_engine().begin() as s:
+        due = s.execute(text(f"""select tenant_id, max(seq) as seq from audit.audit_events
+            where occurred_at < now() - interval '{KEEP_AUDIT}' and (cast(:only as uuid) is null or tenant_id = :only)
+            group by tenant_id limit 100"""), {"only": only}).all()
+        for t, upto in due:
+            s.execute(text("select pg_advisory_xact_lock(hashtextextended('audit:' || cast(:t as text), 0))"), {"t": t})
+            h = s.execute(text("select hash from audit.audit_events where tenant_id = :t and seq = :q"), {"t": t, "q": upto}).scalar_one()
+            s.execute(text("""insert into audit.chain_anchors (tenant_id, seq, hash) values (:t, :q, :h)
+                on conflict (tenant_id) do update set seq = excluded.seq, hash = excluded.hash, pruned_at = now()"""),
+                      {"t": t, "q": upto, "h": h})
+            pruned += s.execute(text("delete from audit.audit_events where tenant_id = :t and seq <= :q"), {"t": t, "q": upto}).rowcount
+    return pruned
+
+
+KEEP_CONVERSATIONS = "180 days"  # answers can quote connected data: not kept forever
+
+
+def expire_conversations() -> int:
+    """Agent conversations nobody opened or continued for KEEP_CONVERSATIONS (their messages go by FK cascade)."""
+    with system_engine().begin() as s:
+        return s.execute(text(f"delete from platform.conversations where updated_at < now() - interval '{KEEP_CONVERSATIONS}'")).rowcount
+
+
+def expire_webhook_events() -> int:
+    from .webhooks import KEEP
+    with system_engine().begin() as s:
+        return s.execute(text(f"delete from platform.webhook_events where received_at < now() - interval '{KEEP}'")).rowcount
+
+
+def _sync_one(s, r) -> None:
+    datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
+    # From now, not from the missed slot: a worker that was down queues one refresh, not a backlog.
+    s.execute(text("update platform.datasets set next_sync_at = now() + make_interval(hours => sync_every_hours) "
+                   "where id = :d"), {"d": r.id})
+
+
+def sync_datasets() -> int:
+    """Datasets whose scheduled refresh is due, in ACTIVE workspaces: queue one ingest each."""
+    return _each("sync_datasets", """select d.id, d.tenant_id from platform.datasets d
+        join platform.tenants t on t.id = d.tenant_id and t.state = 'ACTIVE'
+        where d.next_sync_at <= now() and d.id <> all(cast(:bad as uuid[]))
+        order by d.next_sync_at for update of d skip locked limit 1""", _sync_one)
+
+
+ALIVE = "udcp:worker:alive"
+
+
+def alive() -> int:
+    """For the public status page: the worker's sweeper is turning (the key outlives three missed sweeps)."""
+    ratelimit._client().set(ALIVE, "1", ex=3 * SWEEP_EVERY)
+    return 0
+
+
+def sweep() -> None:
+    for task in (alive, reap, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_audit, directory.sweep_deleted, notify.relay, notify.warn_expiring):
+        try:
+            if done := task():
+                log.info("%s: %d", task.__name__, done)
+        except Exception:  # one failing task must not stop the others
+            log.exception("%s failed", task.__name__)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    vault.check_environment()  # same boot check as the API (review M3)
+    stopping = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stopping.set())  # finish the current job, then exit
+    log.info("worker %s started, kinds=%s", ME, sorted(HANDLERS) or "none")
+
+    def sweeper() -> None:  # own thread: a long job must not hold back lease recovery or key expiry
+        while True:
+            sweep()
+            if stopping.wait(SWEEP_EVERY):
+                return
+    threading.Thread(target=sweeper, daemon=True).start()
+    metrics.start("udcp-worker", metrics.worker)
+    while not stopping.is_set():
+        try:
+            job = claim()
+            if job is None:
+                stopping.wait(IDLE)
+                continue
+            log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+        except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
+            log.exception("worker loop error")
+            stopping.wait(5)
+
+
+if __name__ == "__main__":
+    main()

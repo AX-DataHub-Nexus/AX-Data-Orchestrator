@@ -332,8 +332,8 @@ def test_result_of_a_test_on_a_rotated_key_is_not_applied(ws, monkeypatch):
     c = custom(owner, tid, base)
     real = egress.get
 
-    def rotate_meanwhile(url, headers):
-        r = real(url, headers)
+    def rotate_meanwhile(url, headers, **kw):
+        r = real(url, headers, **kw)
         client.put(f"/api/v1/connections/{c['id']}/secret", headers=h(owner, tid), json={"secret": {"value": "new-unverified"}})
         return r
     monkeypatch.setattr(egress, "get", rotate_meanwhile)
@@ -370,3 +370,63 @@ def test_tests_are_rate_limited_per_workspace(ws, user, monkeypatch):
     other = user()  # another workspace keeps its own budget
     tid2 = workspace(other)
     assert run_test(other, tid2, custom(other, tid2, base)["id"])["result"] == "CONNECTED"
+
+
+# ---- secret expiry ------------------------------------------------------------------------------------------
+
+def test_expiry_is_stored_listed_and_kept_out_of_the_sealed_secret(ws):
+    owner, tid, base = ws
+    when = "2030-01-31T00:00:00+00:00"
+    body = {"preset": "custom_rest", "name": "exp-" + uuid.uuid4().hex[:6], "auth_type": "bearer",
+            "config": {"endpoint": base, "test_path": "/ok"}, "secret": {"value": GOOD, "expires_at": when}}
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json=body).json()
+    assert c["secret_expires_at"].startswith("2030-01-31")
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    r = client.put(f"/api/v1/connections/{c['id']}/secret", headers=h(owner, tid), json={"secret": {"value": GOOD}})
+    assert r.json()["secret_expires_at"] is None  # a new version carries its own expiry
+
+
+@pytest.mark.parametrize("when", ["2020-01-01T00:00:00+00:00", "2030-01-01T00:00:00", "2999-01-01T00:00:00+00:00"])
+def test_expiry_must_be_future_zoned_and_bounded(ws, when):
+    owner, tid, base = ws
+    c = custom(owner, tid, base)
+    r = client.put(f"/api/v1/connections/{c['id']}/secret", headers=h(owner, tid),
+                   json={"secret": {"value": GOOD, "expires_at": when}})
+    assert r.json()["error_code"] == "VAL.INVALID_INPUT"
+
+
+def test_expired_key_is_never_used_and_is_destroyed(ws):
+    owner, tid, base = ws
+    c = custom(owner, tid, base)
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"  # expiry applies from a tested state too
+    with system_engine().begin() as s:  # the API refuses past dates, so age the row directly
+        s.execute(text("update platform.secret_versions set expires_at = created_at + interval '1 millisecond' "
+                       "where connection_id = :c"), {"c": c["id"]})
+    calls = len(seen)
+    r = client.post(f"/api/v1/connections/{c['id']}/test", headers=h(owner, tid))
+    assert r.status_code == 401 and r.json()["error_code"] == "AUTH.EXPIRED"
+    assert len(seen) == calls  # no outbound call with the expired key
+    got = client.get("/api/v1/connections", headers=h(owner, tid)).json()
+    mine = next(x for x in got if x["id"] == c["id"])
+    assert mine["state"] == "NOT_CONFIGURED" and mine["secret_hint"] is None
+    with system_engine().begin() as s:
+        row = s.execute(text("select status, ciphertext from platform.secret_versions where connection_id = :c"),
+                        {"c": c["id"]}).one()
+        events = s.execute(text("select action from audit.audit_events where target_id = :c"),
+                           {"c": c["id"]}).scalars().all()
+    assert row.status == "destroyed" and row.ciphertext is None and "secret.expired" in events
+
+
+def test_concurrent_tests_of_an_expired_key_do_not_deadlock(ws):
+    owner, tid, base = ws
+    c = custom(owner, tid, base)
+    with system_engine().begin() as s:
+        s.execute(text("update platform.secret_versions set expires_at = created_at + interval '1 millisecond' "
+                       "where connection_id = :c"), {"c": c["id"]})
+    codes = []
+    ts = [threading.Thread(target=lambda: codes.append(client.post(
+        f"/api/v1/connections/{c['id']}/test", headers=h(owner, tid)).json()["error_code"])) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    # one shreds and reports the expiry; the other then finds the connection NOT_CONFIGURED
+    assert sorted(codes) == ["AUTH.EXPIRED", "VAL.SECRET_REQUIRED"]

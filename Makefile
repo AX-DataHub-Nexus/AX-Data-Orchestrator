@@ -1,6 +1,6 @@
 COMPOSE = docker compose -f infrastructure/docker/compose.yaml --env-file .env
 
-.PHONY: env up fixtures up-obs down ps logs verify db-roles keycloak-sync migrate api test types ui test-clean ci
+.PHONY: e2e env up ai-eval fixtures up-obs down ps logs verify db-roles keycloak-sync migrate api worker test types ui test-clean dev-credits rewrap backup restore-check prod-config ci
 
 env:            ## generate local .env + S3 credentials (dev only)
 	scripts/bootstrap-env.sh
@@ -8,7 +8,10 @@ env:            ## generate local .env + S3 credentials (dev only)
 up:             ## core: postgres, valkey, s3
 	$(COMPOSE) --profile core up -d --wait
 
-fixtures:       ## throwaway source DBs for connection tests (MySQL, ClickHouse, MongoDB, SQL Server)
+ai-eval:        ## agent eval (ADR-0013): make ai-eval MODELS="gemini:gemini-3.5-flash-lite openai:gpt-5-mini" [MIN=0.8]
+	cd apps/api-server && set -a && . ../../.env && set +a && PYTHONPATH=. uv run python ../../scripts/ai-eval.py $(MODELS) --min $(or $(MIN),0)
+
+fixtures:       ## throwaway source DBs for connection tests (MySQL, ClickHouse, MongoDB, SQL Server, Elasticsearch, Oracle Free) + OpenBao Transit
 	$(COMPOSE) --profile fixtures up -d --wait
 
 up-obs:         ## core + observability
@@ -41,8 +44,29 @@ migrate:        ## apply DB migrations (local stack only; never run against prod
 api:            ## run the control-plane API on 127.0.0.1:8000
 	$(API) uvicorn udcp.main:app --host 127.0.0.1 --port 8000 --reload
 
+worker:         ## background worker as udcp_system: job dispatch, lease reaper, secret expiry sweep
+	$(API) python -m udcp.worker
+
 test:           ## api-server tests against the real local Postgres (needs make up + make migrate); cleans up after
 	$(API) pytest -q; status=$$?; $(MAKE) --no-print-directory -C $(CURDIR) test-clean; exit $$status
+
+prod-config:    ## validate the production compose overlay (no deploy; see docs/operations/deploy.md)
+	UDCP_PUBLIC_HOST=nexus.example.com $(COMPOSE) -f infrastructure/docker/compose.prod.yaml --profile core --profile observability --profile prod config --quiet && echo "prod-config: OK"
+
+backup:         ## encrypted pg_dump (platform + keycloak) to S3, keep 14 (ADR-0012 §4; run daily from cron)
+	$(API) env COMPOSE="$(COMPOSE)" PYTHONPATH=. python ../../scripts/backup.py backup
+
+restore-check:  ## restore rehearsal: newest backup -> scratch DB -> compare with live -> drop (monthly)
+	$(API) env COMPOSE="$(COMPOSE)" PYTHONPATH=. python ../../scripts/backup.py restore-check
+
+rewrap:         ## KEK rotation: re-wrap every stored key under the current KEK (new key first in the keyring)
+	$(API) python -m udcp.rekey
+
+dev-credits:    ## top every workspace up to 10,000 credits (development DB only)
+	cd apps/api-server && set -a && . ../../.env && set +a && PYTHONPATH=. uv run python ../../scripts/dev-credits.py
+
+e2e:            ## console E2E (Playwright) against the running stack: make api, make worker, npm run dev; cleans up after
+	cd apps/control-center && npx playwright test; status=$$?; $(MAKE) --no-print-directory -C $(CURDIR) test-clean; exit $$status
 
 test-clean:     ## delete workspaces created by tests (development DB only)
 	@set -a && . ./.env && set +a && [ "$$APP_ENV" = development ] || { echo "test-clean: APP_ENV must be development"; exit 1; }

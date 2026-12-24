@@ -1,23 +1,14 @@
-import type { User } from 'oidc-client-ts'
 import { useEffect, useState } from 'react'
-import { auth } from './lib/auth'
+import { currentUser, SIGNED_OUT, type SignedIn } from './lib/auth'
 import { navigate, usePath } from './lib/nav'
 import { ErrorBox } from './lib/ui'
 import { INVITE_KEY } from './pages/AcceptInvite'
 import { Console } from './pages/Console'
 import { Landing } from './pages/Landing'
 
-// An authorization code can be exchanged once; StrictMode runs effects twice, so share one promise.
-let callback: Promise<User> | undefined
-const finishLogin = () => auth.signinRedirectCallback().then((u) => {
-  const to = typeof u.state === 'string' && u.state.startsWith('/app') ? u.state : '/app'
-  navigate(to, true)
-  return u
-})
-
 export default function App() {
   const path = usePath()
-  const [user, setUser] = useState<User | null | undefined>(undefined)
+  const [user, setUser] = useState<SignedIn | null | undefined>(undefined)
   const [error, setError] = useState<unknown>(null)
 
   useEffect(() => {
@@ -27,19 +18,11 @@ export default function App() {
       if (token) sessionStorage.setItem(INVITE_KEY, token)
       navigate('/app', true)
     }
-    // no iframe silent sign-in: Keycloak sends frame-ancestors 'self'; renewal uses the refresh token
-    const start = window.location.pathname === '/callback' ? (callback ??= finishLogin()) : auth.getUser()
-    start.then((u) => setUser(u ?? null), (err) => { setError(err); setUser(null); navigate('/', true) })
-    const onLoaded = (u: User) => setUser(u)
-    const onGone = () => setUser(null)
-    auth.events.addUserLoaded(onLoaded)
-    auth.events.addUserUnloaded(onGone)
-    auth.events.addSilentRenewError(onGone)
-    return () => {
-      auth.events.removeUserLoaded(onLoaded)
-      auth.events.removeUserUnloaded(onGone)
-      auth.events.removeSilentRenewError(onGone)
-    }
+    if (window.location.pathname === '/callback') navigate('/app', true) // old SPA callback links: the API finishes login now
+    currentUser().then(setUser, (err) => { setError(err); setUser(null) })
+    const onGone = () => setUser(null) // the API said the session ended: back to the login page
+    window.addEventListener(SIGNED_OUT, onGone)
+    return () => window.removeEventListener(SIGNED_OUT, onGone)
   }, [])
 
   const inApp = path.startsWith('/app')
@@ -52,7 +35,7 @@ export default function App() {
   if (!inApp) {
     return (
       <>
-        <Landing signedIn={!!user} onStart={() => navigate(user ? '/app' : '/login')} onLogin={() => navigate('/login')} />
+        <Landing signedIn={!!user} onStart={() => navigate(user ? '/app' : '/signup')} onLogin={() => navigate('/login')} />
         {error ? <div className="fixed bottom-6 left-1/2 w-[min(420px,calc(100vw-32px))] -translate-x-1/2"><ErrorBox error={error} /></div> : null}
       </>
     )

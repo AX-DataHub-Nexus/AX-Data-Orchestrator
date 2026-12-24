@@ -1,0 +1,157 @@
+import type { ReactNode } from 'react'
+import { Link, SiteShell, type SiteProps } from './Shell'
+
+// Terms, privacy policy and refund policy. DRAFT: the business details below are placeholders and the text needs a
+// legal review before launch. Every statement about data must match what the code does (auth, vault, billing,
+// assistant); update both together.
+export const BIZ = {
+  name: '[상호]', ceo: '[대표자]', reg: '[사업자등록번호]', mailOrder: '[통신판매업 신고번호]',
+  address: '[사업장 주소]', email: '[고객센터 이메일]', phone: '[고객센터 전화]', privacyOfficer: '[개인정보 보호책임자]',
+  effective: '[시행일]',
+}
+export const BIZ_DRAFT = Object.values(BIZ).some((v) => v.startsWith('['))
+
+const H = ({ children }: { children: ReactNode }) => <h2 className="mb-2 mt-8 text-[17px] font-bold">{children}</h2>
+const P = ({ children }: { children: ReactNode }) => <p className="my-2 text-[15px] leading-relaxed text-body">{children}</p>
+const L = ({ items }: { items: ReactNode[] }) => (
+  <ol className="my-2 grid list-decimal gap-1.5 pl-5 text-[15px] leading-relaxed text-body">{items.map((x, i) => <li key={i}>{x}</li>)}</ol>
+)
+const Table = ({ head, rows }: { head: string[]; rows: ReactNode[][] }) => (
+  <div className="my-3 overflow-x-auto rounded-xl border border-grey-100">
+    <table className="w-full min-w-[560px] text-left text-[14px]">
+      <thead className="bg-grey-50"><tr>{head.map((h) => <th key={h} className="px-4 py-2.5 font-semibold">{h}</th>)}</tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-grey-100 align-top">{r.map((c, j) => <td key={j} className="px-4 py-2.5 text-body">{c}</td>)}</tr>)}</tbody>
+    </table>
+  </div>
+)
+
+const TERMS = (
+  <>
+    <H>제1조 (목적)</H>
+    <P>이 약관은 {BIZ.name}(이하 "회사")가 제공하는 Nexus 서비스(이하 "서비스")를 이용하는 조건과 절차, 회사와 이용자의 권리와 의무를 정합니다.</P>
+    <H>제2조 (정의)</H>
+    <L items={[
+      '"이용자"는 이 약관에 동의하고 서비스를 쓰는 개인 또는 법인입니다.',
+      '"워크스페이스"는 이용자가 데이터 연결, 데이터셋, 구성원을 관리하는 단위입니다. 워크스페이스를 만든 사람이 소유자가 됩니다.',
+      '"연결"은 이용자가 등록한 데이터베이스, 저장소, API에 접속하는 설정과 키를 말합니다.',
+      '"유료 서비스"는 프로 플랜처럼 요금을 내고 쓰는 기능입니다.',
+    ]} />
+    <H>제3조 (약관의 효력과 변경)</H>
+    <P>회사는 약관을 바꿀 때 시행 7일 전(이용자에게 불리한 변경은 30일 전)부터 서비스 화면에 알립니다. 바뀐 약관에 동의하지 않으면 이용을 멈추고 탈퇴할 수 있습니다.</P>
+    <H>제4조 (서비스 내용)</H>
+    <L items={[
+      '데이터 소스 연결과 연결 상태 점검',
+      '연결된 데이터의 표 목록과 용도 분석, 데이터셋 가져오기',
+      '에이전트(프로 플랜): 대화로 데이터를 찾고 조회하고 가져오기를 제안하는 기능',
+      '구성원 초대와 권한 관리, 활동 기록',
+    ]} />
+    <H>제5조 (계정)</H>
+    <P>이용자는 Google 계정으로 로그인합니다. 계정과 로그인 기기는 이용자가 관리하며, 다른 사람이 쓰고 있다고 의심되면 '보안 · 기기 관리'에서 세션을 끝내고 회사에 알려야 합니다.</P>
+    <H>제6조 (이용자의 의무)</H>
+    <L items={[
+      '접근 권한이 있는 데이터만 연결합니다. 연결에는 읽기 전용 계정을 쓰기를 권합니다.',
+      '다른 사람의 개인정보가 담긴 데이터를 연결할 때는 관련 법령에 따른 근거를 갖춰야 합니다.',
+      '서비스를 이용해 다른 시스템을 공격하거나 허가 없이 접속하지 않습니다.',
+    ]} />
+    <H>제7조 (데이터의 권리)</H>
+    <P>이용자가 연결하고 가져온 데이터의 권리는 이용자에게 있습니다. 회사는 서비스를 제공하는 데 필요한 범위에서만 데이터를 처리하며, 다른 목적으로 쓰거나 제3자에게 팔지 않습니다. 처리 방식은 <Link to="/privacy" className="text-primary-text underline">개인정보처리방침</Link>을 따릅니다.</P>
+    <H>제8조 (유료 서비스와 결제)</H>
+    <P>프로 플랜은 월 단위 자동 결제입니다. 결제는 토스페이먼츠를 통해 이루어지고, 회사는 카드 번호를 저장하지 않습니다. 해지와 환불은 <Link to="/refund" className="text-primary-text underline">환불 정책</Link>을 따릅니다.</P>
+    <H>제9조 (에이전트 결과의 한계)</H>
+    <P>에이전트의 답변과 제안은 AI가 만든 것이라 틀릴 수 있습니다. 데이터 가져오기와 변경은 이용자가 승인해야 실행되며, 중요한 결정 전에는 원본 데이터로 확인해야 합니다.</P>
+    <H>제10조 (서비스 중단)</H>
+    <P>회사는 점검, 장애, 외부 서비스(클라우드, 결제사, AI 제공사)의 중단이 있으면 서비스를 일시 중단할 수 있으며, 미리 알릴 수 있는 경우 사전에 공지합니다.</P>
+    <H>제11조 (책임의 제한)</H>
+    <P>회사는 고의 또는 중대한 과실이 없는 한, 이용자가 연결한 외부 시스템의 장애나 이용자의 설정 잘못으로 생긴 손해에 책임지지 않습니다.</P>
+    <H>제12조 (분쟁 해결)</H>
+    <P>이 약관은 대한민국 법을 따르며, 분쟁은 민사소송법상 관할 법원에서 해결합니다.</P>
+    <P>부칙: 이 약관은 {BIZ.effective}부터 시행합니다.</P>
+  </>
+)
+
+const PRIVACY = (
+  <>
+    <P>{BIZ.name}(이하 "회사")는 개인정보 보호법에 따라 이용자의 개인정보를 보호하고, 관련 고충을 빠르게 처리하기 위해 다음과 같이 처리방침을 둡니다.</P>
+    <H>1. 처리하는 개인정보와 목적</H>
+    <Table head={['구분', '항목', '목적']} rows={[
+      ['회원 가입·로그인', 'Google 계정의 이메일, 이름, 계정 식별자', '본인 확인, 워크스페이스 구성원 관리'],
+      ['로그인 기기', '접속 IP, 브라우저·기기 종류, 접속 시각', '기기 관리 화면 제공, 부정 이용 방지'],
+      ['유료 결제', '카드사와 카드번호 일부(마스킹), 결제 내역', '정기 결제, 영수증, 환불 처리'],
+      ['활동 기록', '누가 언제 어떤 설정을 바꿨는지', '보안 감사, 분쟁 대응'],
+    ]} />
+    <P>카드 번호 전체는 토스페이먼츠가 처리하며 회사는 받지 않습니다. 정기 결제용 빌링키는 암호화해 보관합니다.</P>
+    <H>2. 이용자가 연결한 데이터</H>
+    <P>이용자가 연결한 데이터베이스와 API에 들어 있는 정보는 이용자가 관리하는 정보이며, 회사는 이용자의 지시에 따라 처리하는 수탁자 지위에서 다룹니다. 연결에 쓴 비밀번호와 키는 암호화해 보관하고 화면이나 응답으로 다시 보여 주지 않습니다.</P>
+    <H>3. 보유 기간</H>
+    <Table head={['항목', '기간', '근거']} rows={[
+      ['계정 정보', '탈퇴할 때까지', '-'],
+      ['결제·환불 기록', '5년', '전자상거래법'],
+      ['접속 기록', '3개월 이상', '통신비밀보호법'],
+      ['활동 기록', '[보유 기간]', '내부 보안 정책'],
+    ]} />
+    <H>4. 처리 위탁과 국외 이전</H>
+    <Table head={['받는 곳', '내용', '국가']} rows={[
+      ['토스페이먼츠', '카드 등록과 정기 결제', '대한민국'],
+      ['Google', 'Google 계정 로그인', '미국'],
+      ['Anthropic', '에이전트 대화 처리(대화 내용과, 개인정보로 보이는 값을 가린 조회 결과)', '미국'],
+      ['[호스팅 사업자]', '서비스 서버와 데이터 보관', '[국가]'],
+    ]} />
+    <P>에이전트는 프로 플랜에서 이용자가 대화를 보낼 때만 Anthropic으로 내용을 보냅니다. 조회 결과 중 이름, 이메일, 전화번호처럼 보이는 값과 자유 텍스트는 가린 뒤 보냅니다.</P>
+    <H>5. 이용자의 권리</H>
+    <P>이용자는 언제든 개인정보 열람, 정정, 삭제, 처리 정지를 요구할 수 있습니다. 계정은 콘솔의 보안 · 기기 관리 &gt; 계정 삭제에서 직접 지울 수 있고, 워크스페이스는 소유자가 멤버 화면에서 삭제할 수 있습니다(7일 뒤 파기). 그 밖의 요청은 {BIZ.email}로 보내면 10일 이내에 처리 결과를 알려 드립니다.</P>
+    <H>6. 안전성 확보 조치</H>
+    <L items={[
+      '연결 키와 빌링키는 봉투 암호화로 보관하고, 워크스페이스마다 데이터를 분리합니다.',
+      '구성원 권한(소유자, 관리자, 편집자, 보기 전용)에 따라 접근을 나눕니다.',
+      '설정 변경과 데이터 조회는 활동 기록에 남깁니다.',
+    ]} />
+    <H>7. 개인정보 보호책임자</H>
+    <P>{BIZ.privacyOfficer} · {BIZ.email} · {BIZ.phone}</P>
+    <P>개인정보 침해 신고나 상담은 개인정보침해신고센터(국번 없이 118), 개인정보분쟁조정위원회(1833-6972)에도 할 수 있습니다.</P>
+    <P>시행일: {BIZ.effective}</P>
+  </>
+)
+
+const REFUND = (
+  <>
+    <H>크레딧 충전과 결제</H>
+    <P>서비스는 구독 없이 크레딧을 미리 충전해 쓰는 방식입니다. 1크레딧은 1원(부가세 포함)이며, 충전은 한 번 결제할 때마다 한 번만 이루어지고 자동 결제는 없습니다. AI를 쓸 때 콘솔의 '설정' 화면에 적힌 1건당 가격만큼 차감되며, 충전 내역과 카드 영수증도 그 화면에서 볼 수 있습니다.</P>
+    <H>유효기간</H>
+    <P>충전한 크레딧은 마지막 충전일로부터 5년 동안 쓸 수 있습니다.</P>
+    <H>환불</H>
+    <L items={[
+      '충전 후 7일 이내이고 그 충전분을 한 번도 쓰지 않았다면 전액 환불합니다.',
+      '일부를 쓴 경우 남은 유료 크레딧의 90%(최소 1,000원 이상 남은 경우)를 환불합니다.',
+      '회사의 장애로 AI 요청이 실패해 차감된 크레딧은 확인 후 되돌려 드립니다.',
+      '결제가 실패하면 크레딧이 충전되지 않으며 요금도 청구되지 않습니다.',
+    ]} />
+    <H>환불 요청 방법</H>
+    <P>{BIZ.email}로 워크스페이스 이름과 결제일을 보내 주세요. 확인 후 3영업일 안에 결제 취소를 진행하며, 카드사에 따라 환불이 반영되기까지 3~7영업일이 걸릴 수 있습니다.</P>
+    <H>세금계산서</H>
+    <P>카드 결제는 카드 영수증(매출전표)이 부가세 증빙이 됩니다. 사업자 세금계산서가 필요하면 사업자등록증과 함께 {BIZ.email}로 요청해 주세요.</P>
+  </>
+)
+
+const DOCS = {
+  '/terms': ['이용약관', TERMS],
+  '/privacy': ['개인정보처리방침', PRIVACY],
+  '/refund': ['환불 정책', REFUND],
+} as const
+
+export function Legal({ path, ...p }: SiteProps & { path: keyof typeof DOCS }) {
+  const [title, body] = DOCS[path]
+  return (
+    <SiteShell {...p} title={title}>
+      <article className="mx-auto max-w-[760px] px-6 py-12 lg:py-16">
+        <nav aria-label="정책 문서" className="mb-8 flex flex-wrap gap-1">
+          {Object.entries(DOCS).map(([to, [t]]) => (
+            <Link key={to} to={to} className={`rounded-full px-3.5 py-1.5 text-[14px] ${to === path ? 'bg-grey-100 font-semibold text-ink' : 'text-body hover:bg-grey-50'}`}>{t}</Link>
+          ))}
+        </nav>
+        <h1 className="text-[28px] font-bold tracking-tight">{title}</h1>
+        {BIZ_DRAFT && <p className="mt-4 rounded-xl bg-warn-weak px-4 py-3 text-[14px] text-warn">초안이에요. 대괄호로 표시된 사업자 정보를 채우고 법률 검토를 마친 뒤 시행해요.</p>}
+        {body}
+      </article>
+    </SiteShell>
+  )
+}

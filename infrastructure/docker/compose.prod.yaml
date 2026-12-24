@@ -1,0 +1,121 @@
+# Production overlay (ADR-0012 §3): one VM, docker compose, Caddy in front. Use with the base file:
+#   docker compose -f infrastructure/docker/compose.yaml -f infrastructure/docker/compose.prod.yaml --env-file .env \
+#     --profile core --profile observability --profile prod up -d --build
+# Only Caddy publishes ports (80/443). Everything else listens on the compose network or 127.0.0.1 (reached over SSH).
+# Steps, first-run order and unseal: docs/operations/deploy.md. Deploying needs the user's approval (AGENTS.md rule 3).
+
+x-app: &app
+  build: {context: ../.., dockerfile: apps/api-server/Dockerfile}
+  image: udcp-api:${UDCP_VERSION:-local}
+  restart: unless-stopped
+  profiles: [prod]
+  # No env_file: each process gets only the secrets it uses. The API never sees the system, migrator or admin DB
+  # passwords, BACKUP_KEY or the Grafana/Keycloak admin passwords (AGENTS.md: udcp_system never in the API process).
+  environment: &app-env
+    APP_ENV: production
+    PG_HOST: postgres
+    PG_PORT: "5432"
+    PG_DATABASE: ${PG_DATABASE}
+    PG_APP_PASSWORD: ${PG_APP_PASSWORD}
+    VALKEY_HOST: valkey
+    VALKEY_PORT: "6379"
+    VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+    S3_ENDPOINT: http://s3:8333
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+    S3_SECRET_KEY: ${S3_SECRET_KEY}
+    S3_BUCKET_RAW: ${S3_BUCKET_RAW}
+    CONSOLE_URL: https://${UDCP_PUBLIC_HOST}
+    OIDC_ISSUER: https://auth.${UDCP_PUBLIC_HOST}/realms/udcp
+    UDCP_TRANSIT_ADDR: http://openbao:8200
+    UDCP_TRANSIT_TOKEN: ${UDCP_TRANSIT_TOKEN}
+    UDCP_TRANSIT_KEY: ${UDCP_TRANSIT_KEY:-udcp-kek}
+    UDCP_OTLP_URL: http://otel-collector:4318
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_STARTTLS: "1"
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    MAIL_FROM: ${MAIL_FROM:-}
+    EGRESS_IPS: ${EGRESS_IPS:-}
+  depends_on:
+    postgres: {condition: service_healthy}
+    valkey: {condition: service_healthy}
+  deploy: {resources: {limits: {memory: 1g}}}
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      KEYCLOAK_BFF_CLIENT_SECRET: ${KEYCLOAK_BFF_CLIENT_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:-}
+      TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:-}
+      FORWARDED_ALLOW_IPS: 172.30.0.2  # uvicorn trusts X-Forwarded-For from Caddy only, not from other containers
+    networks:
+      default: {}
+      edge: {ipv4_address: 172.30.0.3}  # Caddy proxies to this address, so requests arrive from 172.30.0.2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "udcp.worker"]
+    environment:
+      <<: *app-env
+      UDCP_PUBLIC_HOST: ${UDCP_PUBLIC_HOST}  # the worker reports the TLS certificate's expiry (udcp/metrics.py)
+      KEYCLOAK_DIRECTORY_CLIENT_SECRET: ${KEYCLOAK_DIRECTORY_CLIENT_SECRET}  # read-only identity check (udcp.directory)
+      PG_SYSTEM_PASSWORD: ${PG_SYSTEM_PASSWORD}  # sweeps, purges, rekey: the system role lives in the worker only
+
+  web:
+    build: {context: ../.., dockerfile: infrastructure/docker/web.Dockerfile}
+    image: udcp-web:${UDCP_VERSION:-local}
+    restart: unless-stopped
+    profiles: [prod]
+    environment:
+      UDCP_PUBLIC_HOST: ${UDCP_PUBLIC_HOST}
+      ACME_EMAIL: ${ACME_EMAIL}
+      KEYCLOAK_PORT: ${KEYCLOAK_PORT}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: [caddydata:/data, caddyconfig:/config]
+    networks:
+      default: {}
+      edge: {ipv4_address: 172.30.0.2}
+    depends_on: [api, keycloak]
+    deploy: {resources: {limits: {memory: 256m}}}
+
+  openbao:
+    image: openbao/openbao:2.7.4
+    restart: unless-stopped
+    profiles: [prod]
+    command: ["server", "-config=/openbao/config/config.hcl"]
+    cap_add: [IPC_LOCK]
+    volumes:
+      - ../openbao/config.hcl:/openbao/config/config.hcl:ro
+      - baodata:/openbao/file
+    deploy: {resources: {limits: {memory: 256m}}}
+
+  keycloak:
+    # production mode behind Caddy: TLS ends at Caddy, Keycloak trusts its X-Forwarded-* headers
+    command: ["start", "--import-realm"]
+    environment:
+      KC_HOSTNAME: https://auth.${UDCP_PUBLIC_HOST}
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: http://127.0.0.1:${GRAFANA_PORT}  # reached over an SSH tunnel, never published
+
+networks:
+  edge:  # Caddy -> API only; the fixed address is what the API trusts for client IPs
+    ipam: {config: [{subnet: 172.30.0.0/29}]}
+
+volumes:
+  caddydata: {}
+  caddyconfig: {}
+  baodata: {}

@@ -39,7 +39,8 @@ KC="http://127.0.0.1:$KEYCLOAK_PORT"
 check "keycloak: realm udcp issuer"      "curl -fsS $KC/realms/udcp/.well-known/openid-configuration | grep -q '\"issuer\":\"$KC/realms/udcp\"'"
 check "keycloak: signing keys published" "curl -fsS $KC/realms/udcp/protocol/openid-connect/certs | grep -q RS256"
 deny  "keycloak: password grant off for console client" "curl -fsS -d grant_type=password -d client_id=udcp-console -d username=x -d password=x $KC/realms/udcp/protocol/openid-connect/token"
-AUTHZ="$KC/realms/udcp/protocol/openid-connect/auth?client_id=udcp-console&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A5173%2Fcallback&code_challenge=verifyverifyverifyverifyverifyverifyverify12&code_challenge_method=S256"
+deny  "keycloak: browser client udcp-console disabled (BFF)" "curl -fsS '$KC/realms/udcp/protocol/openid-connect/auth?client_id=udcp-console&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A5173%2Fcallback' | grep -q kc-form-login"
+AUTHZ="$KC/realms/udcp/protocol/openid-connect/auth?client_id=udcp-bff&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A5173%2Fapi%2Fv1%2Fauth%2Fcallback&code_challenge=verifyverifyverifyverifyverifyverifyverify12&code_challenge_method=S256"
 # Login policy (scripts/keycloak-sync.py): password form only in development without Google credentials.
 if [ "$APP_ENV" = development ] && [ -z "${GOOGLE_CLIENT_ID:-}" -o -z "${GOOGLE_CLIENT_SECRET:-}" ]; then
   check "keycloak: dev password login shown (development, no Google)" "curl -fsS '$AUTHZ' | grep -q kc-form-login"

@@ -280,8 +280,34 @@ def test_private_ca_is_validated_stored_and_binds_the_password(ws):
 def test_private_ca_with_require_asks_libpq_for_verify_ca(monkeypatch):
     seen = {}
     monkeypatch.setattr(dbprobe.egress, "pin", lambda *a, **k: "203.0.113.7")
-    monkeypatch.setattr(dbprobe.psycopg, "connect", lambda **kw: seen.update(kw) or type("C", (), {"close": lambda s: None})())
+    monkeypatch.setattr(dbprobe.psycopg, "connect", lambda **kw: seen.update(kw) or type("C", (), {"close": lambda s: None, "__enter__": lambda s: s, "__exit__": lambda s, *e: None})())
     dbprobe.probe({"host": "db.example.com", "port": 5432, "database": "d", "sslmode": "require",
                    "ca_pem": _self_signed_pem()}, {"username": "u", "password": "p"})
     assert seen["sslmode"] == "verify-ca" and seen["sslrootcert"].endswith(".pem")
     assert seen["require_auth"] == "scram-sha-256"
+
+
+@pytest.mark.skipif(not READER, reason="SKIPPED: PG_READER_PASSWORD not set (make env)")
+def test_agent_query_is_read_only_masked_and_tenant_scoped(ws, user):  # noqa: F811
+    import uuid
+    from udcp.assistant import run_tool
+    from udcp.auth import Principal, TenantCtx
+    owner, tid = ws
+    cid = pg(owner, tid, READER)["id"]
+    ctx = TenantCtx(uuid.UUID(tid), "owner", Principal("test", None))
+
+    def ask(sql, c=ctx, conn=cid):
+        return run_tool(c, "query_connection", {"connection_id": conn, "sql": sql}, [])
+
+    content, err = ask("select 'a@b.c' as email, 42 as n")
+    assert not err and "a@b.c" not in content and '"n": 42' in content and "external_data" in content
+    content, err = ask("select g from generate_series(1, 1000) g")
+    assert not err and '"row_count": 100' in content and '"truncated": true' in content
+    for sql in ("create table zz_agent (x int)", "select 1; drop table zz_agent", "select lo_create(0)"):
+        content, err = ask(sql)
+        assert err and "VAL.INVALID_INPUT" in content, sql
+    viewer = TenantCtx(uuid.UUID(tid), "viewer", Principal("test", None))
+    assert "PERM.DENIED" in ask("select 1", c=viewer)[0]
+    other = user()
+    other_ctx = TenantCtx(uuid.UUID(workspace(other)), "owner", Principal("test", None))
+    assert "VAL.NOT_FOUND" in ask("select 1", c=other_ctx)[0]  # another workspace's connection is invisible

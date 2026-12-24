@@ -1,4 +1,4 @@
-import { auth } from './auth'
+import { CSRF, SIGNED_OUT } from './auth'
 
 // Common error model (docs/architecture/05): operators see error_message (Korean) and the trace id.
 export type Problem = { error_code: string; error_message: string; recovery_action: string; trace_id: string }
@@ -10,7 +10,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Membership = { tenant_id: string; slug: string; name: string; role: Role }
+export type Membership = { tenant_id: string; slug: string; name: string; role: Role; state?: 'ACTIVE' | 'DELETION_SCHEDULED'; delete_after?: string | null }
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer'
 export type Me = { sub: string; email: string | null; memberships: Membership[] }
 export type Member = { user_sub: string; email: string | null; role: Role; created_at: string }
@@ -21,34 +21,142 @@ export type AuditEvent = {
 }
 export type ConnState = 'NOT_CONFIGURED' | 'CONFIGURED' | 'CONNECTED' | 'DEGRADED' | 'AUTH_FAILED' | 'CONNECTION_FAILED'
   | 'TIMEOUT' | 'RATE_LIMITED' | 'PERMISSION_DENIED' | 'DISABLED'
-export type TestResult = { result: ConnState; error_code: string | null; http_status: number | null; latency_ms: number; at: string; superseded?: boolean }
+export type TestResult = { result: ConnState; error_code: string | null; http_status: number | null; latency_ms: number; at: string; superseded?: boolean; ssh_fingerprint?: string }
 export type Connection = {
   id: string; preset: string; name: string; auth_type: AuthType; config: Record<string, unknown>; state: ConnState
-  last_test: TestResult | null; secret_hint: string | null; secret_version: number | null; created_at: string
+  last_test: TestResult | null; secret_hint: string | null; secret_version: number | null; secret_expires_at: string | null; created_at: string
 }
 export type AuthType = 'api_key' | 'bearer' | 'basic' | 'none'
 export type Preset = {
   key: string; name: string; category: string; auth: AuthType[]; key_label: string; key_placeholder: string
-  docs_url: string | null; custom: boolean; kind: 'http' | 'postgres' | 'mysql' | 's3' | 'redis' | 'clickhouse' | 'mongodb' | 'sqlserver'; user_label?: string | null
+  docs_url: string | null; custom: boolean; endpoint_only?: boolean; kind: 'http' | 'postgres' | 'mysql' | 's3' | 'redis' | 'clickhouse' | 'mongodb' | 'sqlserver' | 'oracle' | 'webhook' | 'sample'; user_label?: string | null
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
 }
 export type AuditPage = { chain_intact: boolean; first_broken_seq: number | null; events: AuditEvent[] }
 
 export async function api<T>(path: string, init: RequestInit & { tenant?: string } = {}): Promise<T> {
-  const user = await auth.getUser()
   const headers = new Headers(init.headers)
-  if (user) headers.set('Authorization', `Bearer ${user.access_token}`)
+  headers.set('X-CSRF', CSRF['X-CSRF'])
   if (init.tenant) headers.set('X-Tenant-Id', init.tenant)
   if (init.body) headers.set('Content-Type', 'application/json')
   const r = await fetch(`/api/v1${path}`, { ...init, headers })
   if (r.status === 204) return undefined as T
   const body = await r.json().catch(() => null)
-  if (!r.ok) {
-    throw new ApiError(body?.error_code ? body : {
-      error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.',
-      recovery_action: 'RETRY_BACKOFF', trace_id: r.headers.get('x-trace-id') ?? '',
-    })
-  }
+  if (!r.ok) fail(r, body)
   return body as T
+}
+
+function fail(r: Response, body: { error_code?: string } | null): never {
+  if (body?.error_code === 'AUTH.UNAUTHENTICATED') window.dispatchEvent(new Event(SIGNED_OUT))
+  throw new ApiError(body?.error_code ? body as never : {
+    error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.',
+    recovery_action: 'RETRY_BACKOFF', trace_id: r.headers.get('x-trace-id') ?? '',
+  })
+}
+
+// Server-sent events over a POST (EventSource can only GET): on() gets each event; resolves with the `done` body.
+export async function stream<T>(path: string, tenant: string, body: unknown, on: (event: string, data: { text?: string }) => void, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(`/api/v1${path}`, { method: 'POST', body: JSON.stringify(body), signal,
+    headers: { ...CSRF, 'X-Tenant-Id': tenant, 'Content-Type': 'application/json' } })
+  if (!r.ok || !r.body) fail(r, await r.json().catch(() => null))
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buf = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += value
+    for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+      const chunk = buf.slice(0, i)
+      buf = buf.slice(i + 2)
+      const event = /^event: (.*)$/m.exec(chunk)?.[1]
+      const data = JSON.parse(/^data: (.*)$/m.exec(chunk)?.[1] ?? 'null')
+      if (event === 'done') return data as T
+      if (event === 'error') fail(r, data)
+      if (event) on(event, data)
+    }
+  }
+  fail(r, null)  // the stream ended without done: treat as a dropped connection
+}
+
+// Data assistant flow (docs/architecture/12): need (brief) → research → dataset → result and suggestions.
+export type Workspace = { id: string; slug: string; name: string; state: string; role: Role }
+export type Brief = { id: string; title: string; goal: string; fields: string[]; source: 'form' | 'assistant'; created_at: string }
+export type Coverage = { matched: string[]; missing: string[]; score: number | null }
+export type FieldSpec = { name: string; type?: string; null_rate?: number; distinct?: number; pii?: string | null; format?: string | null }
+export type Operation = {
+  path: string; summary: string; params: { name: string; in: string; required: boolean }[]; records_path: string | null
+  fields: FieldSpec[]; pagination: string[]; ready: boolean; coverage?: Coverage
+}
+export type Research = {
+  title: string; version: string; description: string; base_url: string | null; source_url: string
+  auth: { schemes: { auth_type: string; supported: boolean; note?: string }[] }; operations: Operation[]; operation_count: number; best_for_brief?: string | null
+  connection_draft: { preset: string; name: string; auth_type: AuthType; config: Record<string, unknown> } | null
+}
+export type Suggestion = { level: 'info' | 'warn'; code: string; message: string; field: string | null }
+export type DatasetSummary = {
+  id: string; name: string; connection_id: string; brief_id: string | null; source: { path: string; records_path: string }
+  created_at: string; version_id: string | null; row_count: number | null; version_at: string | null
+  job_state: string | null; job_error: string | null; job_error_message: string | null; warnings: number
+  sync_every_hours: 1 | 6 | 24 | null; next_sync_at: string | null
+}
+export type Dataset = DatasetSummary & {
+  latest: { id: string; row_count: number; fields: FieldSpec[]; profile: Record<string, unknown>; suggestions: Suggestion[]; created_at: string } | null
+  versions: { id: string; row_count: number; created_at: string }[]
+}
+export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql'; input: Record<string, unknown> }
+export type SqlResult = { ok: boolean; status?: string; rowcount?: number; columns?: string[]; rows?: Record<string, unknown>[]; error_code: string | null }
+export type ChatTurn = { role: 'user' | 'assistant'; text: string }
+export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }
+export type Conversation = { id: string; title: string; updated_at: string }
+export type ApiToken = { id: string; name: string; role: 'editor' | 'viewer'; prefix: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null }
+export type ConversationDetail = Conversation & { messages: (ChatTurn & { proposals: Proposal[] | null })[] }
+export type AiModels = {
+  default: string; free: { model: string; left: number; quota: number }; credits: number
+  providers: { id: string; name: string; configured: boolean; source: 'workspace' | 'operator' | null; byok: boolean; key_env: string; models: string[]; failed: boolean; prices: Record<string, number | null> }[]
+}
+export type AiKey = { provider: string; name: string; set: boolean; hint: string | null; updated_at: string | null }
+
+export async function download(path: string, tenant: string, filename: string) {
+  const r = await fetch(`/api/v1${path}`, { headers: { 'X-Tenant-Id': tenant } })
+  if (!r.ok) {
+    const body = await r.json().catch(() => null)
+    throw new ApiError(body?.error_code ? body : { error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.', recovery_action: 'RETRY_BACKOFF', trace_id: '' })
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: filename })
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
+// Data browser (docs/architecture/12 §browse). Names come from the source: show as text only.
+export type ForeignKey = { cols: string[]; ref: string; ref_cols: string[]; on_delete: string }
+export type Purpose = { key: string; label: string; about: string; why: string; traits: string[] }
+export type CatalogItem = {
+  name: string; type: 'table' | 'view' | 'collection' | 'key' | 'folder' | 'object' | 'endpoint'; rows: number | null; size?: number | null
+  note?: string; columns: { name: string; type: string }[]; pk?: string[]; fks?: ForeignKey[]; indexes?: string[][]
+  refs_in?: { from: string; cols: string[]; ref_cols: string[]; on_delete: string }[]; purpose?: Purpose
+}
+export type Recommendation = {
+  id: string; category: 'optimize' | 'advance' | 'tuning' | 'security'; severity: 'high' | 'medium' | 'low'; title: string; detail: string
+  target: string; sql: string | null; rollback: string | null; applicable: boolean; risk: string; blocked?: 'OWNER_REQUIRED'
+}
+export type TuningResult = Recommendation & { ok: boolean; error_code: string | null }
+export type CatalogGroup = { name: string; count?: number; items: CatalogItem[] }
+export type Catalog = { connection_id: string; kind: Preset['kind']; at: string | null; groups: CatalogGroup[]; truncated: boolean }
+
+// Credits (ADR-0014). 1 credit = 1 KRW. mock = development top-up that never reached a payment company.
+export type CreditPack = { amount: number; credits: number }
+export type Topup = { order_id: string; amount: number; credits: number; state: 'DONE' | 'FAILED'; provider: string; mock: boolean; failure_code: string | null; receipt_url: string | null; created_at: string }
+export type Billing = {
+  credits: number; packs: CreditPack[]; prices: { model: string; credits: number }[]
+  free: { month: string; used: number; quota: number }; tokens: { input: number; output: number }
+  topups: Topup[]; ledger: { delta: number; reason: 'topup' | 'ai_message' | 'grant' | 'refund'; ref: string | null; created_at: string }[]
+  checkout: { provider: 'toss' | 'mock' | null; client_key: string | null }
+}
+export type TopupStart = {
+  order_id: string; amount: number; credits: number; provider: 'toss' | 'mock'; mock: boolean; order_name: string
+  client_key: string | null; customer_key: string; success_url: string; fail_url: string
+}
+export type Device = {
+  os: string | null; os_version: string | null; device: string | null; mobile: boolean; current: boolean; last_access: number | null
+  sessions: { id: string; browser: string | null; ip: string | null; started: number | null; last_access: number | null; expires: number | null; current: boolean; apps: string[] }[]
 }

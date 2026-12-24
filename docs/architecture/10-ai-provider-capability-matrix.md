@@ -41,3 +41,12 @@
 | A06 Perplexity | Sonar API(인용 필수 필드) | 키 필요 |
 
 **하지 않는 것**: 웹 구독 세션 쿠키나 브라우저 자동화로 ChatGPT, Claude, Perplexity 웹을 조작하지 않는다(약관 위반, 불안정). 구독 로그인을 UDCP 서버에서 다중 사용자 용도로 공유하지 않는다.
+
+## 4. 구현 상태 (2026-12-23)
+- 에이전트(`udcp/assistant.py`)는 Claude(Messages API)와 OpenAI 호환 Chat Completions(OpenAI, Gemini, Grok, 직접 지정 서버)로 같은 도구 루프를 돈다. 사용자는 에이전트 화면에서 모델을 고른다(`GET /assistant/models`, 키가 있는 Provider의 실제 모델 목록).
+- Perplexity는 Router 엔드포인트(`https://api.perplexity.ai/router/v1`)가 OpenAI 호환 도구 호출과 모델 목록을 제공해 같은 어댑터로 붙였다(2026-12-23 공식 문서 확인, 키 없음 SKIPPED).
+- 실제 호출(2026-12-23): Gemini `gemini-3.5-flash-lite` 전체 도구로 tool_calls 성공. OpenAI 키는 모델 목록 200, 대화는 `billing_not_active`(429). `gemini-2.5-flash`는 신규 사용자에게 404.
+- 검증: Claude 경로와 OpenAI 호환 경로 모두 로컬 가짜 서버로 MOCK 테스트. 실제 호출은 키와 크레딧이 있는 Provider만 확인(현재 없음).
+- 무료 티어 주의: Gemini 무료 티어는 입력이 Google의 서비스 개선에 쓰일 수 있다. 고객 데이터를 보내는 운영에는 유료 티어 키를 쓴다.
+- BYOK(2026-12-23): 워크스페이스 관리자가 Claude·OpenAI·Gemini·Grok·Perplexity 키를 넣는다(`/assistant/keys`, 넣을 때 실제 확인, vault 봉인, 끝 4자리만 표시). 서버 env 키는 개발 환경에서만 쓴다. 외부 AI 대화는 편집자 이상(보기 전용은 내부 무료 모델만).
+- 내부 무료 모델: `custom:nexus-agent`(Ollama, ADR-0012 §7). 평가(`make ai-eval`): nexus-agent 10/12(83%, 중간값 12초), gemini-3.5-flash-lite 12/12(1.2초). 성장 루프는 ADR-0013.

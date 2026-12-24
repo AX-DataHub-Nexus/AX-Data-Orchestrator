@@ -128,12 +128,14 @@ def change_role(sub: str, body: RoleIn, request: Request, ctx: TenantCtx = Depen
 @router.delete("/members/{sub}", status_code=204)
 def remove_member(sub: str, request: Request, ctx: TenantCtx = Depends(tenant)):
     leaving = sub == ctx.principal.sub
-    with tenant_session(ctx.tenant_id) as s:
+    with tenant_session(ctx.tenant_id, sub) as s:  # sub: the leaving member's own conversations (0021)
         current = _target_role(s, sub)
         if not leaving:
             require_role(ctx, MANAGERS)
             if current not in CAN_MANAGE[ctx.role]:
                 raise UdcpError("PERM.DENIED", f"{ctx.role} cannot remove {current}")
+        # their agent conversations can quote workspace data: they leave with the member (0019)
+        s.execute(text("delete from platform.conversations where user_sub = :s"), {"s": sub})
         s.execute(text("delete from platform.memberships where user_sub = :s"), {"s": sub})
         record(s, ctx.tenant_id, ctx.principal.sub, "member.left" if leaving else "member.removed", "member", sub,
                {"role": current}, request.state.trace_id)

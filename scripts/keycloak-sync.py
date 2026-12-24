@@ -9,10 +9,12 @@ email/password sign-up and login are enabled (verification mail goes to Mailpit)
 Any other APP_ENV, or Google credentials present, restores Google-only.
 
 Reads from the environment (make keycloak-sync loads .env): KEYCLOAK_PORT, KEYCLOAK_ADMIN_PASSWORD,
-GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET. Never prints secret values.
+GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, KEYCLOAK_BFF_CLIENT_SECRET, CONSOLE_URL, BFF_BACKCHANNEL_URL,
+DEV_LOGIN_PASSWORD. Never prints secret values.
 """
 import json
 import os
+import secrets
 import sys
 import urllib.error
 import urllib.parse
@@ -109,6 +111,117 @@ def main() -> None:
         if a["name"] in ("firstName", "lastName"):
             a.pop("required", None)
     ok(call("PUT", f"{REALM}/users/profile", profile, t)[0], "user profile: first/last name optional")
+
+    # 5. Account deletion (PIPA): the user deletes their own identity through kc_action=delete_account after the
+    #    console removed their memberships (DELETE /api/v1/me). Needs the required action and the account role.
+    st, ra = call("GET", f"{REALM}/authentication/required-actions/delete_account", token=t)
+    ok(st, "read required action delete_account")
+    ok(call("PUT", f"{REALM}/authentication/required-actions/delete_account", {**ra, "enabled": True}, t)[0],
+       "required action delete_account: enabled")
+    st, clients = call("GET", f"{REALM}/clients?clientId=account", token=t)
+    ok(st, "read account client")
+    st, role = call("GET", f"{REALM}/clients/{clients[0]['id']}/roles/delete-account", token=t)
+    ok(st, "read role account/delete-account")
+    ok(call("POST", f"{REALM}/roles/default-roles-udcp/composites", [role], t)[0],
+       "default roles: users may delete their own account")
+
+    # 6. BFF client (ADR-0010): confidential code flow + PKCE; tokens stay on the API server, the browser gets a cookie.
+    #    Same audience as the old console client so the API and Keycloak's Account API accept its tokens.
+    console = os.environ.get("CONSOLE_URL", "http://127.0.0.1:5173").rstrip("/")
+    aud = {"name": "aud-udcp-api", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+           "config": {"included.custom.audience": "udcp-api", "access.token.claim": "true", "id.token.claim": "false"}}
+    bff = {"clientId": "udcp-bff", "name": "Nexus console (BFF)", "enabled": True, "publicClient": False,
+           "secret": os.environ["KEYCLOAK_BFF_CLIENT_SECRET"], "standardFlowEnabled": True, "implicitFlowEnabled": False,
+           "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False, "frontchannelLogout": False,
+           "redirectUris": [f"{console}/api/v1/auth/callback"], "webOrigins": [],
+           "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": f"{console}/*",
+                          # empty in local dev: Keycloak runs in a container and cannot reach the API on host loopback
+                          "backchannel.logout.url": os.environ.get("BFF_BACKCHANNEL_URL", ""),
+                          "backchannel.logout.session.required": "true"}}
+    st, found = call("GET", f"{REALM}/clients?clientId=udcp-bff", token=t)
+    ok(st, "read client udcp-bff")
+    if found:
+        cid_ = found[0]["id"]
+        ok(call("PUT", f"{REALM}/clients/{cid_}", {**found[0], **bff}, t)[0], "client udcp-bff: updated (secret from .env)")
+    else:
+        ok(call("POST", f"{REALM}/clients", {**bff, "protocolMappers": [aud]}, t)[0], "client udcp-bff: created")
+        cid_ = call("GET", f"{REALM}/clients?clientId=udcp-bff", token=t)[1][0]["id"]
+    st, mappers = call("GET", f"{REALM}/clients/{cid_}/protocol-mappers/models", token=t)
+    ok(st, "read udcp-bff mappers")
+    if not any(m["name"] == aud["name"] for m in mappers):
+        ok(call("POST", f"{REALM}/clients/{cid_}/protocol-mappers/models", aud, t)[0], "udcp-bff: audience udcp-api")
+
+    # 7. The SPA client minted tokens in the browser; after the BFF cut-over it must not mint any.
+    st, old = call("GET", f"{REALM}/clients?clientId=udcp-console", token=t)
+    ok(st, "read client udcp-console")
+    if old and old[0].get("enabled"):
+        ok(call("PUT", f"{REALM}/clients/{old[0]['id']}", {**old[0], "enabled": False}, t)[0], "client udcp-console: disabled")
+
+    # 8. Development only: dev@nexus.local with the password from .env, used by the API's dev login (no admin
+    #    credential in the API process).
+    pw = os.environ.get("DEV_LOGIN_PASSWORD", "")
+    if dev_local and pw:
+        email = "dev@nexus.local"
+        st, users = call("GET", f"{REALM}/users?email={urllib.parse.quote(email)}&exact=true", token=t)
+        ok(st, "read dev user")
+        if not users:
+            ok(call("POST", f"{REALM}/users", {"username": email, "email": email, "firstName": "개발", "lastName": "사용자",
+                                              "enabled": True, "emailVerified": True}, t)[0], "dev user: created")
+            users = call("GET", f"{REALM}/users?email={urllib.parse.quote(email)}&exact=true", token=t)[1]
+        works = call("POST", f"{K}/realms/udcp/protocol/openid-connect/token", {
+            "grant_type": "password", "client_id": "udcp-dev-tests", "username": email, "password": pw,
+            "client_secret": os.environ.get("KEYCLOAK_DEV_TEST_CLIENT_SECRET", "")}, form=True)[0] == 200
+        if works:
+            print("OK    dev user: password from .env already set")
+        else:
+            reset = f"{REALM}/users/{users[0]['id']}/reset-password"
+            # passwordHistory(3) refuses a recent password: push it out with throwaway ones first (dev user only)
+            for _ in range(3):
+                call("PUT", reset, {"type": "password", "value": secrets.token_urlsafe(24), "temporary": False}, t)
+            ok(call("PUT", reset, {"type": "password", "value": pw, "temporary": False}, t)[0], "dev user: password from .env")
+    else:
+        print("SKIP  dev user: not development without Google, or DEV_LOGIN_PASSWORD missing")
+
+    # 9. Directory client (P1, udcp.directory): the worker's read-only check for identities deleted at Keycloak.
+    #    No login flow; its service account holds realm-management/view-users and nothing else. Keycloak 26.8+
+    #    admin API also wants the kc-admin-api client scope (audience) on any custom client, or it answers 401.
+    dsec = os.environ.get("KEYCLOAK_DIRECTORY_CLIENT_SECRET", "")
+    master = f"{K}/admin/realms/master"
+    st, stale = call("GET", f"{master}/clients?clientId=udcp-directory", token=t)
+    if st == 200 and stale:  # an earlier sync tried master (cross-realm admin): wider than needed
+        ok(call("DELETE", f"{master}/clients/{stale[0]['id']}", token=t)[0], "master client udcp-directory: removed")
+    if dsec:
+        d = {"clientId": "udcp-directory", "name": "Nexus worker (read-only directory)", "enabled": True, "publicClient": False,
+             "secret": dsec, "standardFlowEnabled": False, "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
+             "serviceAccountsEnabled": True, "fullScopeAllowed": False, "redirectUris": [], "webOrigins": []}
+        st, found = call("GET", f"{REALM}/clients?clientId=udcp-directory", token=t)
+        ok(st, "read client udcp-directory")
+        if found:
+            ok(call("PUT", f"{REALM}/clients/{found[0]['id']}", {**found[0], **d}, t)[0], "client udcp-directory: updated (secret from .env)")
+        else:
+            ok(call("POST", f"{REALM}/clients", d, t)[0], "client udcp-directory: created")
+            found = call("GET", f"{REALM}/clients?clientId=udcp-directory", token=t)[1]
+        did = found[0]["id"]
+        st, sa = call("GET", f"{REALM}/clients/{did}/service-account-user", token=t)
+        ok(st, "read udcp-directory service account")
+        st, rm = call("GET", f"{REALM}/clients?clientId=realm-management", token=t)
+        ok(st, "read client realm-management")
+        st, role = call("GET", f"{REALM}/clients/{rm[0]['id']}/roles/view-users", token=t)
+        ok(st, "read role realm-management/view-users")
+        ok(call("POST", f"{REALM}/users/{sa['id']}/role-mappings/clients/{rm[0]['id']}", [role], t)[0],
+           "udcp-directory: realm-management/view-users only")
+        # full scope is off: the token carries only the roles in this client's scope
+        ok(call("POST", f"{REALM}/clients/{did}/scope-mappings/clients/{rm[0]['id']}", [role], t)[0],
+           "udcp-directory: token scope realm-management/view-users")
+        st, scopes = call("GET", f"{REALM}/client-scopes", token=t)
+        ok(st, "read client scopes")
+        adm = next((s for s in scopes if s["name"] == "kc-admin-api"), None)
+        if adm:
+            ok(call("PUT", f"{REALM}/clients/{did}/default-client-scopes/{adm['id']}", token=t)[0], "udcp-directory: scope kc-admin-api")
+        else:
+            print("SKIP  kc-admin-api scope: not in this Keycloak (before 26.8, not needed)")
+    else:
+        print("SKIP  client udcp-directory: KEYCLOAK_DIRECTORY_CLIENT_SECRET missing")
 
 
 if __name__ == "__main__":
