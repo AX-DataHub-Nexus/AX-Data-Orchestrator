@@ -20,6 +20,7 @@ services:
       PG_MIGRATOR_PASSWORD: ${PG_MIGRATOR_PASSWORD}
       PG_SYSTEM_PASSWORD: ${PG_SYSTEM_PASSWORD}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--data-checksums"  # page checksums catch silent disk corruption; only settable at initdb
       TZ: UTC
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10",
               "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=1000",
