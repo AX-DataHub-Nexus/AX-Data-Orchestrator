@@ -317,7 +317,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Events */
+        /**
+         * List Events
+         * @description verify=false skips the chain check, which re-hashes every kept event (the overview's short list needs none).
+         */
         get: operations["list_events_api_v1_audit_events_get"];
         put?: never;
         post?: never;
@@ -532,7 +535,12 @@ export interface paths {
         get: operations["dataset_api_v1_datasets__did__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Dataset
+         * @description Deletes the dataset, every version and their stored objects. Refused while an ingest is waiting or running, so
+         *     no run lands a version on a dataset that is gone. Pipelines that read it fail on their next run (not found).
+         */
+        delete: operations["delete_dataset_api_v1_datasets__did__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1126,6 +1134,21 @@ export interface components {
              * @default
              */
             records_path: string;
+            /**
+             * Page Param
+             * @default
+             */
+            page_param: string;
+            /**
+             * Next Path
+             * @default
+             */
+            next_path: string;
+            /**
+             * Max Pages
+             * @default 1
+             */
+            max_pages: number;
             /** Brief Id */
             brief_id?: string | null;
         };
@@ -1959,6 +1982,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                verify?: boolean;
             };
             header?: {
                 "x-tenant-id"?: string | null;
@@ -2534,6 +2558,38 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_api_v1_datasets__did__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                did: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

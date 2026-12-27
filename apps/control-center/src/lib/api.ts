@@ -33,7 +33,7 @@ export type Preset = {
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
 }
-export type AuditPage = { chain_intact: boolean; first_broken_seq: number | null; events: AuditEvent[] }
+export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[] }
 
 export async function api<T>(path: string, init: RequestInit & { tenant?: string } = {}): Promise<T> {
   const headers = new Headers(init.headers)

@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import uuid
+from urllib.parse import parse_qsl, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -70,6 +71,9 @@ def test_storage_is_write_once():
 
 # ---- end to end ------------------------------------------------------------------------------------------------
 
+TICK: list = []
+
+
 class Provider(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if GOOD not in self.headers.get("Authorization", ""):
@@ -77,6 +81,17 @@ class Provider(BaseHTTPRequestHandler):
             self.end_headers()
             return
         body = {"/orders": json.dumps(ORDERS).encode(), "/html": b"<html>hi</html>"}.get(self.path, b"[]")
+        u = urlsplit(self.path)
+        q = dict(parse_qsl(u.query))
+        if u.path == "/items":  # page numbers: two full pages, then empty
+            n = int(q.get("page", "0"))
+            body = json.dumps({"data": [{"id": n * 10 + i} for i in range(2)] if n in (1, 2) else []}).encode()
+        elif u.path == "/tick":  # different rows on every call
+            TICK.append(1)
+            body = json.dumps([{"id": len(TICK)}]).encode()
+        elif u.path == "/feed":  # cursor: c1 -> c2 -> c2 again (a stuck API must not loop)
+            c = q.get("cursor", "")
+            body = json.dumps({"data": [{"id": c or "first"}], "meta": {"next": "c2" if c else "c1"}}).encode()
         self.send_response(200)
         self.end_headers()
         self.wfile.write(body)
@@ -156,8 +171,9 @@ def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
     again = client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()
     twice = client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()
     assert twice == {"job_id": again["job_id"], "already_queued": True}  # no pile-up while one is queued
-    assert drain(again["job_id"])["state"] == "COMPLETED"
-    assert len(client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()["versions"]) == 2
+    same = drain(again["job_id"])
+    assert same["state"] == "COMPLETED" and same["result"]["unchanged"] is True  # identical rows: no new version
+    assert len(client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()["versions"]) == 1
 
 
 @pytest.mark.parametrize("key,path,code", [("wrong", "/orders", "AUTH.INVALID_CREDENTIALS"),
@@ -203,6 +219,23 @@ def test_scheduled_refresh_queues_once_when_due(ws, base):
                         {"d": d["id"]}).scalar_one()
     assert nxt
     assert client.put(url, headers=h(u, tid), json={"every_hours": None}).json()["next_sync_at"] is None
+
+
+def test_a_schedule_that_keeps_failing_pauses_itself(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base, key="wrong-key")  # every ingest fails (401, not retried)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"}).json()
+    assert drain(d["job_id"])["state"] == "FAILED"
+    for _ in range(worker.PAUSE_AFTER - 1):
+        drain(client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()["job_id"])
+    client.put(f"/api/v1/datasets/{d['id']}/schedule", headers=h(u, tid), json={"every_hours": 6})
+    with system_engine().begin() as s:
+        s.execute(text("update platform.datasets set next_sync_at = now() - interval '1 minute' where id = :d"), {"d": d["id"]})
+    worker.sync_datasets()
+    got = client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()
+    assert got["sync_every_hours"] is None and got["job_state"] == "FAILED"  # paused, no fourth run queued
+    actions = [e["action"] for e in client.get("/api/v1/audit-events", headers=h(u, tid)).json()["events"]]
+    assert "dataset.schedule_paused" in actions
 
 
 def test_a_connection_with_datasets_cannot_be_deleted(ws, base):
@@ -260,3 +293,69 @@ def test_a_database_query_becomes_a_dataset_with_whole_values(ws, monkeypatch):
         "connection_id": cid, "name": "wide", "sql": "select repeat('x', 400) from generate_series(1, 100)"}).json()
     job = drain(wide["job_id"])
     assert job["state"] == "FAILED" and job["result"]["error_code"] == "VAL.INVALID_INPUT"
+
+
+def test_paged_api_follows_page_numbers_and_cursors(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    pages = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "items", "path": "/items?sort=id", "records_path": "data",
+        "page_param": "page", "max_pages": 5}).json()
+    assert drain(pages["job_id"])["result"]["rows"] == 4  # pages 1 and 2; page 3 is empty and ends it
+    rows = client.get(f"/api/v1/datasets/{pages['id']}/rows?limit=10", headers=h(u, tid)).json()["rows"]
+    assert [r["id"] for r in rows] == [10, 11, 20, 21]
+    with system_engine().begin() as s:
+        raw_key = s.execute(text("select raw_key from platform.dataset_versions where dataset_id = :d"),
+                            {"d": pages["id"]}).scalar_one()
+    assert len(json.loads(storage.get(raw_key))) == 3  # every page body as read
+
+    feed = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "feed", "path": "/feed", "records_path": "data",
+        "page_param": "cursor", "next_path": "meta.next", "max_pages": 50}).json()
+    assert drain(feed["job_id"])["result"]["rows"] == 3  # first, c1, c2; c2 again stops it
+    capped = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "two", "path": "/items", "records_path": "data", "page_param": "page",
+        "max_pages": 1}).json()
+    assert drain(capped["job_id"])["result"]["rows"] == 0  # max_pages 1 means no paging: /items alone is empty
+    bad = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "x", "path": "/feed", "next_path": "meta.next", "max_pages": 3})
+    assert bad.status_code == 422  # a cursor needs its parameter
+
+
+def test_versions_are_kept_to_a_limit_and_a_dataset_can_be_deleted(ws, base, monkeypatch):
+    import udcp.datasets as dsm
+    monkeypatch.setattr(dsm, "KEEP_VERSIONS", 2)
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "t", "path": "/tick"}).json()
+    assert client.delete(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).status_code == 409  # ingest still queued
+    drain(d["job_id"])
+    for _ in range(2):
+        drain(client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()["job_id"])
+    with system_engine().begin() as s:
+        keys = s.execute(text("select raw_key, data_key from platform.dataset_versions where dataset_id = :d"),
+                         {"d": d["id"]}).all()
+    assert len(keys) == 2  # three runs with new rows each, two kept
+    assert client.delete(f"/api/v1/connections/{cid}", headers=h(u, tid)).status_code == 409  # dataset uses it
+
+    assert client.delete(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).status_code == 204
+    assert client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).status_code == 404
+    for k in (k for pair in keys for k in pair):
+        with pytest.raises(Exception):
+            storage.get(k)  # objects are gone too
+    assert client.delete(f"/api/v1/connections/{cid}", headers=h(u, tid)).status_code == 204  # and the key can go
+
+
+def test_a_run_that_lost_its_lease_stores_no_version(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"}).json()
+    while (j := worker.claim(["dataset.ingest"])) is not None and str(j.id) != d["job_id"]:
+        worker.run(j)
+    import dataclasses  # the handler's lease check sees another owner, as after a reaper or deadline takeover
+    worker.run(dataclasses.replace(j, owner="someone-else"))
+    with system_engine().begin() as s:
+        assert s.execute(text("select count(*) from platform.dataset_versions where dataset_id = :d"),
+                         {"d": d["id"]}).scalar_one() == 0
+        res = s.execute(text("select result from platform.jobs where id = :id"), {"id": j.id}).scalar_one()
+    assert res["error_code"] == "CONFLICT.STATE_CHANGED"

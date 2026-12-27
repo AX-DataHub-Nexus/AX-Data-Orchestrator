@@ -8,9 +8,12 @@
   guard the agent uses (browse.readonly_query: read-only session, one statement, 5 s timeout), up to DB_ROWS rows.
 """
 import csv
+import hashlib
 import io
 import json
+import logging
 import uuid
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -28,7 +31,9 @@ from .presets import PRESETS
 
 router = APIRouter(prefix="/api/v1")
 MAX_RAW = 20 * 1024 * 1024
+log = logging.getLogger("udcp.datasets")
 PREVIEW_ROWS = 50
+KEEP_VERSIONS = 20  # per dataset; older versions and their objects are deleted after each new one
 DB_ROWS = 10_000  # rows one database ingest reads; more is reported as truncated
 
 
@@ -44,6 +49,9 @@ class DatasetIn(BaseModel):
     path: str = Field(default="", max_length=300, pattern=r"^(/[^\s#]*)?$")  # HTTP connections
     sql: str | None = Field(default=None, max_length=5000)  # database connections: one read-only query
     records_path: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9_.-]*$")
+    page_param: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_.\[\]-]*$")  # query parameter for paging
+    next_path: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9_.-]*$")  # where the next cursor is
+    max_pages: int = Field(default=1, ge=1, le=50)
     brief_id: uuid.UUID | None = None
 
 
@@ -95,7 +103,7 @@ def queue_once(s, tenant_id, actor: str, dataset_id, trace: str | None) -> tuple
     """Queue an ingest unless one is already waiting or running (repeated clicks or ticks do not pile up downloads).
     Returns (job id, already_queued)."""
     s.execute(text("select pg_advisory_xact_lock(hashtext('dataset.ingest:' || :d))"), {"d": str(dataset_id)})
-    active = s.execute(text("""select id from platform.jobs where kind = 'dataset.ingest' and payload->>'dataset_id' = :d
+    active = s.execute(text("""select id from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
         and state not in ('COMPLETED', 'FAILED', 'CANCELLED') limit 1"""), {"d": str(dataset_id)}).scalar_one_or_none()
     if active:
         return active, True
@@ -116,7 +124,11 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
         elif preset.get("kind", "http") in ("http", "sample") and not preset.get("method"):  # GraphQL/MCP: not a GET
             if not body.path:
                 raise UdcpError("VAL.INVALID_INPUT", "an API dataset needs a GET path")
+            if body.next_path and not body.page_param:
+                raise UdcpError("VAL.INVALID_INPUT", "a cursor needs the query parameter it goes back in")
             source = {"path": body.path, "records_path": body.records_path}
+            if body.page_param and body.max_pages > 1:
+                source |= {"page_param": body.page_param, "next_path": body.next_path, "max_pages": body.max_pages}
         else:
             raise UdcpError("VAL.INVALID_INPUT", "this connection kind cannot be ingested yet")
         brief_fields(s, body.brief_id)  # must exist in this tenant
@@ -171,7 +183,7 @@ LIST = """select d.*, v.id as version_id, v.row_count, v.created_at as version_a
           left join lateral (select * from platform.dataset_versions where dataset_id = d.id
                              order by created_at desc limit 1) v on true
           left join lateral (select state, result from platform.jobs where kind = 'dataset.ingest'
-                             and payload->>'dataset_id' = d.id::text order by created_at desc limit 1) j on true"""
+                             and dataset_id = d.id::text order by created_at desc limit 1) j on true"""
 
 
 def _summary(r) -> dict:
@@ -206,21 +218,63 @@ def dataset(did: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
     return get_dataset(ctx, did)
 
 
-def _latest_rows(ctx: TenantCtx, did) -> list[dict]:
+def _latest(ctx: TenantCtx, did, limit: int | None = None) -> tuple[list[dict], int]:
+    """(rows, total) of the latest version. With limit only that many lines are parsed (a 50-row preview of a large
+    version does not decode all of it)."""
     with tenant_session(ctx.tenant_id) as s:
-        key = s.execute(text("select data_key from platform.dataset_versions where dataset_id = :d "
-                             "order by created_at desc limit 1"), {"d": did}).scalar_one_or_none()
-    if key is None:
+        v = s.execute(text("select data_key, row_count from platform.dataset_versions where dataset_id = :d "
+                           "order by created_at desc limit 1"), {"d": did}).one_or_none()
+    if v is None:
         raise UdcpError("VAL.NOT_FOUND", "no data yet")
-    if not key.startswith(f"data/{ctx.tenant_id}/"):  # belt and braces: keys are tenant-prefixed by construction
+    if not v.data_key.startswith(f"data/{ctx.tenant_id}/"):  # belt and braces: keys are tenant-prefixed by construction
         raise UdcpError("PERM.DENIED", "object outside tenant")
-    return [json.loads(line) for line in storage.get(key).splitlines() if line]
+    out = []
+    for line in storage.get(v.data_key).splitlines():
+        if limit is not None and len(out) >= limit:
+            break
+        if line:
+            out.append(json.loads(line))
+    return out, v.row_count
+
+
+def _latest_rows(ctx: TenantCtx, did, limit: int | None = None) -> list[dict]:
+    return _latest(ctx, did, limit)[0]
 
 
 @router.get("/datasets/{did}/rows")
 def rows(did: uuid.UUID, limit: int = Query(PREVIEW_ROWS, ge=1, le=500), ctx: TenantCtx = Depends(tenant)):
-    data = _latest_rows(ctx, did)
-    return {"rows": data[:limit], "total": len(data)}
+    data, total = _latest(ctx, did, limit)
+    return {"rows": data, "total": total}
+
+
+@router.delete("/datasets/{did}", status_code=204)
+def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+    """Deletes the dataset, every version and their stored objects. Refused while an ingest is waiting or running, so
+    no run lands a version on a dataset that is gone. Pipelines that read it fail on their next run (not found)."""
+    require_role(ctx, EDITORS)
+    with tenant_session(ctx.tenant_id) as s:
+        d = s.execute(text("select name from platform.datasets where id = :d for update"), {"d": did}).one_or_none()
+        if d is None:
+            raise UdcpError("VAL.NOT_FOUND", "dataset not found")
+        if s.execute(text("""select 1 from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
+                and state not in ('COMPLETED', 'FAILED', 'CANCELLED') limit 1"""), {"d": str(did)}).first():
+            raise UdcpError("CONFLICT.IN_USE", "an ingest is waiting or running")
+        keys = s.execute(text("delete from platform.dataset_versions where dataset_id = :d returning raw_key, data_key"),
+                         {"d": did}).all()
+        s.execute(text("delete from platform.datasets where id = :d"), {"d": did})
+        record(s, ctx.tenant_id, ctx.principal.sub, "dataset.deleted", "dataset", str(did),
+               {"name": d.name, "versions": len(keys)}, request.state.trace_id)
+    _drop_objects(ctx.tenant_id, keys)
+
+
+def _drop_objects(tenant_id, keys) -> None:
+    """After the rows are gone (committed): an object left by a failed delete is unreachable, never dangling."""
+    for k in (k for pair in keys for k in pair):
+        if k.startswith((f"raw/{tenant_id}/", f"data/{tenant_id}/")):
+            try:
+                storage.delete(k)
+            except UdcpError:  # shortcut: logged orphan, no retry queue; add a sweep if it ever happens in practice
+                log.warning("object delete failed tenant=%s", tenant_id)
 
 
 def _cell(v) -> str:
@@ -250,28 +304,71 @@ def export_csv(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant
 
 # ---- ingest (worker) ---------------------------------------------------------------------------------------------
 
-def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds) -> tuple[list[dict], object, bytes]:
-    """req is (url, headers) built by the caller, which drops the secret before any network call; None for sample."""
-    if req is None:  # built-in synthetic rows: no network
-        raw = sample.body(ds["source"]["path"])
-        if raw is None:
-            raise UdcpError("VAL.NOT_FOUND", "example data has /orders and /customers only")
-        reply = egress.Reply(200, raw, {})
-    else:
-        url, headers = req
-        try:
-            reply = egress.get(url, headers, max_body=MAX_RAW)
-        except Exception as e:  # classified to a catalog code; the message may carry hosts or IPs
-            raise UdcpError(classify(preset, None, b"", e)[1], type(e).__name__) from None
-        finally:
-            headers.clear()
+def _with_param(url: str, name: str, value) -> str:
+    u = urlsplit(url)
+    q = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k != name] + [(name, str(value))]
+    return urlunsplit(u._replace(query=urlencode(q)))
+
+
+def _dig(doc, path: str):
+    for part in path.split("."):
+        doc = doc.get(part) if isinstance(doc, dict) else None
+    return doc if isinstance(doc, (str, int)) and not isinstance(doc, bool) else None
+
+
+def _get(preset: dict, url: str, headers: dict, budget: int) -> bytes:
+    try:
+        reply = egress.get(url, headers, max_body=budget)
+    except Exception as e:  # classified to a catalog code; the message may carry hosts or IPs
+        raise UdcpError(classify(preset, None, b"", e)[1], type(e).__name__) from None
     state, code = classify(preset, reply.status, reply.body, None)
     if state != "CONNECTED":
         raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", f"HTTP {reply.status}")
-    if len(reply.body) >= MAX_RAW:
+    if len(reply.body) >= budget:
         raise UdcpError("VAL.INVALID_INPUT", "response larger than 20 MB; narrow the request")
-    rows_, doc = profile.rows_from(reply.body, ds["source"].get("records_path") or None)
-    return rows_, doc, reply.body
+    return reply.body
+
+
+def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds) -> tuple[list[dict], object, bytes, bool]:
+    """req is (url, headers) built by the caller, which drops the secret before any network call; None for sample.
+    Paging (source.page_param, max_pages > 1): with next_path, the cursor found there goes back as page_param;
+    without, page_param counts 1, 2, 3... It stops at an empty page, a missing or repeated cursor, max_pages, or
+    20 MB over all pages. RAW is then a JSON array of the page bodies as read."""
+    src = ds["source"]
+    rp = src.get("records_path") or None
+    if req is None:  # built-in synthetic rows: no network, one page
+        raw = sample.body(src["path"])
+        if raw is None:
+            raise UdcpError("VAL.NOT_FOUND", "example data has /orders and /customers only")
+        rows_, doc = profile.rows_from(raw, rp)
+        return rows_, doc, raw, False
+    url, headers = req
+    param, nxt, pages = src.get("page_param"), src.get("next_path"), src.get("max_pages", 1) if src.get("page_param") else 1
+    bodies, rows_, seen, doc, token, used = [], [], set(), None, None, 2  # used: RAW bytes so far, with [ , ]
+    try:
+        for n in range(1, pages + 1):
+            if not param or (nxt and n == 1):
+                page_url = url
+            else:
+                page_url = _with_param(url, param, token if nxt else n)
+            body = _get(preset, page_url, headers, MAX_RAW - used)
+            got, doc = profile.rows_from(body, rp)
+            bodies.append(body)
+            used += len(body) + 1
+            rows_ += got
+            if not got or len(rows_) >= profile.MAX_ROWS:
+                break
+            if nxt:
+                token = _dig(doc, nxt)
+                if token in (None, "", False) or str(token) in seen:
+                    break
+                seen.add(str(token))
+    finally:
+        headers.clear()
+    full = len(rows_) >= profile.MAX_ROWS  # rows_from also stops at MAX_ROWS: more may have been there
+    if len(bodies) == 1:
+        return rows_, doc, bodies[0], full
+    return rows_[:profile.MAX_ROWS], doc, b"[" + b",".join(bodies) + b"]", full
 
 
 def ingest(job) -> dict:
@@ -312,19 +409,35 @@ def ingest(job) -> dict:
     else:
         req = None if preset.get("kind") == "sample" else _request(conn, secret, ds["source"]["path"])
         del secret
-        rows_, doc, body = _fetch_http(preset, req, ds)
+        rows_, doc, body, truncated = _fetch_http(preset, req, ds)
+    data = "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode()
+    digest = hashlib.sha256(data).digest()
+    with tenant_session(tid) as s:
+        last = s.execute(text("select id, content_sha256 from platform.dataset_versions where dataset_id = :d "
+                              "order by created_at desc limit 1"), {"d": did}).one_or_none()
+    if last is not None and last.content_sha256 == digest:  # same rows as the latest version: nothing new to keep
+        return {"version_id": str(last.id), "rows": len(rows_), "truncated": truncated, "unchanged": True}
     fields, prof, suggestions = profile.analyze(rows_, doc, wanted)
     version = uuid.uuid4()
     raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
-    data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl",
-                           "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode())
+    data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl", data)
     with tenant_session(tid) as s:
-        s.execute(text("""insert into platform.dataset_versions (id, tenant_id, dataset_id, job_id, raw_key, data_key,
-            row_count, fields, profile, suggestions) values (:id, :t, :d, :j, :rk, :dk, :n, cast(:f as jsonb),
-            cast(:p as jsonb), cast(:sg as jsonb))"""),
+        # fenced like the worker's transitions: a run that lost its lease (reaper, deadline) must not land a version
+        landed = s.execute(text("""insert into platform.dataset_versions (id, tenant_id, dataset_id, job_id, raw_key,
+            data_key, row_count, fields, profile, suggestions, content_sha256)
+            select :id, :t, :d, :j, :rk, :dk, :n, cast(:f as jsonb), cast(:p as jsonb), cast(:sg as jsonb), :h
+            where exists (select 1 from platform.jobs where id = :j and lease_owner = :me and lease_until > now())"""),
             {"id": version, "t": tid, "d": did, "j": job.id, "rk": raw_key, "dk": data_key, "n": len(rows_),
              "f": json.dumps(fields, ensure_ascii=False, default=str), "p": json.dumps(prof),
-             "sg": json.dumps(suggestions, ensure_ascii=False)})
-        record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
+             "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "me": job.owner}).rowcount
+        if landed:
+            record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
+            old = s.execute(text("""delete from platform.dataset_versions where id in (select id from platform.dataset_versions
+                where dataset_id = :d order by created_at desc offset :k) returning raw_key, data_key"""),
+                {"d": did, "k": KEEP_VERSIONS}).all()
+    if not landed:
+        _drop_objects(tid, [(raw_key, data_key)])
+        raise UdcpError("CONFLICT.STATE_CHANGED", "lease lost before the version was stored")
+    _drop_objects(tid, old)
     return {"version_id": str(version), "rows": len(rows_), "truncated": truncated,
             "warnings": sum(x["level"] == "warn" for x in suggestions)}

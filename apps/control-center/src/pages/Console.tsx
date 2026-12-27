@@ -168,9 +168,14 @@ export function Console({ path }: { path: string }) {
 
       <div className="min-w-0 flex-1">
         <header className="sticky top-0 z-10 border-b border-grey-100 bg-white/95 backdrop-blur md:hidden">
-          <div className="flex h-14 items-center justify-between px-4">
+          <div className="flex h-14 items-center justify-between gap-3 px-4">
             <Wordmark />
-            <button className="text-[14px] font-semibold text-body" onClick={() => void logout()}>로그아웃</button>
+            {me && me.memberships.length > 1 && (  // the sidebar switcher is desktop-only
+              <Select label="워크스페이스" size="sm" tone="filled" className="min-w-0 max-w-[200px] flex-1" value={current ?? ''}
+                onChange={(v) => { localStorage.setItem(TENANT_KEY, v); setCurrent(v) }}
+                options={me.memberships.map((m) => ({ value: m.tenant_id, label: m.name, hint: ROLE_KO[m.role] }))} />
+            )}
+            <button className="shrink-0 text-[14px] font-semibold text-body" onClick={() => void logout()}>로그아웃</button>
           </div>
           <nav aria-label="콘솔 메뉴 (모바일)" className="no-scrollbar flex gap-1 overflow-x-auto px-3 pb-2">
             {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={path} compact />)}

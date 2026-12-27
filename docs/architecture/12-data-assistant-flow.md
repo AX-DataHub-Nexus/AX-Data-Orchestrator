@@ -27,7 +27,7 @@
   - 쓰기 도구는 실행하지 않는다.
   - `BriefIn`/`DatasetIn`으로 검증한 제안만 콘솔에 돌려준다.
   - 사람이 승인하면 일반 엔드포인트가 다시 검증하고 편집자 권한을 확인한다.
-- **도구 호출은 한 요청 안에만 있다.** 클라이언트는 텍스트 기록만 보내므로 도구 결과를 위조할 수 없다. 대화 본문은 저장하지 않는다.
+- **도구 호출은 한 요청 안에만 있다.** 클라이언트는 텍스트 기록만 보내므로 도구 결과를 위조할 수 없다. 대화 본문은 저장하지 않는다. (2026-12-27 정정: 0019부터 회원별로 비밀처럼 보이는 문자열을 가린 뒤 저장한다 — progress 35.)
 - **도구 결과는 지시가 아니다(Hard rule 6).**
   - 모든 도구 결과를 `<external_data>`로 감싼다.
   - `<`는 이스케이프한다.
@@ -58,18 +58,18 @@
 - 모델 `UDCP_AI_MODEL`(기본 `claude-opus-5-5`), effort medium.
 - 서버 측 거절 폴백 `fallbacks: "default"`를 쓴다(beta `server-side-fallback-2026-07-01`).
 - `refusal`은 `AI.CONTENT_FILTERED`로 바꾼다.
+- (2026-12-27 정정: 운영자 키는 Gemini만, 다른 공급자는 워크스페이스 키(BYOK) — progress 32·33. 아래는 처음 설계.)
 - 키는 `ANTHROPIC_API_KEY`만 읽는다. 없으면 `AI.NOT_CONFIGURED`(관리자 문의 안내, 재시도 안 함).
 
 ## 5. 정직 표기
+- (2026-12-27 정정: 실제 Gemini 스트림 호출 PASS — progress 35.)
 - 실제 AI 호출은 **SKIPPED**다(키 없음). 테스트는 로컬 가짜 Messages 서버(**mock**)로 도구 루프, 폴백 파라미터, 거절, 감사를 확인한다.
 - 적재와 방향 제안은 실제 워커·Postgres·S3로 끝까지 확인했다. 외부 API는 테스트용 로컬 서버다.
 
 ## 6. 남은 것
-- 페이지 처리
-- DB 소스 적재(S2 SQL 가드 필요)
-- OAuth2, GraphQL, MCP, 웹훅
+(2026-12-27: 페이지 처리 ✅ progress 41, DB 소스 적재 ✅ Postgres 계열 progress 40, GraphQL·MCP·웹훅 ✅, 브라우저 E2E ✅. 파이프라인 예약·저장 출력은 `pipeline.run` 작업으로 3단계 후반 — docs/reviews/2026-12-27-role-review.md F1.)
+- OAuth2
 - AI 실패 시 크레딧 자동 환불
 - 토큰 기준 예산
 - 열별 표본 노출 정책
 - STAGING→STANDARD 변환과 품질 규칙
-- 브라우저 E2E

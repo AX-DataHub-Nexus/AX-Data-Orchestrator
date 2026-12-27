@@ -152,7 +152,7 @@ def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
     elif n > 1:
         add("warn", "NO_KEY", "모든 행을 구분하는 열이 없어요. 중복 확인과 변경분 적재가 어려워요.")
     if _more_pages(doc, n):
-        add("warn", "MORE_PAGES", f"응답에 다음 페이지 정보가 있어요. 지금은 첫 페이지 {n}행만 가져왔어요. 페이지 설정을 추가하면 전체를 받을 수 있어요.")
+        add("warn", "MORE_PAGES", f"응답에 다음 페이지 정보가 있어요. 지금은 {n}행까지만 가져왔어요. 페이지 설정(최대 페이지 수)을 늘리면 더 받을 수 있어요.")
     for f in fields:
         if f["null_rate"] >= 0.5:
             add("warn", "MOSTLY_EMPTY", f"'{f['name']}' 열은 {round(f['null_rate'] * 100)}%가 비어 있어요. 빼거나 다른 출처로 채우는 걸 검토해 보세요.", f["name"])

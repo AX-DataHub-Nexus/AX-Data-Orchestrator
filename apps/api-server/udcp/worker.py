@@ -49,6 +49,7 @@ class Job:
     max_attempts: int
     version: int
     trace_id: str | None = None  # of the request that queued it
+    owner: str = ME  # the lease this run holds; handlers fence their own writes on it (datasets.ingest)
 
 
 def _move(s, jid, to: str, version: int, reason: str, *, fenced: bool = True) -> int:
@@ -276,7 +277,21 @@ def expire_webhook_events() -> int:
         return s.execute(text(f"delete from platform.webhook_events where received_at < now() - interval '{KEEP}'")).rowcount
 
 
+PAUSE_AFTER = 3  # consecutive failed scheduled ingests before the schedule turns itself off
+
+
 def _sync_one(s, r) -> None:
+    # A schedule that cannot succeed stops instead of failing every slot: the connection has no usable key, or the
+    # last PAUSE_AFTER runs all failed (each failure already mailed the managers, notify._job_mail).
+    unusable = s.execute(text("select state in ('NOT_CONFIGURED', 'DISABLED') from platform.datasets d "
+                              "join platform.connections c on c.id = d.connection_id where d.id = :d"), {"d": r.id}).scalar()
+    last = s.execute(text("""select state from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
+        order by created_at desc limit :n"""), {"d": str(r.id), "n": PAUSE_AFTER}).scalars().all()
+    if unusable or (len(last) == PAUSE_AFTER and all(x == "FAILED" for x in last)):
+        s.execute(text("update platform.datasets set sync_every_hours = null, next_sync_at = null where id = :d"), {"d": r.id})
+        record(s, r.tenant_id, "system:scheduler", "dataset.schedule_paused", "dataset", str(r.id),
+               {"reason": "connection_unusable" if unusable else "repeated_failures"})
+        return
     datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
     # From now, not from the missed slot: a worker that was down queues one refresh, not a backlog.
     s.execute(text("update platform.datasets set next_sync_at = now() + make_interval(hours => sync_every_hours) "

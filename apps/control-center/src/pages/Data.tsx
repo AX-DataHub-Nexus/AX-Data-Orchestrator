@@ -35,6 +35,10 @@ function Detail({ tenant, id, edit, onRefreshed }: { tenant: string; id: string;
       setD((x) => x && { ...x, sync_every_hours: r.every_hours, next_sync_at: r.next_sync_at })
     } catch (err) { setError(err) }
   }
+  const remove = async () => {
+    if (!d || !window.confirm(`'${d.name}' 데이터셋과 모든 버전을 지울까요? 연결과 원본은 그대로예요.`)) return
+    try { await api(`/datasets/${id}`, { tenant, method: 'DELETE' }); onRefreshed() } catch (err) { setError(err) }
+  }
   const cols = d?.latest?.fields.map((f) => f.name).slice(0, 12) ?? []
   const cell = (v: unknown) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v))
   return (
@@ -72,6 +76,11 @@ function Detail({ tenant, id, edit, onRefreshed }: { tenant: string; id: string;
             </div>
           )}
         </>
+      )}
+      {edit && d && (
+        <div className="flex justify-end">
+          <button className={btn('danger', 'sm')} onClick={() => void remove()}>데이터셋 삭제</button>
+        </div>
       )}
     </div>
   )
@@ -285,7 +294,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
   const busy = sets?.some((s) => s.job_state && !['COMPLETED', 'FAILED', 'CANCELLED'].includes(s.job_state))
   useEffect(() => {
     if (!busy) return
-    const t = setInterval(load, 3000)
+    const t = setInterval(() => { if (!document.hidden) load() }, 3000)  // a background tab does not poll
     return () => clearInterval(t)
   }, [busy, load])
 
@@ -294,10 +303,10 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
     <>
       <PageTitle title="데이터셋" sub="연결한 곳의 표, 컬렉션, 파일을 여기서 열어 봐요." />
       <ErrorBox error={error} onRetry={conns ? undefined : load} />
-      <div role="tablist" aria-label="데이터셋 보기" className="inline-flex gap-1 justify-self-start rounded-2xl bg-grey-100 p-1">
+      <div role="tablist" aria-label="데이터셋 보기" className="no-scrollbar inline-flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-2xl bg-grey-100 p-1">
         {TABS.map(([k, label]) => (
           <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`rounded-xl px-4 py-2 text-[15px] font-semibold transition-all duration-200 ${tab === k ? 'bg-white text-ink shadow-sm' : 'text-sub hover:text-ink'}`}>{label}</button>
+            className={`shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-[background-color,color,box-shadow] duration-200 ${tab === k ? 'bg-white text-ink shadow-sm' : 'text-sub hover:text-ink'}`}>{label}</button>
         ))}
       </div>
       {tab === 'browse' && (conns

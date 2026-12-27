@@ -130,7 +130,7 @@ def get(url: str, headers: dict[str, str], max_body: int = MAX_BODY, method: str
                                   extensions={"sni_hostname": host, "trace": trace})
             r = c.send(req, stream=True)
             try:
-                body = b""
+                body = bytearray()  # bytes += would copy the whole body per chunk (quadratic at 20 MB)
                 for chunk in r.iter_raw():
                     if time.monotonic() - start > DEADLINE:
                         raise httpx.ReadTimeout("overall deadline exceeded")
@@ -139,7 +139,7 @@ def get(url: str, headers: dict[str, str], max_body: int = MAX_BODY, method: str
                         break
                 if time.monotonic() - start > DEADLINE:  # the cut ends a close-delimited body as a clean EOF
                     raise httpx.ReadTimeout("overall deadline exceeded")
-                return Reply(r.status_code, body[:max_body], {k.lower(): v for k, v in r.headers.items()})
+                return Reply(r.status_code, bytes(body[:max_body]), {k.lower(): v for k, v in r.headers.items()})
             finally:
                 r.close()
     except httpx.TransportError:

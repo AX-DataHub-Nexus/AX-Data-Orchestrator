@@ -35,7 +35,7 @@
 
 @layer base {
   html { -webkit-text-size-adjust: 100%; }
-  body { @apply bg-white font-sans text-ink antialiased; font-feature-settings: "tnum" 0; letter-spacing: -0.01em; word-break: keep-all; }
+  body { @apply bg-white font-sans text-ink antialiased; font-feature-settings: "tnum" 0; letter-spacing: -0.01em; word-break: keep-all; overflow-wrap: anywhere; }
   h1, h2, h3 { letter-spacing: -0.025em; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   button:not(:disabled), a, select, summary, [role="button"] { cursor: pointer; }
@@ -146,7 +146,17 @@
 /* Custom dropdown list (lib/select.tsx): fades and lifts in; no motion when the user asks for less. */
 .select-pop { opacity: 0; visibility: hidden; transform: translateY(-4px) scale(0.98); transform-origin: top; pointer-events: none;
   transition: opacity 140ms ease, transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 180ms; }
+.select-pop[data-side="top"] { transform: translateY(4px) scale(0.98); transform-origin: bottom; }
 .select-pop[data-open] { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s; }
+
+/* Dialog entrance: fade and settle from 97%. Ends at transform: none, so fixed children (Select lists) are not trapped
+   in a transformed containing block once it is open. Exit stays instant: the content unmounts on close. */
+dialog[open] { transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+dialog[open]::backdrop { transition: opacity 200ms ease; }
+@starting-style {
+  dialog[open] { opacity: 0; transform: scale(0.97); }
+  dialog[open]::backdrop { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .select-pop { transition: none; transform: none; } }
 
 /* Entrances: content rises in; .reveal opens a row's details by animating its grid track (no measured heights). */

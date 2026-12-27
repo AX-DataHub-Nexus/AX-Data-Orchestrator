@@ -155,7 +155,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       <div role="tablist" aria-label="설정" className="no-scrollbar inline-flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-2xl bg-grey-100 p-1">
         {TABS.filter(([k]) => manager || k !== 'tokens').map(([k, label]) => (
           <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-all duration-200 ${tab === k ? 'bg-white text-ink shadow-sm' : 'text-sub hover:text-ink'}`}>{label}</button>
+            className={`shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-[background-color,color,box-shadow] duration-200 ${tab === k ? 'bg-white text-ink shadow-sm' : 'text-sub hover:text-ink'}`}>{label}</button>
         ))}
       </div>
       {notice && <p role="status" className="rise rounded-2xl bg-primary-weak px-4 py-3 text-[15px] text-primary-text">{notice}</p>}

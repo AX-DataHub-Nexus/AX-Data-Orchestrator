@@ -29,10 +29,12 @@ def require_role(ctx: TenantCtx, allowed: set[str]) -> None:
 
 
 @router.get("/audit-events")
-def list_events(request: Request, limit: int = 100, ctx: TenantCtx = Depends(tenant)):
+def list_events(request: Request, limit: int = 100, verify: bool = True, ctx: TenantCtx = Depends(tenant)):
+    """verify=false skips the chain check, which re-hashes every kept event (the overview's short list needs none)."""
     require_role(ctx, MANAGERS)
     with tenant_session(ctx.tenant_id) as s:
         rows = s.execute(text("""select seq, occurred_at, actor_sub, action, target_type, target_id, detail, trace_id
             from audit.audit_events order by seq desc limit :n"""), {"n": max(1, min(limit, 500))}).mappings().all()
-        broken = s.execute(text("select audit.first_broken_seq()")).scalar()
-    return {"chain_intact": broken is None, "first_broken_seq": broken, "events": [dict(r) for r in rows]}
+        broken = s.execute(text("select audit.first_broken_seq()")).scalar() if verify else None
+    return {"chain_intact": (broken is None) if verify else None, "first_broken_seq": broken,
+            "events": [dict(r) for r in rows]}

@@ -1066,6 +1066,7 @@
   "/api/v1/audit-events": {
    "get": {
     "summary": "List Events",
+    "description": "verify=false skips the chain check, which re-hashes every kept event (the overview's short list needs none).",
     "operationId": "list_events_api_v1_audit_events_get",
     "parameters": [
      {
@@ -1076,6 +1077,16 @@
        "type": "integer",
        "default": 100,
        "title": "Limit"
+      }
+     },
+     {
+      "name": "verify",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Verify"
       }
      },
      {
@@ -2227,6 +2238,71 @@
         "schema": {}
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "Delete Dataset",
+    "description": "Deletes the dataset, every version and their stored objects. Refused while an ingest is waiting or running, so\nno run lands a version on a dataset that is gone. Pipelines that read it fail on their next run (not found).",
+    "operationId": "delete_dataset_api_v1_datasets__did__delete",
+    "parameters": [
+     {
+      "name": "did",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Did"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
      },
      "422": {
       "description": "Validation Error",
@@ -4700,6 +4776,27 @@
       "pattern": "^[A-Za-z0-9_.-]*$",
       "title": "Records Path",
       "default": ""
+     },
+     "page_param": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[A-Za-z0-9_.\\[\\]-]*$",
+      "title": "Page Param",
+      "default": ""
+     },
+     "next_path": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9_.-]*$",
+      "title": "Next Path",
+      "default": ""
+     },
+     "max_pages": {
+      "type": "integer",
+      "maximum": 50.0,
+      "minimum": 1.0,
+      "title": "Max Pages",
+      "default": 1
      },
      "brief_id": {
       "anyOf": [

@@ -106,6 +106,7 @@ sequenceDiagram
   participant WK as worker
   participant AD as Adapter
   participant EX as 외부 소스/엔진
+  %% 2026-12-27: 파이프라인은 아직 API 요청 안의 미리보기 실행이다(jobs 미경유). 예약·저장은 pipeline.run 작업으로 계획(리뷰 F1).
   UI->>GW: POST /api/v1/pipelines/{id}/runs (Idempotency-Key, traceparent)
   GW->>PO: createRun(cmd) [인증·권한·스키마 검증 후]
   PO->>DB: BEGIN; INSERT runs/jobs(QUEUED); INSERT state_transitions; INSERT outbox; COMMIT
@@ -123,14 +124,14 @@ sequenceDiagram
 ### 통신 규격 (P7)
 | 경로 | 프로토콜 | 규칙 |
 |---|---|---|
-| UI → api-server | HTTPS REST JSON `/api/v1`, 실시간은 SSE `/api/v1/events` | OpenAPI 3.1이 계약의 원본이다. `packages/types`는 자동 생성한다. 오류는 공통 오류 모델(05 문서)을 따른다. |
-| 쓰기 요청 | `Idempotency-Key` 헤더 필수 | 24시간 내 같은 키는 첫 응답을 재반환한다(idempotency_keys 테이블). |
+| UI → api-server | HTTPS REST JSON `/api/v1`, 실시간은 SSE `/api/v1/events`(미구현: 지금은 폴링, 에이전트 답변만 SSE) | OpenAPI 3.1이 계약의 원본이다. `packages/types`는 자동 생성한다. 오류는 공통 오류 모델(05 문서)을 따른다. |
+| 쓰기 요청 | `Idempotency-Key` 헤더 필수 (2026-12-27: 결제에만 구현, 나머지는 미구현) | 24시간 내 같은 키는 첫 응답을 재반환한다(idempotency_keys 테이블). |
 | 추적 | W3C `traceparent` | Gateway가 없으면 생성한다. 모든 로그·이벤트·jobs 행에 trace_id를 저장한다. |
 | api-server → worker | **PostgreSQL jobs 테이블** (SoT) | Phase 1은 SKIP LOCKED 폴링과 LISTEN/NOTIFY 깨우기, Phase 3에서 Valkey Streams로 대체할 수 있다. |
 | 도메인 이벤트 | Transactional Outbox → relay → SSE / Kafka(`udcp.events.*`) | CloudEvents 1.0 envelope, at-least-once, 소비자는 event_id로 멱등 처리한다. |
 | CDC | Debezium → Kafka `cdc.<source>.<schema>.<table>` → data-collector consumer | Apicurio 스키마 레지스트리 호환성은 BACKWARD로 둔다. 위반 시 적재를 차단한다. |
 | 엔진 연동 | 각 엔진 REST API (Airflow `/api/v2`, NiFi REST, Kafka Connect REST) | Adapter만 호출한다. 엔진별 circuit breaker와 bulkhead(동시성 제한)를 둔다. |
-| 외부 공개 | `/open/v1` | API Client 키(해시 저장), 스코프, 쿼터, 행·열 수준 마스킹을 적용한다. |
+| 외부 공개 | `/open/v1` (미구현: 지금은 API 토큰으로 `/api/v1`) | API Client 키(해시 저장), 스코프, 쿼터, 행·열 수준 마스킹을 적용한다. |
 
 ### 장애 격리 원칙
 - 엔진별 **bulkhead**: 워커 큐를 `engine` 기준으로 분할하고 엔진별 동시 실행 한도를 둔다. Airflow 장애가 DB 수집 작업에 영향을 주지 않는다(§15-2·3).

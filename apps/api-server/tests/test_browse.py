@@ -27,7 +27,8 @@ def ws(user, monkeypatch):  # noqa: F811
 
 ENGINES = {  # kind -> (make connection, password present)
     "postgres": (lambda o, t: pgt.pg(o, t, pgt.READER), pgt.READER),
-    "mysql": (lambda o, t: pgt.my(o, t, pgt.MY_PASSWORD, sslmode="disable"), pgt._mysql_up()),
+    "mysql": (lambda o, t: (pgt._mysql_session("udcp_fixture", pgt.MY_PASSWORD),  # warm caching_sha2 like myws
+                            pgt.my(o, t, pgt.MY_PASSWORD, sslmode="disable"))[1], pgt._mysql_up()),
     "mongodb": (lambda o, t: mot.conn(o, t, mot.local(database="admin"), mot.PASSWORD), mot.PASSWORD),
     "sqlserver": (lambda o, t: mst.conn(o, t, mst.local(database="master"), mst.PASSWORD), mst.PASSWORD),
     "redis": (lambda o, t: rct.redis(o, t, rct.VALKEY_PASSWORD), rct.VALKEY_PASSWORD),

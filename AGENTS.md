@@ -3,8 +3,8 @@
 This file is the single source of truth for every coding agent (Claude Code, Codex, Gemini/Antigravity).
 `CLAUDE.md` imports it. Do not create per-tool copies of these rules by hand.
 
-## Project state (2026-12-16)
-- Phase 0 design approved. Phase 1a (local infra) verified. Phase 1b skeleton in progress (docs/context/progress.md).
+## Project state (2026-12-27)
+- Phases 0–2 done; phase 3 (data core) in progress. Current status: docs/architecture/roadmap.md and docs/context/progress.md. Latest review and its agreed decisions: docs/reviews/2026-12-27-role-review.md.
 - Backend: Python 3.12+ FastAPI + SQLAlchemy 2 + Alembic (ADR-0002 accepted). Multi-tenant: metadata RLS FORCE on `app.tenant_id`, data layers schema-per-tenant (ADR-0007 accepted). Always open DB work with `udcp.db.tenant_session`. DB roles (roles.psql): migrations run as `udcp_migrator`→`udcp_owner`; the API uses `udcp_app` (DML only); tenant creation and cross-tenant system work use `udcp_system` (never in the API process).
 - Airbyte is dropped (ADR-0009, ELv2). Long-tail connectors are built in-house on the Connector contract (docs/architecture/07).
 - `prototypes/integration-hub-fastapi/` is reference only. It is untested and has known security issues S1–S7 (docs/security/security-architecture.md §4). Never copy it into apps/ without fixing them.

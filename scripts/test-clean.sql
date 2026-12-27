@@ -24,6 +24,7 @@ delete from platform.api_tokens where tenant_id in (select id from gone);
 delete from platform.pipelines where tenant_id in (select id from gone);
 delete from platform.conversation_messages where tenant_id in (select id from gone);
 delete from platform.conversations where tenant_id in (select id from gone);
+delete from platform.webhook_events where tenant_id in (select id from gone);  -- replica mode skips the FK cascade
 delete from platform.connections    where tenant_id in (select id from gone);
 delete from audit.audit_events      where tenant_id in (select id from gone);
 delete from platform.invitations    where tenant_id in (select id from gone);

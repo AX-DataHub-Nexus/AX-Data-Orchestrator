@@ -108,10 +108,13 @@ TOOLS = [
                                               "fields": {"type": "array", "items": {"type": "string"}}},
                       "required": ["title", "goal", "fields"]}, "strict": True},
     {"name": "propose_dataset",
-     "description": "연결된 API에서 데이터를 가져오는 데이터셋을 만들자고 제안한다. 사용자가 승인해야 실행된다. path는 '/'로 시작하는 GET 경로, records_path는 목록이 들어 있는 키(없으면 빈 문자열).",
+     "description": "연결된 API에서 데이터를 가져오는 데이터셋을 만들자고 제안한다. 사용자가 승인해야 실행된다. path는 '/'로 시작하는 GET 경로, records_path는 목록이 들어 있는 키(없으면 빈 문자열). 페이지 처리: page_param은 페이지 번호나 커서를 넣을 쿼리 파라미터 이름, next_path는 응답에서 다음 커서가 있는 키(페이지 번호 방식이면 빈 문자열), max_pages는 1~50(1이면 페이지 처리 안 함).",
      "input_schema": {**_obj, "properties": {"connection_id": {"type": "string"}, "name": {"type": "string"},
-                                              "path": {"type": "string"}, "records_path": {"type": "string"}},
-                      "required": ["connection_id", "name", "path", "records_path"]}, "strict": True},
+                                              "path": {"type": "string"}, "records_path": {"type": "string"},
+                                              "page_param": {"type": "string"}, "next_path": {"type": "string"},
+                                              "max_pages": {"type": "integer"}},
+                      "required": ["connection_id", "name", "path", "records_path", "page_param", "next_path",
+                                   "max_pages"]}, "strict": True},
     {"name": "propose_sql",
      "description": "PostgreSQL·MySQL 계열 연결에서 실행할 SQL 한 문장(CREATE, INSERT, UPDATE, DELETE, ALTER 등)을 제안한다. 관리자가 문장을 확인하고 승인해야 그 연결 계정의 권한으로 실행된다. summary는 무엇이 바뀌는지 한 줄 설명.",
      "input_schema": {**_obj, "properties": {"connection_id": {"type": "string"}, "sql": {"type": "string"},
@@ -181,7 +184,7 @@ def run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict 
             d = get_dataset(ctx, uuid.UUID(str(args["dataset_id"])))
             seen["datasets"].append(str(d["id"]))
             latest = d.get("latest") or {}
-            sample = _mask(_latest_rows(ctx, d["id"])[:SAMPLE_ROWS], latest.get("fields") or [], latest.get("row_count")) \
+            sample = _mask(_latest_rows(ctx, d["id"], SAMPLE_ROWS), latest.get("fields") or [], latest.get("row_count")) \
                 if latest else []
             return _untrusted(_for_ai(d) | {"sample_rows": sample}), False
         if name == "get_catalog":

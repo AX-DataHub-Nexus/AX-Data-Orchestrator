@@ -12,6 +12,7 @@ Node types and their inputs:
   ai {model, instruction}  a request in plain words; the AI turns it into the steps above     1 input
   output                                                                                      1 input
 """
+import logging
 import csv
 import io
 import json
@@ -34,6 +35,7 @@ from .datasets import _cell as csv_cell, _latest_rows
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 
+log = logging.getLogger("udcp.pipelines")
 router = APIRouter(prefix="/api/v1")
 
 # shortcut: rows are held in API memory, so every node is capped; move runs to the worker with spill-to-S3 when
@@ -300,7 +302,7 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
                 raise UdcpError("VAL.INVALID_INPUT", f"{n.type} takes {lo}-{hi} inputs")
             truncated = False
             if n.type == "source.dataset":
-                rows = _latest_rows(ctx, uuid.UUID(str(n.config.get("dataset_id"))))[:SOURCE_ROWS]
+                rows = _latest_rows(ctx, uuid.UUID(str(n.config.get("dataset_id"))), SOURCE_ROWS)
             elif n.type in ("source.table", "source.sql"):
                 if n.type == "source.table":
                     if not n.config.get("table"):
@@ -330,7 +332,8 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
             status[i] = {"state": "ok", "rows": len(rows), "truncated": truncated, **extra}
         except UdcpError as e:
             status[i] = {"state": "error", "code": e.code, "message": e.entry["ko"], **extra}
-        except (ValueError, TypeError, KeyError, AttributeError):  # a missing or malformed setting on this node
+        except (ValueError, TypeError, KeyError, AttributeError) as e:  # a missing or malformed setting on this node
+            log.warning("pipeline node failed node=%s type=%s error=%s", i, n.type, type(e).__name__)  # no values
             status[i] = {"state": "error", "code": "VAL.INVALID_INPUT", "message": CATALOG["VAL.INVALID_INPUT"]["ko"], **extra}
     rows = data.get(target)
     return {"nodes": status, "target": target,

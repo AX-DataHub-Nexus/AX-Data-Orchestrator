@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Icon } from './icons'
 
 // Footer row for dialog actions: stays at the bottom of the scrolling body, so the buttons are always in view.
@@ -9,6 +9,7 @@ export const dialogFooter = 'sticky bottom-0 z-10 -mx-7 -mb-7 mt-6 grid grid-col
 export function Dialog({ open, onClose, title, children, size = 'md' }:
   { open: boolean; onClose: () => void; title: string; children: ReactNode; size?: 'md' | 'lg' }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -16,13 +17,13 @@ export function Dialog({ open, onClose, title, children, size = 'md' }:
     if (!open && d.open) d.close()
   }, [open])
   return (
-    <dialog ref={ref} onClose={onClose} aria-labelledby="dialog-title"
+    <dialog ref={ref} onClose={onClose} aria-labelledby={titleId}
       className={`m-auto max-h-[calc(100dvh-32px)] overflow-hidden rounded-[28px] bg-white p-0 text-ink shadow-[0_20px_60px_rgba(0,23,51,0.18)] backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col ${
         size === 'lg' ? 'w-[min(960px,calc(100vw-32px))]' : 'w-[min(520px,calc(100vw-32px))]'}`}>
       {open && (
         <>
           <div className="flex shrink-0 items-start justify-between gap-4 border-b border-transparent px-7 pb-4 pt-7">
-            <h2 id="dialog-title" className="text-[22px] font-bold leading-snug">{title}</h2>
+            <h2 id={titleId} className="min-w-0 break-words text-[22px] font-bold leading-snug">{title}</h2>
             <button onClick={onClose} aria-label="닫기" className="-m-1.5 grid size-9 shrink-0 place-items-center rounded-full text-sub hover:bg-grey-100">
               <Icon name="x" className="size-5" />
             </button>

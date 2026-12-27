@@ -134,6 +134,8 @@ def test_audit_chain_records_and_detects_tampering(user):
     r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
     assert r["chain_intact"] is True
     assert [e["action"] for e in reversed(r["events"])] == ["tenant.created", "invitation.created", "member.joined"]
+    quick = client.get("/api/v1/audit-events?limit=6&verify=false", headers=h(owner, tid)).json()
+    assert quick["chain_intact"] is None and len(quick["events"]) == 3  # the overview's list skips the re-hash
     assert client.get("/api/v1/audit-events", headers=h(guest, tid)).status_code == 403  # viewers cannot read audit
 
     e = os.environ  # superuser edit simulates an attacker with DB access; the app role has no UPDATE at all

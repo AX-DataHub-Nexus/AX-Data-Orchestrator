@@ -35,6 +35,12 @@ test('API token is shown once and can be revoked', async ({ page }) => {
   await page.getByRole('tab', { name: 'API 토큰' }).click()
   await page.getByRole('button', { name: '토큰 만들기' }).first().click()
   await page.getByPlaceholder('예: 매일 밤 적재 스크립트').fill('e2e')
+  await page.getByRole('combobox', { name: '유효 기간' }).click()  // the list escapes the dialog's scroller
+  const opts = page.getByRole('listbox')
+  await expect(opts).toBeVisible()
+  await expect(opts.getByRole('option').last()).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeVisible()  // Esc closes the list, not the dialog
   await page.getByRole('button', { name: '만들기', exact: true }).click()
   await expect(page.locator('code', { hasText: /^nx_/ })).toBeVisible()
   await page.getByRole('button', { name: '다 했어요' }).click()
@@ -74,4 +80,8 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
     await page.getByRole('tab', { name: /가져온 데이터/ }).click()
     await expect(page.getByText(/SQL 조회 · \d+행/)).toBeVisible({ timeout: 2000 })
   }).toPass({ timeout: 25_000 })
+  await page.getByText(/SQL 조회 · \d+행/).click()
+  page.once('dialog', (d) => void d.accept())
+  await page.getByRole('button', { name: '데이터셋 삭제' }).click()
+  await expect(page.getByText(/SQL 조회 · \d+행/)).toHaveCount(0)
 })

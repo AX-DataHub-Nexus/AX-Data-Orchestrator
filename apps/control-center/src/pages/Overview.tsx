@@ -17,7 +17,7 @@ export function Overview({ tenant, name, manager }: { tenant: string; name: stri
       api<Connection[]>('/connections', { tenant }),
       api<DatasetSummary[]>('/datasets', { tenant }),
       manager ? api<Invitation[]>('/invitations', { tenant }) : null,
-      manager ? api<AuditPage>('/audit-events?limit=6', { tenant }) : null,
+      manager ? api<AuditPage>('/audit-events?limit=6&verify=false', { tenant }) : null,
     ]).then(([members, conns, sets, invites, audit]) => setData({ members, conns, sets, invites, audit }), setError)
   }, [tenant, manager])
   useEffect(load, [load])
