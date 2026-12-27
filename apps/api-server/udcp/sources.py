@@ -1,0 +1,226 @@
+"""Open data directory: where public data lives, how its key is issued, and a few tested request shapes.
+
+Each entry is a connection preset (presets.py merges them), so the console's connect flow, the key vault, the
+connection test and dataset ingest work unchanged. Extra fields:
+- key_query: the key goes in this query parameter; key_in_path: the key goes where "{key}" sits in the path
+- signup_url / approval: where the user applies for the key and how long approval takes (the only thing we ask for)
+- topics: search words for find_sources; samples: request shapes the assistant can turn into a dataset
+- error_markers: (bytes, state) pairs for APIs that answer 200 with an error document
+
+Facts come from each provider's official guide (docs_url), read 2026-12-27. Nothing here is "connected" until a
+connection test with the user's own key passes.
+"""
+
+KR, GLOBAL = "공개 데이터 (국내)", "공개 데이터 (해외)"
+
+
+def _src(name, category, endpoint, test_path, description, topics, docs_url, signup_url=None, samples=(), **kw):
+    keyless = signup_url is None
+    kw.setdefault("key_label", "" if keyless else "인증키")
+    return dict(name=name, category=category, endpoint=endpoint, test_path=test_path, description=description,
+                topics=list(topics), docs_url=docs_url, signup_url=signup_url, samples=list(samples),
+                auth=["none"] if keyless else ["api_key"], key_placeholder="", **kw)
+
+
+def _s(title, path, records_path="", page_param=None, notes=""):
+    return {"title": title, "path": path, "records_path": records_path, "page_param": page_param, "notes": notes}
+
+
+# Left out (2026-12-27): 서울 열린데이터광장 (HTTP only; egress refuses plaintext to outside hosts), KRX (new keys stopped
+# 2026-12-24), 한전 전력데이터 (service suspended), 네이버 검색 (two secrets), 네이버 데이터랩 (POST), 브이월드 (terms forbid
+# storing results), 고용24 (XML only), SGIS (token exchange), 법제처 (caller IP registration), Eurostat/OECD/IMF/
+# Open-Meteo (SDMX, JSON-stat or column-shaped bodies need a decoder). shortcut: revisit when ingest gains those.
+# data.go.kr gateway: one key for every API, but each API needs its own 활용신청; errors come as 200 documents
+_DATA_GO_KR_ERRORS = [(b"SERVICE_KEY_IS_NOT_REGISTERED", "AUTH_FAILED"), (b"SERVICE_ACCESS_DENIED", "PERMISSION_DENIED"),
+                      (b"LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS", "RATE_LIMITED")]
+_ECOS_ERRORS = [(b'"CODE":"INFO-100"', "AUTH_FAILED"), (b'"CODE":"ERROR-', "CONNECTION_FAILED")]
+
+SOURCES: dict[str, dict] = {
+    "data_go_kr": _src(
+        "공공데이터포털", KR, "https://apis.data.go.kr",
+        "/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1&numOfRows=1&dataType=JSON&base_date=20261227&base_time=0600&nx=55&ny=127",
+        "정부·공공기관 OpenAPI(부동산, 날씨, 대기질, 관광, 상권 등)를 apis.data.go.kr 하나로 제공하는 국가 포털.",
+        ["공공데이터", "open data", "정부", "날씨", "weather", "기상", "예보", "대기질", "미세먼지", "air quality",
+         "부동산", "관광", "여행", "축제", "상권", "상가", "소상공인", "업종"],
+        "https://www.data.go.kr/ugs/selectPublicDataUseGuideView.do", "https://www.data.go.kr/",
+        approval="API마다 활용신청 필요 (대부분 개발계정 자동승인)", key_query="serviceKey",
+        error_markers=_DATA_GO_KR_ERRORS,
+        note="키 하나로 여러 API를 쓰지만 API마다 '활용신청'을 해야 해요. 연결 시험에는 기상청 단기예보를 쓰니 그 API도 신청해 주세요. 마이페이지의 일반 인증키(Decoding)를 붙여넣으면 돼요.",
+        samples=[
+            _s("기상청 단기예보", "/1360000/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date=20261227&base_time=0500&nx=55&ny=127",
+               "response.body.items.item", "pageNo", "base_date는 최근 1일 이내 YYYYMMDD, base_time은 0200·0500 등 발표시각, nx·ny는 예보 격자. 항목: category, fcstDate, fcstTime, fcstValue"),
+            _s("에어코리아 시도별 실시간 대기오염", "/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?returnType=json&numOfRows=100&pageNo=1&sidoName=%EC%84%9C%EC%9A%B8&ver=1.0",
+               "response.body.items", "pageNo", "sidoName은 전국·서울·부산 등(URL 인코딩). 에어코리아도 따로 활용신청(심의승인일 수 있음). 항목: stationName, dataTime, pm10Value, pm25Value"),
+            _s("소상공인 상가(상권)정보 행정동별 업소", "/B553077/api/open/sdsc2/storeListInDong?divId=adongCd&key=1168064000&pageNo=1&numOfRows=1000&type=json",
+               "body.items", "pageNo", "divId는 ctprvnCd·signguCd·adongCd, key는 그 코드. indsLclsCd 등으로 업종 필터. 목록 위치는 첫 적재 때 확인"),
+            _s("한국관광공사 TourAPI 키워드 검색", "/B551011/KorService2/searchKeyword2?keyword=%EA%B2%BD%EB%B3%B5%EA%B6%81&MobileOS=ETC&MobileApp=UDCP&_type=json&pageNo=1&numOfRows=100",
+               "response.body.items.item", "pageNo", "MobileOS·MobileApp 필수. 축제는 searchFestival2?eventStartDate=YYYYMMDD"),
+        ]),
+    "kosis": _src(
+        "KOSIS 국가통계포털", KR, "https://kosis.kr/openapi",
+        "/statisticsList.do?method=getList&vwCd=MT_ZTITLE&parentId=A&format=json&jsonVD=Y",
+        "국가승인통계(인구, 고용, 물가, 지역 통계 등) 통계표를 JSON으로 제공.",
+        ["국가통계", "통계", "statistics", "인구", "population", "고용", "실업", "물가", "가구", "지역통계", "KOSIS"],
+        "https://kosis.kr/openapi/devGuide/devGuide_0201List.do",
+        "https://kosis.kr/openapi/serviceUse/serviceUseUnityReg_01Detail.do", key_query="apiKey",
+        error_markers=[(b'"err":"10"', "AUTH_FAILED"), (b'"err":"11"', "AUTH_FAILED")],
+        note="페이지 처리가 없어 한 번에 받아요. format=json&jsonVD=Y를 꼭 붙여요.",
+        samples=[
+            _s("통계표 목록(주제별)", "/statisticsList.do?method=getList&vwCd=MT_ZTITLE&parentId=A&format=json&jsonVD=Y", "",
+               None, "parentId로 하위 목록을 따라가 orgId·tblId를 찾아요"),
+            _s("통계 수치(통계표 지정)", "/Param/statisticsParameterData.do?method=getList&orgId=101&tblId=DT_1IN1502&objL1=ALL&itmId=ALL&prdSe=Y&newEstPrdCnt=3&format=json&jsonVD=Y",
+               "", None, "orgId·tblId는 통계표, prdSe는 주기(Y/Q/M), newEstPrdCnt는 최근 몇 기간. 행: C1_NM, ITM_NM, PRD_DE, DT, UNIT_NM"),
+        ]),
+    "bok_ecos": _src(
+        "한국은행 ECOS", KR, "https://ecos.bok.or.kr/api", "/StatisticTableList/{key}/json/kr/1/1/",
+        "기준금리, 환율, GDP, 물가, 통화량 등 한국은행 거시경제 통계.",
+        ["기준금리", "금리", "interest rate", "환율", "exchange rate", "GDP", "물가", "CPI", "통화량", "경제통계", "macro"],
+        "https://ecos.bok.or.kr/api/#/DevGuide/DevSpeciflcation", "https://ecos.bok.or.kr/api/#/AuthKeyApply",
+        key_in_path=True, error_markers=_ECOS_ERRORS,
+        note="키가 주소 경로에 들어가요. 행 범위(시작/끝 번호)도 경로로 정해요.",
+        samples=[
+            _s("기준금리(월)", "/StatisticSearch/{key}/json/kr/1/1000/722Y001/M/202401/202612", "StatisticSearch.row", None,
+               "경로: 시작행/끝행/통계표코드/주기(A,Q,M,D)/시작기간/끝기간. 행: TIME, DATA_VALUE, ITEM_NAME1, UNIT_NAME"),
+            _s("주요지표(연간)", "/StatisticSearch/{key}/json/kr/1/1000/200Y101/A/2015/2025", "StatisticSearch.row"),
+            _s("통계표 목록", "/StatisticTableList/{key}/json/kr/1/1000/", "StatisticTableList.row", None, "STAT_CODE를 찾을 때"),
+        ]),
+    "opendart": _src(
+        "OpenDART 전자공시", KR, "https://opendart.fss.or.kr/api", "/company.json?corp_code=00126380",
+        "금융감독원 DART 공시 목록, 기업개황, 재무제표 주요계정.",
+        ["공시", "disclosure", "재무제표", "재무", "financial statements", "기업", "company", "상장사", "매출", "DART"],
+        "https://opendart.fss.or.kr/guide/main.do", "https://opendart.fss.or.kr/uss/umt/EgovMberInsertView.do",
+        key_query="crtfc_key",
+        error_markers=[(b'"status":"010"', "AUTH_FAILED"), (b'"status":"011"', "AUTH_FAILED"),
+                       (b'"status":"012"', "PERMISSION_DENIED"), (b'"status":"020"', "RATE_LIMITED")],
+        note="회사 코드(corp_code 8자리)가 필요해요. 금액은 쉼표가 든 문자열로 와요.",
+        samples=[
+            _s("공시 검색", "/list.json?corp_code=00126380&bgn_de=20260101&end_de=20261227&page_no=1&page_count=100",
+               "list", "page_no", "corp_code가 없으면 기간은 3개월까지. page_count 최대 100"),
+            _s("단일회사 주요계정", "/fnlttSinglAcnt.json?corp_code=00126380&bsns_year=2025&reprt_code=11011", "list",
+               None, "reprt_code: 11013 1분기, 11012 반기, 11014 3분기, 11011 사업보고서"),
+        ]),
+    "kakao_local": _src(
+        "카카오 로컬", KR, "https://dapi.kakao.com", "/v2/local/search/keyword.json?query=%EC%B9%B4%EC%B9%B4%EC%98%A4&size=1",
+        "키워드로 장소(POI)를 찾거나 주소를 좌표로 바꾸는 카카오 지도 API.",
+        ["장소", "장소검색", "맛집", "매장", "카페", "가게", "위치", "상점", "주소", "좌표", "지오코딩", "POI", "place", "geocoding", "카카오"],
+        "https://developers.kakao.com/docs/latest/ko/local/dev-guide", "https://developers.kakao.com/console/app",
+        approval="즉시", key_header="Authorization", key_prefix="KakaoAK ", key_label="REST API 키",
+        note="앱을 만들면 바로 REST API 키가 나와요. 한 번에 15건, 최대 45페이지까지라 한 검색어로 675건까지 받아요.",
+        samples=[
+            _s("키워드로 장소 검색", "/v2/local/search/keyword.json?query=%EA%B0%95%EB%82%A8%EC%97%AD%20%EC%B9%B4%ED%8E%98&size=15&page=1",
+               "documents", "page", "max_pages는 45 이하. 항목: place_name, category_name, road_address_name, x, y"),
+            _s("주소로 좌표 변환", "/v2/local/search/address.json?query=%ED%8C%90%EA%B5%90%EB%A1%9C%20242&size=30&page=1",
+               "documents", "page"),
+        ]),
+    "juso": _src(
+        "도로명주소 검색", KR, "https://business.juso.go.kr",
+        "/addrlink/addrLinkApi.do?currentPage=1&countPerPage=1&keyword=%ED%8C%90%EA%B5%90%EB%A1%9C&resultType=json",
+        "행정안전부 도로명·지번 주소, 우편번호, 행정구역코드 검색.",
+        ["주소", "도로명주소", "지번", "우편번호", "행정구역코드", "address", "postal code", "juso"],
+        "https://business.juso.go.kr/jst/jstRoadNmAddrApiSearch",
+        "https://business.juso.go.kr/jst/jstAddressApiApplicationWrite", approval="즉시", key_query="confmKey",
+        key_label="승인키", error_markers=[(b'"errorCode":"E0001"', "AUTH_FAILED"), (b'"errorCode":"E0014"', "AUTH_FAILED")],
+        note="개발승인키는 기간이 지나면 만료돼요. 검색 결과가 9천 건을 넘으면 검색어를 좁혀야 해요.",
+        samples=[_s("도로명주소 검색", "/addrlink/addrLinkApi.do?currentPage=1&countPerPage=100&keyword=%ED%8C%90%EA%B5%90%EB%A1%9C&resultType=json",
+                    "results.juso", "currentPage")]),
+    "foodsafety": _src(
+        "식품안전나라", KR, "https://openapi.foodsafetykorea.go.kr/api", "/{key}/I0490/json/1/1",
+        "식품의약품안전처의 식품 회수·판매중지, 조리식품 레시피, 영양 정보 등.",
+        ["식품", "식품안전", "회수", "판매중지", "레시피", "영양", "food safety", "recall", "recipe", "식약처"],
+        "https://www.foodsafetykorea.go.kr/apiMain.do",
+        "https://www.foodsafetykorea.go.kr/api/newUserApiKey.do?menu_grp=MENU_GRP32&menu_no=691",
+        key_in_path=True, error_markers=[(b'"CODE":"INFO-100"', "AUTH_FAILED"), (b'"CODE":"INFO-110"', "PERMISSION_DENIED"),
+                                         (b'"CODE":"ERROR-', "CONNECTION_FAILED")],
+        note="키가 주소 경로에 들어가요. 서비스마다 활용신청이 필요하고, 한 번에 1,000건까지예요.",
+        samples=[
+            _s("회수·판매중지 정보", "/{key}/I0490/json/1/1000", "I0490.row"),
+            _s("조리식품 레시피", "/{key}/COOKRCP01/json/1/1000", "COOKRCP01.row"),
+        ]),
+    "world_bank": _src(
+        "세계은행 지표 (World Bank)", GLOBAL, "https://api.worldbank.org/v2",
+        "/country/KR/indicator/NY.GDP.MKTP.CD?format=json&per_page=1",
+        "국가별 GDP, 인구, 개발 지표 수천 개의 연도별 시계열. 키 없이 써요.",
+        ["GDP", "국내총생산", "인구", "population", "world bank", "세계은행", "국가비교", "개발지표", "indicators"],
+        "https://datahelpdesk.worldbank.org/knowledgebase/articles/898581-api-basic-call-structures", approval="즉시",
+        note="응답이 [메타, 행 목록]이라 목록 위치는 1이에요.",
+        samples=[_s("국가별 지표 시계열", "/country/KR;US;JP/indicator/NY.GDP.MKTP.CD?format=json&date=2000:2025&per_page=1000",
+                    "1", None, "국가 코드는 ;로 여러 개, 지표 코드 예: SP.POP.TOTL(인구), NY.GDP.PCAP.CD(1인당 GDP)")]),
+    "frankfurter": _src(
+        "환율 (Frankfurter)", GLOBAL, "https://api.frankfurter.dev/v2", "/rates?base=USD&quotes=KRW",
+        "유럽중앙은행 등 중앙은행 공시 환율. 키 없이 써요.",
+        ["환율", "exchange rate", "currency", "FX", "외환", "달러", "유로", "엔화", "ECB"],
+        "https://frankfurter.dev/", approval="즉시",
+        samples=[_s("기간별 환율", "/rates?from=2026-01-01&to=2026-12-26&base=USD&quotes=KRW,JPY,EUR", "", None,
+                    "행: date, base, quote, rate")]),
+    "bls": _src(
+        "미국 노동통계국 (BLS)", GLOBAL, "https://api.bls.gov/publicAPI/v2/timeseries/data", "/CUUR0000SA0",
+        "미국 소비자물가(CPI), 고용, 임금 시계열. 키 없이 하루 25회까지 써요.",
+        ["CPI", "미국 물가", "인플레이션", "inflation", "고용", "임금", "wages", "labor", "미국"],
+        "https://www.bls.gov/developers/api_signature_v2.htm", approval="즉시",
+        samples=[_s("CPI-U 전체 품목", "/CUUR0000SA0?startyear=2016&endyear=2026", "Results.series.0.data", None,
+                    "행: year, period(M01~M12), value")]),
+    "un_comtrade": _src(
+        "유엔 무역통계 (UN Comtrade, 미리보기)", GLOBAL, "https://comtradeapi.un.org/public/v1/preview",
+        "/C/A/HS?reporterCode=410&period=2023&partnerCode=0&flowCode=X&cmdCode=TOTAL",
+        "국가별·품목(HS)별 수출입 통계. 미리보기는 키 없이 한 번에 500건까지예요.",
+        ["무역", "수출", "수입", "trade", "exports", "imports", "HS코드", "HS code", "교역", "관세"],
+        "https://comtradedeveloper.un.org/", approval="즉시",
+        samples=[_s("한국 수출 상대국별", "/C/A/HS?reporterCode=410&period=2024&flowCode=X&cmdCode=TOTAL", "data", None,
+                    "reporterCode 410=한국, flowCode X=수출 M=수입, cmdCode는 HS 코드(TOTAL=전체)")]),
+    "fred": _src(
+        "FRED 미국 경제데이터", GLOBAL, "https://api.stlouisfed.org/fred", "/series?series_id=GNPCA&file_type=json",
+        "세인트루이스 연준의 미국·세계 경제 시계열(금리, 물가, 실업률 등 80만 개).",
+        ["미국 금리", "기준금리", "interest rate", "inflation", "실업률", "unemployment", "FRED", "경제 시계열", "미국경제"],
+        "https://fred.stlouisfed.org/docs/api/fred/series_observations.html", "https://fredaccount.stlouisfed.org/apikeys",
+        approval="즉시", key_query="api_key", key_label="API 키",
+        note="FRED 약관상 키는 워크스페이스마다 각자 발급받아야 해요.",
+        samples=[_s("시계열 관측값", "/series/observations?series_id=FEDFUNDS&file_type=json&observation_start=2015-01-01",
+                    "observations", None, "series_id 예: FEDFUNDS(연방기금금리), CPIAUCSL(CPI), UNRATE(실업률). 행: date, value")]),
+    "coingecko": _src(
+        "CoinGecko 암호화폐", GLOBAL, "https://api.coingecko.com/api/v3", "/ping",
+        "암호화폐 가격, 시가총액, 거래량(원화 기준 포함).",
+        ["암호화폐", "코인", "비트코인", "bitcoin", "crypto", "시가총액", "market cap", "코인시세"],
+        "https://docs.coingecko.com/v3.0.1/reference/authentication", "https://www.coingecko.com/en/api/pricing",
+        approval="즉시", key_header="x-cg-demo-api-key", key_label="Demo API 키",
+        note="무료(Demo) 키는 월 1만 회이고 출처 표시가 필요해요.",
+        samples=[_s("원화 기준 시총 상위", "/coins/markets?vs_currency=krw&per_page=250&page=1", "", "page")]),
+    "openweathermap": _src(
+        "OpenWeatherMap 날씨", GLOBAL, "https://api.openweathermap.org/data/2.5", "/weather?lat=37.57&lon=126.98",
+        "전 세계 현재 날씨, 5일·3시간 예보, 대기오염.",
+        ["날씨", "weather", "예보", "forecast", "기온", "temperature", "해외 날씨", "대기오염"],
+        "https://openweathermap.org/forecast5", "https://home.openweathermap.org/users/sign_up",
+        approval="이메일 인증 후 최대 2시간", key_query="appid", key_label="API 키",
+        samples=[_s("5일·3시간 예보", "/forecast?lat=37.57&lon=126.98&units=metric&lang=kr", "list")]),
+    "kma_apihub": _src(
+        "기상청 API허브", KR, "https://apihub.kma.go.kr/api",
+        "/typ02/openApi/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1&numOfRows=1&dataType=JSON&base_date=20261227&base_time=0600&nx=55&ny=127",
+        "기상청 관측·예보·레이더·지진 자료를 인증키 하나로 제공하는 공식 허브(공식 OpenAPI 명세 있음).",
+        ["날씨", "weather", "기상", "관측", "예보", "forecast", "ASOS", "기온", "강수", "태풍", "지진"],
+        "https://apihub.kma.go.kr/", "https://apihub.kma.go.kr/", key_query="authKey",
+        openapi_url="https://apihub.kma.go.kr/specs/openapi.yml",
+        error_markers=[(b'"status":401', "AUTH_FAILED"), (b'"status":403', "PERMISSION_DENIED")],
+        note="회원 가입 후 휴대전화 인증을 해야 키를 쓸 수 있고, API마다 활용신청을 해요.",
+        samples=[
+            _s("단기예보(typ02)", "/typ02/openApi/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date=20261227&base_time=0500&nx=55&ny=127",
+               "response.body.items.item", "pageNo", "공공데이터포털 단기예보와 같은 인자"),
+        ]),
+}
+
+
+def _words(q: str) -> list[str]:
+    return [w for w in q.lower().replace(",", " ").split() if len(w) > 1]
+
+
+def find(query: str, limit: int = 6) -> list[tuple[str, dict]]:
+    """Entries ranked by how many of their topics the query mentions (Korean compounds: substring both ways)."""
+    q = query.lower()
+    words = _words(q)
+    scored = []
+    for key, p in SOURCES.items():
+        hay = [t.lower() for t in p.get("topics", ())] + [p["name"].lower()]
+        score = sum(len(t) if t in q else 1 for t in hay if t in q or any(w in t for w in words))  # longer = specific
+        score += sum(1 for w in words if w in p.get("description", "").lower())
+        if score:
+            scored.append((score, key))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [(k, SOURCES[k]) for _, k in scored[:limit]]

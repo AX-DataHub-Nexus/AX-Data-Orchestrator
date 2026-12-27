@@ -63,10 +63,12 @@ def _store(cid: uuid.UUID, body: bytes, sig: str, trace: str) -> dict:
     if "\\u0000" in body.decode("utf-8", "replace"):  # jsonb cannot hold NUL
         raise UdcpError("VAL.INVALID_INPUT", "body holds a NUL character")
     with tenant_session(tid) as s:
+        # lock first: the insert's foreign key takes KEY SHARE on the row, and upgrading that to FOR UPDATE while a
+        # second event holds the same share deadlocks the two
+        conn = _row(s, cid, lock=True)
         new = s.execute(text("""insert into platform.webhook_events (tenant_id, connection_id, body_sha256, body)
             values (:t, :c, :h, cast(:b as jsonb)) on conflict (connection_id, body_sha256) do nothing returning id"""),
             {"t": tid, "c": cid, "h": hashlib.sha256(body).digest(), "b": json.dumps(data)}).scalar()
-        conn = _row(s, cid, lock=True)
         if conn["state"] != "CONNECTED" and allowed("connection", conn["state"], "CONNECTED"):
             transition(s, "connection", cid, "CONNECTED", expected_version=conn["row_version"], actor_type="system",
                        actor_id="webhook", reason_code="webhook.received", trace_id=trace)

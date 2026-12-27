@@ -223,6 +223,31 @@ def test_invalid_proposals_are_rejected_at_the_tool(ws):
     assert is_error and proposals == []
 
 
+def test_find_sources_and_propose_connection_never_carry_a_key(ws, monkeypatch):
+    from udcp import assistant, sources
+    from udcp.auth import TenantCtx
+    from udcp.presets import PRESETS
+    entry = dict(name="가짜 통계", category="공개 데이터", endpoint="https://stat.example", test_path="/t",
+                 auth=["api_key"], key_query="key", topics=["zz인구"], description="zz 통계",
+                 signup_url="https://stat.example/signup", approval="즉시", key_label="인증키", docs_url="https://stat.example/d",
+                 samples=[{"title": "인구", "path": "/pop?y=2025", "records_path": "rows", "page_param": None}])
+    monkeypatch.setitem(PRESETS, "zz_stat", entry)
+    monkeypatch.setitem(sources.SOURCES, "zz_stat", entry)
+    u, tid = ws
+    ctx = TenantCtx(uuid.UUID(tid), "editor", None)
+    content, is_error = assistant.run_tool(ctx, "find_sources", {"query": "zz인구"}, [])
+    assert content.startswith("<external_data>")  # connection names are member-chosen: wrapped as data
+    found = json.loads(content.split("\n")[1])
+    assert not is_error and found[0]["preset"] == "zz_stat" and found[0]["connections"] == []
+    assert found[0]["signup_url"] == "https://stat.example/signup" and found[0]["samples"][0]["path"] == "/pop?y=2025"
+    proposals: list = []
+    content, is_error = assistant.run_tool(ctx, "propose_connection", {"preset": "zz_stat", "name": "인구", "why": "인구 추이"}, proposals)
+    assert not is_error and proposals[0]["type"] == "connection" and proposals[0]["input"]["needs_key"] is True
+    assert "value" not in proposals[0]["input"] and "secret" not in proposals[0]["input"]
+    content, is_error = assistant.run_tool(ctx, "propose_connection", {"preset": "postgresql", "name": "x", "why": "y"}, [])
+    assert is_error  # only directory entries; a database connection is never proposed this way
+
+
 class FakeOpenAI(FakeMessages):
     def do_GET(self):  # noqa: N802
         out = json.dumps({"data": [{"id": "gpt-mock"}, {"id": "text-embedding-mock"}]}).encode()
@@ -543,3 +568,39 @@ def test_conversations_are_owner_only_in_the_database_too(ws):
         assert s.execute(text("select count(*) from platform.conversations")).scalar() == 0
     with tenant_session(tid) as s:  # no user at all: nothing
         assert s.execute(text("select count(*) from platform.conversations")).scalar() == 0
+
+
+def test_a_provider_outage_gives_the_call_back(ws, monkeypatch):
+    """MOCK: the operator's provider URL points at a closed port, so every call fails on the provider's side."""
+    import socket
+
+    from udcp import billing
+    u, tid = ws
+    with socket.socket() as sk:  # a port nothing listens on
+        sk.bind(("127.0.0.1", 0))
+        port = sk.getsockname()[1]
+    monkeypatch.setenv("GEMINI_API_KEY", "operator-mock-key")
+    monkeypatch.setenv("UDCP_AI_GEMINI_URL", f"http://127.0.0.1:{port}/v1")
+    monkeypatch.setattr(assistant, "FREE_MODEL", "gemini:gemini-mock")
+    monkeypatch.setattr(billing, "PRICES", {"gemini:gemini-mock": 5})
+    monkeypatch.setattr(billing, "FREE_MESSAGES", 1)
+    r = ask(u, tid)
+    assert r.json()["error_code"] == "AI.PROVIDER_UNAVAILABLE" and billing.free_left(tid) == 1  # allowance kept
+    monkeypatch.setattr(billing, "FREE_MESSAGES", 0)
+    credit(tid, 10)
+    assert ask(u, tid).json()["error_code"] == "AI.PROVIDER_UNAVAILABLE" and balance(tid) == 10  # credits kept
+    with system_engine().connect() as s:
+        rows = s.execute(text("select reason, delta from platform.credit_ledger where tenant_id = :t and reason <> 'grant' "
+                              "order by id"), {"t": tid}).all()
+    assert [tuple(r) for r in rows][-2:] == [("ai_message", -5), ("refund", 5)]  # both sides stay on the record
+
+
+def test_query_results_mask_every_string_even_when_shaped_like_a_category():
+    # select phone::text as a ... union all ...: a repeated value looks like a category, but the query is the model's
+    fields = [{"name": "a", "type": "string", "distinct": 2}, {"name": "n", "type": "integer", "distinct": 2},
+              {"name": "day", "type": "string", "format": "date", "distinct": 2}]
+    rows = [{"a": "010-1234-5678", "n": 3, "day": "2026-01-01"}, {"a": "010-1234-5678", "n": 4, "day": "2026-01-02"}] * 3
+    assert {r["a"] for r in _mask(rows, fields, categories=False)} == {"••••"}
+    assert [r["n"] for r in _mask(rows, fields, categories=False)][:2] == [3, 4]  # numbers and dates still pass
+    assert _mask(rows, fields, categories=False)[0]["day"] == "2026-01-01"
+    assert _mask(rows, fields)[0]["a"] == "010-1234-5678"  # the dataset path keeps the category exemption

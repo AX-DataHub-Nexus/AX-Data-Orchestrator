@@ -35,6 +35,9 @@ router = APIRouter(prefix="/api/v1")
 TOSS_API = "https://api.tosspayments.com"
 MANAGERS = {"owner", "admin"}
 FREE_MESSAGES = 30  # a month, on the free model (assistant.FREE_MODEL), paid for by the operator
+# The allowance is per workspace, so it is also capped per person (across their workspaces) and for the whole service.
+FREE_PER_USER = int(os.environ.get("UDCP_AI_FREE_PER_USER", "60"))  # per 30 days
+FREE_DAILY_CAP = int(os.environ.get("UDCP_AI_FREE_DAILY_CAP", "2000"))  # operator-key calls a day, all workspaces
 # 1 credit = 1 KRW, no bonus on any pack.
 PACKS = [{"amount": a, "credits": a} for a in (5000, 10000, 30000, 50000)]
 
@@ -94,7 +97,10 @@ def use_ai(tid, actor: str, model: str, free_model: bool, cost: int | None, cred
     -> "own_key" | "free" | "credits"; BILLING.CREDITS_REQUIRED when the balance is short."""
     m = month_start()
     with tenant_session(tid) as s:
-        if free_model and cost is not None:
+        # shortcut: these counters live in Valkey (lost on restart, a refused call still counts); move them to
+        # Postgres if the free tier is ever abused through that gap.
+        if free_model and cost is not None and ratelimit.take("user", f"free:{actor}", FREE_PER_USER, 30 * 86400) \
+                and ratelimit.take("service", "free", FREE_DAILY_CAP, 86400):
             if s.execute(text("""insert into platform.ai_usage (tenant_id, month, messages) values (:t, :m, 1)
                 on conflict (tenant_id, month) do update set messages = platform.ai_usage.messages + 1, updated_at = now()
                 where platform.ai_usage.messages < :q returning messages"""), {"t": tid, "m": m, "q": FREE_MESSAGES}).first():
@@ -112,6 +118,18 @@ def use_ai(tid, actor: str, model: str, free_model: bool, cost: int | None, cred
         s.execute(text("insert into platform.credit_ledger (tenant_id, delta, reason, ref, actor) "
                        "values (:t, :d, 'ai_message', :r, :a)"), {"t": tid, "d": -cost, "r": model[:120], "a": actor})
     return "credits"
+
+
+def refund_ai(tid, actor: str, model: str, kind: str, cost: int | None) -> None:
+    """Give back one prepaid call whose provider failed (its outage, not the caller's input). use_ai's kind."""
+    with tenant_session(tid) as s:
+        if kind == "free":
+            s.execute(text("update platform.ai_usage set messages = greatest(messages - 1, 0), updated_at = now() "
+                           "where month = :m"), {"m": month_start()})
+        elif kind == "credits" and cost:
+            s.execute(text("update platform.credit_balances set balance = balance + :c, updated_at = now()"), {"c": cost})
+            s.execute(text("insert into platform.credit_ledger (tenant_id, delta, reason, ref, actor) "
+                           "values (:t, :d, 'refund', :r, :a)"), {"t": tid, "d": cost, "r": model[:120], "a": actor})
 
 
 def add_tokens(tid, input_tokens: int, output_tokens: int) -> None:

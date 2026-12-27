@@ -17,6 +17,7 @@
 |---|---|---|---|
 | 1. 원하는 내용 기입 | 데이터셋 › 니즈 정리 | 대화로 정리 → `propose_brief` | `POST /briefs` (`source` form/assistant) |
 | 2. 분석 | 연결·데이터셋 목록 | `list_connections`, `list_datasets` | RLS 아래 조회 |
+| 3a. 어디서 받나 (공개 데이터 디렉터리) | 연결 › 공개 데이터 (국내/해외) | `find_sources` → `propose_connection` | `udcp/sources.py`: 기관·엔드포인트·키 위치·발급 페이지·승인 소요·요청 예시. 프리셋으로 합쳐져 연결·볼트·시험·적재를 그대로 씀 |
 | 3. 외부 API·OpenAPI 리서치 | 데이터셋 › API 리서치 | `research_openapi` | `POST /research/openapi`: egress 경유, GET 엔드포인트·응답 열·인증·페이지 처리·연결 초안, 니즈 커버리지 순위 |
 | 4. 파이프라인과 연결 | 연결 초안 만들기 → 키 입력 → 데이터셋 만들기 | `propose_dataset` | `POST /datasets` → `dataset.ingest` job → 워커 |
 | 5. 니즈에 맞는 데이터 제공 | 미리보기, CSV, 버전 | `get_dataset` | RAW는 S3에 바이트 그대로(write-once), 표는 JSONL, 버전마다 프로필 |
@@ -52,6 +53,16 @@
   - 데이터셋당 대기·실행 중인 적재는 하나다(advisory lock).
   - 응답 20MB 상한, 행 상한.
   - CSV는 문자열에만 수식 방지 접두어를 붙인다.
+
+## 3a. 공개 데이터 디렉터리 (2026-12-27)
+사용자에게 요청하는 것은 **키 발급 하나**다. 나머지(어느 기관, 어느 엔드포인트, 키를 어디에 넣는지, 목록 위치, 페이지 처리)는 디렉터리와 비서가 정한다.
+- 흐름: `find_sources(주제)` → 이미 연결이 있으면 그 연결로 `propose_dataset`. 없으면 `propose_connection` → 대화 안 카드에 발급 페이지 링크·승인 소요·키 입력란 → 키는 브라우저에서 `POST /connections`(볼트)로만 가고 대화·AI에는 가지 않음 → 연결 시험 → 성공하면 카드가 "연결을 마쳤어요" 메시지를 보내 비서가 이어서 `samples`를 출발점으로 데이터셋을 제안.
+- 키 위치: 헤더(`key_header`, `key_prefix` 예: KakaoAK), 쿼리(`key_query` 예: serviceKey, crtfc_key), 경로(`key_in_path`, 데이터셋 path에 `{key}` 한 번 — 저장되는 source에는 자리표시자만 남음). `%`가 든 값은 한 번 디코드(공공데이터포털 인코딩/디코딩 키 둘 다 됨).
+- 200으로 오는 오류 문서(공공데이터포털 XML, ECOS·식품안전나라 INFO-100, OpenDART status 010 등)는 `error_markers`로 인증 실패·권한·한도로 분류.
+- 목록 위치는 숫자로 배열 안에 들어갈 수 있음(World Bank `1`, BLS `Results.series.0.data`), 끝이 객체 하나면 한 행.
+- 수록(16): 공공데이터포털(단기예보·에어코리아·상가정보·TourAPI 예시), KOSIS, 한국은행 ECOS, OpenDART, 카카오 로컬, 도로명주소, 식품안전나라, 기상청 API허브, World Bank, Frankfurter 환율, BLS, UN Comtrade(미리보기), FRED, CoinGecko, OpenWeatherMap.
+- 실제 호출 확인(2026-12-27, egress 경유): 키 없는 World Bank 78행·Frankfurter 1,080행·BLS 120행·Comtrade 224행, 공식 공개 sample 키로 ECOS·식품안전나라(각 5행, 경로 키 확인). 나머지는 **SKIPPED**(사용자 키 필요) — 첫 연결 시험이 검증이다.
+- 뺀 것과 이유는 `sources.py` 머리 주석: 서울 열린데이터(HTTP 전용, egress가 외부 평문 거부), KRX(신규 키 중단), 한전(서비스 중단), 네이버(비밀 2개·POST), 브이월드(결과 저장 금지 약관), 고용24(XML), SGIS(토큰 교환), 법제처(IP 등록), Eurostat·OECD·IMF·Open-Meteo(SDMX·JSON-stat·열 지향 디코더 필요).
 
 ## 4. 모델 호출
 - Claude Messages API를 쓰고, 도구 루프는 직접 돈다. 도구가 이 서버에서 RLS·Vault·역할 검사 아래 실행되고 쓰기에 사람 승인이 필요하기 때문이다.

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '../../lib/icons'
+import { Tabs } from '../../lib/tabs'
+import { btn } from '../../lib/ui'
 import { Link, SiteShell, type SiteProps } from './Shell'
 
 // Help center. Every answer matches what the product does today (connectors, credits ADR-0014, SSH ADR-0012 §1);
@@ -115,33 +117,26 @@ export function Faq(p: SiteProps) {
     <SiteShell {...p} title="자주 묻는 질문">
       <section className="border-b border-grey-100 bg-grey-50">
         <div className="mx-auto grid max-w-[880px] justify-items-center gap-5 px-6 py-14 text-center md:py-20">
-          <p className="text-[14px] font-semibold text-primary-text">도움말</p>
           <h1 className="text-[32px] font-bold tracking-tight md:text-[44px]">무엇을 도와드릴까요?</h1>
           <label className="relative w-full max-w-[640px]">
             <span className="sr-only">질문 검색</span>
             <Icon name="search" className="pointer-events-none absolute left-5 top-1/2 size-5 -translate-y-1/2 text-grey-400" />
-            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} autoFocus placeholder="예: Supabase 인증서, 크레딧, SSH"
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="예: Supabase 인증서, 크레딧, SSH"
               className="h-14 w-full rounded-2xl border border-grey-200 bg-white pl-13 pr-5 text-[17px] shadow-sm outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/15" />
           </label>
         </div>
       </section>
 
       <div className="mx-auto max-w-[880px] px-6 py-10 md:py-14">
-        <div role="tablist" aria-label="분류" className="no-scrollbar -mx-6 mb-8 flex gap-2 overflow-x-auto px-6 md:mx-0 md:flex-wrap md:overflow-visible md:px-0">
-          {[{ id: 'all', title: '전체' }, ...GROUPS].map((g) => (
-            <button key={g.id} role="tab" aria-selected={tab === g.id} onClick={() => setTab(g.id)}
-              className={`h-9 shrink-0 rounded-full px-4 text-[14px] font-semibold transition-colors ${tab === g.id ? 'bg-ink text-white' : 'bg-grey-100 text-body hover:bg-grey-200'}`}>{g.title}</button>
-          ))}
-        </div>
-
+        <Tabs label="분류" look="pill" panelClassName="" tabs={[['all', '전체'], ...GROUPS.map((g) => [g.id, g.title] as const)]} value={tab} onChange={setTab}>
         {q && <p role="status" className="mb-6 text-[14px] text-sub">‘{q}’ 검색 결과 {total}개</p>}
         {total === 0 ? (
           <div className="grid justify-items-center gap-3 rounded-3xl border border-grey-100 px-6 py-14 text-center">
             <p className="text-[17px] font-semibold">찾는 답이 없어요</p>
             <p className="text-[15px] text-sub">다른 낱말로 찾아보거나, 연결 가이드에서 서비스별 설정을 확인해 보세요.</p>
             <div className="mt-2 flex gap-2">
-              <button className="h-10 rounded-xl bg-grey-100 px-4 text-[14px] font-semibold hover:bg-grey-200" onClick={() => { setQ(''); setTab('all') }}>검색 지우기</button>
-              <Link to="/docs" className="inline-flex h-10 items-center rounded-xl bg-primary px-4 text-[14px] font-semibold text-white">연결 가이드</Link>
+              <button className={btn('grey', 'sm')} onClick={() => { setQ(''); setTab('all') }}>검색 지우기</button>
+              <Link to="/docs" className={btn('primary', 'sm')}>연결 가이드</Link>
             </div>
           </div>
         ) : (
@@ -164,6 +159,7 @@ export function Faq(p: SiteProps) {
             ))}
           </div>
         )}
+        </Tabs>
       </div>
     </SiteShell>
   )

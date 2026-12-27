@@ -85,3 +85,16 @@ def test_oracle_pin_refuses_any_other_host():
             socket.getaddrinfo("10.0.0.5", 1521)  # a listener redirect never reaches an unchecked address
     finally:
         oracleprobe._pins.map = {}
+
+
+def test_parallel_events_to_a_new_hook_do_not_deadlock(user):  # noqa: F811
+    from concurrent.futures import ThreadPoolExecutor
+    owner = user()
+    tid = workspace(owner)
+    c = hook(owner, tid)  # CONFIGURED: the first events also move it to CONNECTED under the row lock
+    bodies = [json.dumps({"n": i}).encode() for i in range(12)]
+    with ThreadPoolExecutor(6) as pool:
+        codes = list(pool.map(lambda b: send(c["id"], b).status_code, bodies))
+    assert codes == [202] * 12
+    conn = next(x for x in client.get("/api/v1/connections", headers=h(owner, tid)).json() if x["id"] == c["id"])
+    assert conn["state"] == "CONNECTED"

@@ -230,6 +230,7 @@ services:
     volumes: [../monitoring/otel-collector.yaml:/etc/otelcol/config.yaml:ro]
     ports: ["127.0.0.1:${OTEL_GRPC_PORT}:4317", "127.0.0.1:${OTEL_HTTP_PORT}:4318"]
     depends_on: [loki, tempo, prometheus]
+    deploy: {resources: {limits: {memory: 256m}}}
 
   prometheus:
     <<: *restart
@@ -241,13 +242,18 @@ services:
       - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - promdata:/prometheus
     ports: ["127.0.0.1:${PROMETHEUS_PORT}:9090"]
+    deploy: {resources: {limits: {memory: 512m}}}
 
   loki:
     <<: *restart
     image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
     profiles: [observability]
+    # 7 days of logs, then the compactor deletes them (the image default keeps everything)
+    command: ["-config.file=/etc/loki/local-config.yaml", "-store.retention=168h", "-compactor.retention-enabled=true",
+              "-compactor.delete-request-store=filesystem"]
     ports: ["127.0.0.1:${LOKI_PORT}:3100"]
     volumes: [lokidata:/loki]
+    deploy: {resources: {limits: {memory: 512m}}}
 
   tempo:
     <<: *restart
@@ -257,6 +263,7 @@ services:
     volumes:
       - ../monitoring/tempo.yaml:/etc/tempo.yaml:ro
       - tempodata:/var/tempo
+    deploy: {resources: {limits: {memory: 512m}}}
 
   grafana:
     <<: *restart
@@ -278,6 +285,7 @@ services:
       - grafanadata:/var/lib/grafana
     ports: ["127.0.0.1:${GRAFANA_PORT}:3000"]
     depends_on: [prometheus, loki, tempo]
+    deploy: {resources: {limits: {memory: 256m}}}
 
 volumes:
   pgdata: {}

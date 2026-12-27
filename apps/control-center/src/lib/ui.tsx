@@ -78,8 +78,6 @@ export const btn = (kind: keyof typeof KINDS = 'primary', size: keyof typeof SIZ
 export const input =
   'h-14 w-full rounded-2xl border border-grey-200 bg-white px-4 text-[17px] text-ink placeholder:text-sub ' +
   'transition-colors focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15'
-export const select =
-  'h-12 rounded-[14px] border border-grey-200 bg-white px-3.5 text-base text-ink focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15'
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -115,7 +113,7 @@ export function Avatar({ text }: { text: string }) {
 export function EgressNote() {
   const [ips, setIps] = useState<string[] | null>(null)
   useEffect(() => {
-    fetch('/api/v1/meta/egress').then((r) => r.json()).then((b: { ips: string[] }) => setIps(b.ips), () => setIps([]))
+    fetch('/api/v1/meta/egress').then((r) => (r.ok ? r.json() : { ips: [] })).then((b: { ips?: string[] }) => setIps(b.ips ?? []), () => setIps([]))
   }, [])
   if (ips === null) return null
   if (!ips.length) return <span>고정 접속 주소는 아직 정해지지 않았어요. 정해지면 이 자리에 표시돼요.</span>

@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 
+import pymysql
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
@@ -419,8 +420,13 @@ def fetch(conn, secret: dict | None) -> tuple[list[dict], bool]:
 # ---- agent read-only query -----------------------------------------------------------------------------------
 QUERY_ROWS = 100
 QUERY_CELL = 200  # characters per value sent back
-QUERY_KINDS = {"postgres"}  # shortcut: Postgres family only; MySQL and others once they have a tested read-only path
+QUERY_KINDS = {"postgres", "mysql"}  # shortcut: other engines once they have a tested read-only path
 _QUERY_START = re.compile(r"^\s*(select|with|table|values|explain|show)\b", re.I)
+# MySQL: a read-only transaction still allows these: files (FILE privilege), optimizer hints that lift
+# max_execution_time, and locks that can block the customer's application.
+# shortcut: a keyword denylist (may refuse a literal that spells one); a least-privilege login is the real boundary.
+_MYSQL_DENY = re.compile(r"/\*\+|\b(outfile|dumpfile|load_file|max_execution_time|get_lock|sleep|benchmark|"
+                         r"for\s+update|for\s+share|lock\s+in\s+share\s+mode|processlist)\b", re.I)
 
 
 def _cell(v, full: bool = False):
@@ -444,10 +450,11 @@ def _kind_of(v) -> str | None:
 
 def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_ROWS, full: bool = False,
                    max_bytes: int | None = None) -> dict:
-    """One read-only statement on a Postgres-family connection, for the agent. Read-only in layers: it must start like
-    a query; the session is default_transaction_read_only with a 5 s statement_timeout (dbprobe.probe); stream() uses
-    the extended protocol, which rejects a second statement; at most QUERY_ROWS rows are read before the connection
-    closes. The login's own grants stay the last word: the guide asks for a read-only account.
+    """One read-only statement on a Postgres- or MySQL-family connection. Read-only in layers: it must start like a
+    query; Postgres: default_transaction_read_only with a 5 s statement_timeout (dbprobe.probe), and stream() uses the
+    extended protocol, which rejects a second statement; MySQL: START TRANSACTION READ ONLY with max_execution_time
+    5 s, no multi-statement flag, the probe's wall-clock deadline and byte cap. At most max_rows rows are read before
+    the connection closes. The login's own grants stay the last word: the guide asks for a read-only account.
     full keeps whole values (dataset ingest); the agent gets QUERY_CELL characters per value. max_bytes stops reading
     once the values read so far pass it (rough size), so a wide result never sits whole in worker memory.
     -> {columns, rows, fields (for masking), truncated}"""
@@ -455,26 +462,58 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
         raise UdcpError("VAL.INVALID_INPUT", "query not supported for this connection kind")
     if len(sql) > 5000 or not _QUERY_START.match(sql):
         raise UdcpError("VAL.INVALID_INPUT", "only one read-only query (select, with, explain, show)")
+    mysql = PRESETS[conn["preset"]].get("kind") == "mysql"
+    if mysql and _MYSQL_DENY.search(re.sub(r"/\*!?\d*|\*/|--[^\n]*|#[^\n]*", " ", sql) + "\n" + sql):  # for/**/update, /*!50000 */
+        raise UdcpError("VAL.INVALID_INPUT", "files, locks, sleeps and hints are not allowed in a query")
 
-    def run(c):
-        cur, rows, size = c.cursor(), [], 0
-        for r in cur.stream(sql):
+    def collect(rows_in):
+        rows, size = [], 0
+        for r in rows_in:
             if len(rows) == max_rows:
-                return [d.name for d in cur.description], rows, True
+                return rows, True
             if max_bytes:
                 size += sum(len(v) if isinstance(v, (str, bytes)) else 16 for v in r)
                 if size >= max_bytes:
                     raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; select fewer columns or rows")
             rows.append(r)
-        return [d.name for d in cur.description or []], rows, False
+        return rows, False
+
+    def run(c):
+        cur = c.cursor()
+        stream = cur.stream(sql)
+        try:
+            rows, cut = collect(stream)
+        finally:  # closing cancels the rest; left open, the connection's exit rollback waits on it forever
+            stream.close()
+        return [d.name for d in cur.description or []], rows, cut
+
+    def run_mysql(c):
+        c._cap = (max_bytes or 0) + dbprobe.MYSQL_MAX_CATALOG_BYTES  # wire bytes; max_bytes counts values
+        cur = c.cursor(pymysql.cursors.SSCursor)  # unbuffered: rows stream, nothing past max_rows is decoded
+        try:
+            cur.execute("set session max_execution_time = 5000")
+            cur.execute("start transaction read only")
+            cur.execute(sql)
+            rows, cut = collect(iter(cur.fetchone, None))
+            return [d[0] for d in cur.description or []], rows, cut
+        finally:  # never drain unread rows (a slow server would hold this thread past the deadline)
+            if c._result is not None:
+                c._result.unbuffered_active = False
+            c._force_close()
     try:
-        cols, raw, truncated = dbprobe.probe(conn["config"], secret, run)
+        cols, raw, truncated = (dbprobe.probe_mysql(conn["config"], secret, run_mysql) if mysql
+                                else dbprobe.probe(conn["config"], secret, run))
     except UdcpError:
         raise
     except Exception as e:  # the server's message may quote data; only the code goes back
-        _, code = dbprobe.classify(e)
+        _, code = (dbprobe.classify_mysql if mysql else dbprobe.classify)(e)
         if type(e).__name__ in ("SyntaxError", "UndefinedTable", "UndefinedColumn", "ReadOnlySqlTransaction"):
             code = "VAL.INVALID_INPUT"
+        err = getattr(e, "args", (None,))[0] if mysql else None
+        if err in (1064, 1146, 1054, 1792):  # syntax, unknown table, unknown column, write in a read-only transaction
+            code = "VAL.INVALID_INPUT"
+        elif err == 1142:  # the login may not read that table
+            code = "PERM.DENIED"
         raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", type(e).__name__) from None
     fields = []
     for i, name in enumerate(cols):

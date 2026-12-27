@@ -13,6 +13,7 @@
 import base64
 import json
 import os
+import time
 from dataclasses import dataclass
 from functools import cache
 
@@ -56,6 +57,25 @@ def _transit_call(t: dict, op: str, key: str, body: dict) -> dict:
         return r.json()["data"]
     except (httpx.HTTPError, ValueError, KeyError):
         raise VaultError(f"transit {op} failed") from None  # no body: it could echo input
+
+
+_renewed = [0.0]
+
+
+def transit_ok() -> float | None:
+    """For the worker's metrics: 1 = OpenBao unsealed and our periodic token renewed within the hour, 0 = not (the
+    alert fires), None = Transit not in use (development keyring). Renewing here keeps the 768h token alive."""
+    try:
+        t = _transit()
+        if t is None:
+            return None
+        if time.monotonic() - _renewed[0] > 3600 or not _renewed[0]:
+            httpx.post(f"{t['addr']}/v1/auth/token/renew-self", headers={"X-Vault-Token": t["token"]},
+                       timeout=5).raise_for_status()
+            _renewed[0] = time.monotonic()
+        return 0.0 if httpx.get(f"{t['addr']}/v1/sys/seal-status", timeout=5).json()["sealed"] else 1.0
+    except (VaultError, httpx.HTTPError, ValueError, KeyError):
+        return 0.0
 
 
 def _wrap(dek: bytes, ad: bytes, env: str) -> tuple[str, bytes]:

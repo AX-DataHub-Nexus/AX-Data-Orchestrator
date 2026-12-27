@@ -18,6 +18,9 @@
 {$UDCP_PUBLIC_HOST} {
 	import headers
 	encode zstd gzip
+	request_body {
+		max_size 2MB  # nothing the console sends is larger; webhooks cap their own body below this
+	}
 	# API docs stay off the public site (main.py also turns them off in production)
 	@docs path /api/v1/docs* /api/v1/openapi.json /api/v1/redoc*
 	respond @docs 404

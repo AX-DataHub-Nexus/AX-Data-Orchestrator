@@ -157,6 +157,13 @@ def main() -> None:
     if old and old[0].get("enabled"):
         ok(call("PUT", f"{REALM}/clients/{old[0]['id']}", {**old[0], "enabled": False}, t)[0], "client udcp-console: disabled")
 
+    # 7b. The test client (password grant) ships in the realm import for local tests only: removed elsewhere.
+    if os.environ.get("APP_ENV") != "development":
+        st, dev = call("GET", f"{REALM}/clients?clientId=udcp-dev-tests", token=t)
+        ok(st, "read client udcp-dev-tests")
+        if dev:
+            ok(call("DELETE", f"{REALM}/clients/{dev[0]['id']}", token=t)[0], "client udcp-dev-tests: deleted (not development)")
+
     # 8. Development only: dev@nexus.local with the password from .env, used by the API's dev login (no admin
     #    credential in the API process).
     pw = os.environ.get("DEV_LOGIN_PASSWORD", "")

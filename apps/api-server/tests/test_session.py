@@ -138,3 +138,12 @@ def test_full_code_flow_through_keycloak_creates_a_session():
         assert session.SID_COOKIE not in again.headers.get("set-cookie", "") or "Max-Age=0" in again.headers["set-cookie"]
     finally:
         u.delete()
+
+
+def test_login_is_rate_limited_per_client_address(monkeypatch):
+    monkeypatch.setattr(session, "LOGIN_RATE", 2)
+    ip = f"203.0.113.{uuid.uuid4().int % 250 + 1}"  # a fresh address: other tests share "testclient"
+    c, other = TestClient(app, client=(ip, 1)), TestClient(app, client=("198.51.100.7" + ip[-1], 1))
+    assert [c.get("/api/v1/auth/login", follow_redirects=False).status_code for _ in range(3)] == [302, 302, 429]
+    assert c.get("/api/v1/auth/login", follow_redirects=False).json()["error_code"] == "RATE.LIMITED"
+    assert other.get("/api/v1/auth/login", follow_redirects=False).status_code == 302  # only that address

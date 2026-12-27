@@ -20,7 +20,6 @@ import pymysql
 
 from . import egress, sshtunnel
 
-SSLMODES = ("verify-full", "require", "disable")
 # libpq reads PGSERVICE, PGSSLROOTCERT, PGREQUIREAUTH, ... from the environment; none may steer a tenant's test.
 # (Our own settings are PG_<NAME>, which libpq ignores.)
 for _k in [k for k in os.environ if re.match(r"PG[A-Z]", k)]:

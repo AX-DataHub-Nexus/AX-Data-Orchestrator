@@ -10,3 +10,6 @@ storage:
     backend: local
     local: {path: /var/tempo/traces}
     wal: {path: /var/tempo/wal}
+backend_worker:
+  compaction:
+    block_retention: 168h  # keep 7 days of traces (disk on a single VM)

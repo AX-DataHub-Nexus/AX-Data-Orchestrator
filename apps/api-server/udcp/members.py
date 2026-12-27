@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import text
 
+from . import ratelimit
 from .audit import MANAGERS, record, require_role
 from .auth import Principal, TenantCtx, principal, tenant
 from .db import engine, tenant_session
@@ -51,15 +52,23 @@ def list_members(ctx: TenantCtx = Depends(tenant)):
     return [dict(r) for r in rows]
 
 
+INVITES_PER_DAY, MAX_PENDING_INVITES = 20, 50
+
+
 @router.post("/invitations", status_code=201)
 def invite(body: InviteIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, MANAGERS)
     if body.role not in CAN_ASSIGN[ctx.role]:
         raise UdcpError("PERM.DENIED", f"{ctx.role} cannot invite {body.role}")
+    if not ratelimit.take(ctx.tenant_id, "invite", INVITES_PER_DAY, 86400):  # each one mails a stranger
+        raise UdcpError("RATE.LIMITED", f"{INVITES_PER_DAY} invitations a day per workspace")
     email, token = body.email.lower(), secrets.token_urlsafe(32)
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select 1 from platform.memberships where email = :e"), {"e": email}).first():
             raise UdcpError("CONFLICT.ALREADY_EXISTS", "already a member")
+        if s.execute(text("""select count(*) from platform.invitations where accepted_at is null and revoked_at is null
+                and expires_at > now()""")).scalar_one() >= MAX_PENDING_INVITES:
+            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_PENDING_INVITES} open invitations")
         inv_id, expires = s.execute(text("""insert into platform.invitations (tenant_id, email, role, token_hash, invited_by)
             values (:t, :e, :r, :h, :by) returning id, expires_at"""),
             {"t": ctx.tenant_id, "e": email, "r": body.role, "h": _token_hash(token), "by": ctx.principal.sub}).one()

@@ -3,6 +3,7 @@ provider, the real worker claiming and running the job. Profile rules are also t
 import csv
 import io
 import json
+import os
 import threading
 import uuid
 from urllib.parse import parse_qsl, urlsplit
@@ -34,9 +35,22 @@ def test_records_found_automatically_or_by_path():
     assert profile.records([{"a": 1}], None) == [{"a": 1}]
     assert profile.records({"meta": {}, "items": [{"a": 1}]}, None) == [{"a": 1}]
     assert profile.records({"a": {"b": [{"x": 1}]}}, "a.b") == [{"x": 1}]
+    assert profile.records([{"page": 1}, [{"v": 2}]], "1") == [{"v": 2}]  # World Bank: [meta, rows]
+    assert profile.records({"r": {"s": [{"d": [{"v": 3}]}]}}, "r.s.0.d") == [{"v": 3}]
+    assert profile.records({"items": {"item": {"v": 4}}}, "items.item") == [{"v": 4}]  # data.go.kr single result
     with pytest.raises(UdcpError) as e:
         profile.records({"a": 1}, "a.b")
     assert e.value.code == "DATA.NO_RECORDS"
+
+
+def test_schema_drift_names_gone_new_and_retyped_columns():
+    before = [{"name": "id", "type": "integer"}, {"name": "total", "type": "integer"}, {"name": "memo", "type": "null"},
+              {"name": "old", "type": "string"}]
+    after = [{"name": "id", "type": "integer"}, {"name": "total", "type": "string"}, {"name": "memo", "type": "string"},
+             {"name": "fresh", "type": "string"}]
+    got = {(d["field"], d["level"]) for d in profile.drift(before, after)}
+    assert got == {("old", "warn"), ("fresh", "info"), ("total", "warn")}  # memo: null before, not a type change
+    assert profile.drift(None, after) == [] and profile.drift(after, after) == []
 
 
 def test_suggestions_come_from_the_data():
@@ -76,6 +90,15 @@ TICK: list = []
 
 class Provider(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
+        u = urlsplit(self.path)
+        if u.path.startswith("/pk/") or u.path == "/qk":  # open-data style: key in the path or the query string
+            key = u.path.split("/")[2] if u.path.startswith("/pk/") else dict(parse_qsl(u.query)).get("serviceKey")
+            body = json.dumps({"S": {"row": [{"n": 1, "url": self.path}, {"n": 2}]}} if key == GOOD  # echoes the URL
+                              else {"RESULT": {"CODE": "INFO-100"}}, separators=(",", ":"))
+            self.send_response(200)  # like ECOS and data.go.kr: a bad key still answers 200
+            self.end_headers()
+            self.wfile.write(body.encode())
+            return
         if GOOD not in self.headers.get("Authorization", ""):
             self.send_response(401)
             self.end_headers()
@@ -322,6 +345,48 @@ def test_paged_api_follows_page_numbers_and_cursors(ws, base):
     assert bad.status_code == 422  # a cursor needs its parameter
 
 
+def test_open_data_keys_go_in_the_path_or_query_and_a_200_error_fails_the_run(ws, base, monkeypatch):
+    from udcp import sources
+    from udcp.presets import PRESETS
+    common = dict(category="공개 데이터", test_path="/pk/{key}/t", auth=["api_key"], key_label="키", key_placeholder="",
+                  docs_url=None, error_markers=[(b"INFO-100", "AUTH_FAILED")])
+    monkeypatch.setitem(PRESETS, "zz_path", dict(common, name="P", endpoint=base, key_in_path=True))
+    monkeypatch.setitem(PRESETS, "zz_query", dict(common, name="Q", endpoint=base, key_query="serviceKey"))
+    monkeypatch.setitem(sources.SOURCES, "zz_path", PRESETS["zz_path"])
+    u, tid = ws()
+
+    def make(preset, key):
+        r = client.post("/api/v1/connections", headers=h(u, tid), json={
+            "preset": preset, "name": preset + uuid.uuid4().hex[:6], "secret": {"value": key}})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    good, bad, q = make("zz_path", GOOD), make("zz_path", "wrong"), make("zz_query", GOOD)
+    assert client.post(f"/api/v1/connections/{good}/test", headers=h(u, tid)).json()["result"] == "CONNECTED"
+    assert client.post(f"/api/v1/connections/{bad}/test", headers=h(u, tid)).json()["result"] == "AUTH_FAILED"
+    no_slot = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": good, "name": "x", "path": "/pk/rows", "records_path": "S.row"})
+    assert no_slot.status_code == 422  # a path-key API needs {key} in the path
+    ok = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": good, "name": "p", "path": "/pk/{key}/rows", "records_path": "S.row"}).json()
+    assert drain(ok["job_id"])["result"]["rows"] == 2
+    with system_engine().begin() as s:  # the stored source keeps the placeholder, never the key
+        src = s.execute(text("select source::text from platform.datasets where id = :d"), {"d": ok["id"]}).scalar_one()
+    assert "{key}" in src and GOOD not in src
+    rows = client.get(f"/api/v1/datasets/{ok['id']}/rows?limit=5", headers=h(u, tid)).json()["rows"]
+    assert GOOD not in json.dumps(rows) and "[REDACTED]" in rows[0]["url"]  # an echoed key is blanked before storing
+    in_query = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": good, "name": "x", "path": "/pk/x?q={key}", "records_path": "S.row"})
+    assert in_query.status_code == 422  # the key goes in a path segment only
+    qd = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": q, "name": "q", "path": "/qk?x=1", "records_path": "S.row"}).json()
+    assert drain(qd["job_id"])["result"]["rows"] == 2
+    failed = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": bad, "name": "b", "path": "/pk/{key}/rows", "records_path": "S.row"}).json()
+    job = drain(failed["job_id"])
+    assert job["state"] == "FAILED" and job["result"]["error_code"] == "AUTH.INVALID_CREDENTIALS"
+
+
 def test_versions_are_kept_to_a_limit_and_a_dataset_can_be_deleted(ws, base, monkeypatch):
     import udcp.datasets as dsm
     monkeypatch.setattr(dsm, "KEEP_VERSIONS", 2)
@@ -359,3 +424,51 @@ def test_a_run_that_lost_its_lease_stores_no_version(ws, base):
                          {"d": d["id"]}).scalar_one() == 0
         res = s.execute(text("select result from platform.jobs where id = :id"), {"id": j.id}).scalar_one()
     assert res["error_code"] == "CONFLICT.STATE_CHANGED"
+
+
+def test_runs_are_listed_and_a_waiting_run_can_be_cancelled(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"}).json()
+    first = client.get(f"/api/v1/datasets/{d['id']}/runs", headers=h(u, tid)).json()
+    assert [(r["state"], r["cancellable"]) for r in first] == [("QUEUED", True)]
+    url = f"/api/v1/datasets/{d['id']}/runs/{d['job_id']}/cancel"
+    assert client.post(url, headers=h(u, tid)).json() == {"state": "CANCELLED"}
+    assert client.post(url, headers=h(u, tid)).json()["error_code"] == "STATE.INVALID_TRANSITION"  # once only
+    assert drain(d["job_id"])["state"] == "CANCELLED"  # the worker never claims a cancelled run
+    with system_engine().begin() as s:
+        hist = s.execute(text("select to_state, actor_type from platform.state_transitions where entity_id = :j "
+                              "order by id"), {"j": d["job_id"]}).all()
+    assert hist[-1] == ("CANCELLED", "user")  # through the state machine, with history
+
+    again = client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()  # retry = a new run
+    assert drain(again["job_id"])["state"] == "COMPLETED"
+    runs = client.get(f"/api/v1/datasets/{d['id']}/runs", headers=h(u, tid)).json()
+    assert [r["state"] for r in runs] == ["COMPLETED", "CANCELLED"] and runs[0]["rows"] == 3
+    assert client.post(f"/api/v1/datasets/{d['id']}/runs/{again['job_id']}/cancel",
+                       headers=h(u, tid)).json()["error_code"] == "STATE.INVALID_TRANSITION"
+
+
+def test_a_mysql_query_becomes_a_dataset_and_writes_are_refused(ws, monkeypatch):
+    import test_db_connections as pgt
+    if not pgt._mysql_up():
+        pytest.skip("SKIPPED: MySQL fixture not running (make fixtures)")
+    monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", f"127.0.0.1:{pgt.MY_PORT}")
+    root = os.environ["MYSQL_FIXTURE_ROOT_PASSWORD"]
+    pgt._mysql_session("root", root, "create table if not exists fixture.ro_check (id int)")
+    pgt._mysql_session("root", root, "grant select, insert, delete on fixture.ro_check to 'udcp_fixture'@'%'")
+    pgt._mysql_session("udcp_fixture", pgt.MY_PASSWORD)  # warm caching_sha2 for the plaintext login below
+    owner, tid = ws()
+    cid = pgt.my(owner, tid, pgt.MY_PASSWORD, sslmode="disable")["id"]
+    sql = "select 1 as id, repeat('z', 300) as note, date '2026-02-03' as day union all select 2, 'b', null"
+    d = client.post("/api/v1/datasets", headers=h(owner, tid), json={"connection_id": cid, "name": "m", "sql": sql}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 2, job
+    rows = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=5", headers=h(owner, tid)).json()["rows"]
+    assert rows[0] == {"id": 1, "note": "z" * 300, "day": "2026-02-03"} and rows[1]["day"] is None
+
+    # the login may delete here; the read-only transaction is what stops a write hidden in a CTE
+    w = client.post("/api/v1/datasets", headers=h(owner, tid), json={
+        "connection_id": cid, "name": "w", "sql": "with t as (select 1) delete from fixture.ro_check"}).json()
+    job = drain(w["job_id"])
+    assert job["state"] == "FAILED" and job["result"]["error_code"] == "VAL.INVALID_INPUT"

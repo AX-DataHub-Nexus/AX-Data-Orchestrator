@@ -373,6 +373,12 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
           {preset.note && <p className="rounded-2xl bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">{preset.note}</p>}
           {!['http', 'webhook', 'sample'].includes(preset.kind) && <p className="rounded-2xl bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body"><EgressNote /></p>}
           <SecretFields auth={auth} label={preset.key_label} placeholder={preset.key_placeholder} value={secret} onChange={setSecret} userLabel={preset.user_label} userHint={preset.hints?.user || undefined} />
+          {preset.signup_url && (
+            <p className="text-[14px]">
+              <a href={preset.signup_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary-text hover:underline">키 발급받기 ↗</a>
+              {preset.approval && <span className="ml-2 text-[13px] text-sub">승인: {preset.approval}</span>}
+            </p>
+          )}
           {preset.docs_url && (
             <a href={preset.docs_url} target="_blank" rel="noreferrer" className="w-fit text-[14px] font-semibold text-primary-text hover:underline">
               {preset.kind !== 'http' ? '연결 설정 안내' : '키는 어디서 받나요?'}

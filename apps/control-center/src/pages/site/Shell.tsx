@@ -3,7 +3,7 @@ import { BrandMark, Icon, Wordmark, type IconName } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
 import { btn, Chip } from '../../lib/ui'
 import { LINKS, PRODUCTS, type Service } from './data'
-import { BIZ } from './Legal'
+import { BIZ, BIZ_DRAFT } from './Legal'
 
 export type SiteProps = { signedIn: boolean; onStart: () => void; onLogin: () => void }
 
@@ -19,7 +19,7 @@ export function Link({ to, className, children, onNavigate }: { to: string; clas
 }
 
 export function SiteShell({ title, children, ...nav }: SiteProps & { title?: string; children: ReactNode }) {
-  useEffect(() => { document.title = title ? `${title} — Nexus` : 'Nexus — 모든 데이터를 하나의 플랫폼으로' }, [title])
+  useEffect(() => { document.title = title ? `${title} — Nexus` : 'Nexus — 원하는 데이터를 말하면, 키 하나로 연결' }, [title])
   // Scroll reveal: mark blocks as they enter; until JS runs, everything is simply visible.
   useEffect(() => {
     const root = document.documentElement
@@ -117,7 +117,7 @@ function ProductLinks({ onNavigate }: { onNavigate?: () => void }) {
           <Link to={p.to} onNavigate={onNavigate} className="flex items-start gap-3.5 rounded-xl p-3 transition-colors hover:bg-grey-50 aria-[current=page]:bg-grey-50">
             <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${p.live ? 'bg-primary text-white' : 'bg-primary-weak text-primary'}`}><Icon name={p.icon} className="size-5" /></span>
             <span>
-              <span className="flex items-center gap-2 text-[15px] font-semibold text-ink">{p.title}{!p.live && <span className="text-[12px] font-semibold text-sub">곧 열려요</span>}</span>
+              <span className="flex items-center gap-2 text-[15px] font-semibold text-ink">{p.title}{!p.live && <span className="text-[13px] font-semibold text-sub">곧 열려요</span>}</span>
               <span className="mt-0.5 block text-[14px] text-sub">{p.desc}</span>
             </span>
           </Link>
@@ -134,12 +134,12 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
       <div className="mx-auto grid max-w-[1200px] gap-12 px-6 pb-12 pt-16 md:grid-cols-[1.6fr_1fr_1fr_1fr] md:gap-8">
         <div>
           <Link to="/" className="inline-block"><Wordmark className="h-8 w-auto" /></Link>
-          <p className="mt-4 max-w-[17rem] text-[15px] leading-[1.7] text-sub">어디에 있든 모든 데이터를 하나의 플랫폼으로 모으고, 원하는 모양으로 가공해요.</p>
+          <p className="mt-4 max-w-[17rem] text-[15px] leading-[1.7] text-sub">원하는 데이터를 말하면 어디서 받는지 찾아 연결하고, 믿을 수 있는 데이터셋으로 만들어요.</p>
         </div>
         <nav aria-label="서비스">
           <p className="text-[14px] font-semibold text-ink">서비스</p>
           <ul className="mt-4 grid gap-3">
-            {PRODUCTS.map((p) => <li key={p.to}><Link to={p.to} className={col}>{p.title}</Link>{!p.live && <span className="ml-2 text-[12px] font-semibold text-sub">곧 열려요</span>}</li>)}
+            {PRODUCTS.map((p) => <li key={p.to}><Link to={p.to} className={col}>{p.title}</Link>{!p.live && <span className="ml-2 text-[13px] font-semibold text-sub">곧 열려요</span>}</li>)}
           </ul>
         </nav>
         <nav aria-label="알아보기">
@@ -163,7 +163,7 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
           <Link to="/refund" className="hover:text-ink">환불 정책</Link>
           <Link to="/status" className="hover:text-ink">서비스 상태</Link>
         </nav>
-        <p className="break-words">{BIZ.name} · 대표 {BIZ.ceo} · 사업자등록번호 {BIZ.reg} · 통신판매업 {BIZ.mailOrder} · {BIZ.address} · {BIZ.email}</p>
+        <p className="break-words">{BIZ_DRAFT ? '사업자 정보는 준비 중이에요.' : `${BIZ.name} · 대표 ${BIZ.ceo} · 사업자등록번호 ${BIZ.reg} · 통신판매업 ${BIZ.mailOrder} · ${BIZ.address} · ${BIZ.email}`}</p>
       </div>
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-6 py-6 text-[13px] text-sub">
         <span>© 2026 Nexus</span>
@@ -194,7 +194,7 @@ export function PageHero({ title, lead, live = true, visual, onStart, signedIn }
           <figure data-reveal style={{ '--i': 3 } as CSSProperties} className="window rounded-[28px] bg-white p-2 ring-1 ring-grey-200/80">
             <figcaption className="flex items-center gap-1.5 px-4 pb-2.5 pt-2">
               <span className="size-2.5 rounded-full bg-grey-200" /><span className="size-2.5 rounded-full bg-grey-200" /><span className="size-2.5 rounded-full bg-grey-200" />
-              <span className="ml-auto text-[12px] font-medium text-sub">예시 화면</span>
+              <span className="ml-auto text-[13px] font-medium text-sub">예시 화면</span>
             </figcaption>
             <div className="canvas-dots rounded-[22px] bg-grey-50 px-5 py-8 md:px-12 md:py-12"><div className="mx-auto max-w-[520px]">{visual}</div></div>
           </figure>
@@ -247,13 +247,13 @@ export function Steps({ title, items }: { title: ReactNode; items: string[][] })
   )
 }
 
-export function ServiceTile({ s: [name, how, icon] }: { s: Service }) {
+export function ServiceTile({ s: [name, how, icon, beta] }: { s: Service }) {
   return (
     <li className="flex h-16 shrink-0 items-center gap-3 rounded-2xl bg-white pl-3 pr-5 ring-1 ring-grey-200">
       {icon === 'code'
         ? <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-weak text-primary"><Icon name={icon} className="size-5" /></span>
         : <BrandMark name={name} />}
-      <span className="min-w-0 leading-tight"><span className="block truncate text-[15px] font-semibold text-ink">{name}</span><span className="text-[13px] text-sub">{how}</span></span>
+      <span className="min-w-0 leading-tight"><span className="flex items-center gap-2 text-[15px] font-semibold text-ink"><span className="truncate">{name}</span>{beta && <Chip>베타</Chip>}</span><span className="text-[13px] text-sub">{how}</span></span>
     </li>
   )
 }

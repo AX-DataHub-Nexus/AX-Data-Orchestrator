@@ -16,6 +16,7 @@ import os
 import signal
 import socket
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Callable
@@ -336,6 +337,7 @@ def main() -> None:
     def sweeper() -> None:  # own thread: a long job must not hold back lease recovery or key expiry
         while True:
             sweep()
+            metrics.beat["t"] = time.time()
             if stopping.wait(SWEEP_EVERY):
                 return
     threading.Thread(target=sweeper, daemon=True).start()

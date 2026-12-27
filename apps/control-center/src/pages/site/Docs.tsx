@@ -224,8 +224,7 @@ export function Docs(p: SiteProps & { path: string }) {
         <DocNav path={p.path} docs={docs} active={active} />
         <article className="min-w-0 max-w-[760px]">
           <header className="mb-10">
-            <p className="text-[14px] font-semibold text-primary-text">연결 가이드</p>
-            <h1 className="mt-1 text-[32px] font-bold tracking-tight md:text-[40px]">{sec.title}</h1>
+            <h1 className="text-[32px] font-bold tracking-tight md:text-[40px]">{sec.title}</h1>
             <p className="mt-3 text-[16px] leading-relaxed text-sub">{sec.sub}</p>
           </header>
           {docs.map((d) => (

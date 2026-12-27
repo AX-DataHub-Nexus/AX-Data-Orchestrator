@@ -14,17 +14,33 @@
 
 한계: 서버가 한 대라 서버가 멈추면 서비스 전체가 멈춘다. 백업 RPO는 24시간이다(ADR-0012 §4).
 
+## 0b. 사용자가 직접 할 일 (계정·결제·법적 정보: 에이전트가 대신하지 않는다)
+| 무엇 | 비용 | 메모 |
+|---|---|---|
+| Oracle Cloud 가입(카드 인증), 서울 홈 리전, A1 VM 생성·고정 IP | 무료 | 홈 리전은 바꿀 수 없다 |
+| 도메인 구입 + Cloudflare DNS(`<도메인>`, `auth.<도메인>` A 레코드) | 연 약 $10(.com) | 임시로 `<IP>.nip.io`도 가능(인증서 발급 한도 공유 주의) |
+| Google OAuth 클라이언트(웹), 승인된 리디렉션 URI `https://auth.<도메인>/realms/udcp/broker/google/endpoint` | 무료 | `GOOGLE_CLIENT_ID/SECRET` |
+| 메일 릴레이(예: Brevo 무료), SPF·DKIM DNS 레코드 | 무료(일 300통) | `SMTP_*`, `GF_SMTP_*` |
+| 외부 백업 저장소(예: Cloudflare R2 무료 10GB), 백업 전용 키, 버전 관리 | 무료 | `BACKUP_S3_*`(운영에서 필수) |
+| Gemini API 키 | 무료 등급 | 무료 등급은 입력을 Google 제품 개선에 쓴다: 처리방침에 적거나 유료 등급 사용 |
+| 외부 상태 감시(예: UptimeRobot)로 `https://<도메인>/api/v1/health` | 무료 | 서버 자체가 죽으면 Grafana 알림도 못 보낸다 |
+| 사업자 정보(상호·대표자·사업자번호·주소·연락처), 개인정보 보호책임자, 국외 이전 항목(Oracle·Cloudflare·Brevo·Google) | — | `Legal.tsx`의 BIZ 상수. 비어 있으면 '준비 중'으로 나온다 |
+| 유료 충전을 열 때: 통신판매업 신고, Toss 라이브 키, 환불 정책 | — | 그 전에는 충전을 끄거나 테스트 키로 둔다 |
+| 배포 승인(AGENTS.md 규칙 3) | — | 운영 DB 마이그레이션 포함 |
+
 ## 1. 서버 준비 (처음 한 번)
-1. VM을 만든다(예: Oracle Cloud Always Free, Ampere A1 4 OCPU/24GB). 고정 공인 IP를 붙인다. 이 IP가 고객 방화벽에 넣을 출구 IP다(`.env`의 `EGRESS_IPS`).
+1. VM을 만든다(예: Oracle Cloud Always Free, Ampere A1 2 OCPU/12GB(2026년 무료 한도)). compose 메모리 한도 합계는 약 9GiB다(core+observability+prod). 고정 공인 IP를 붙인다. 이 IP가 고객 방화벽에 넣을 출구 IP다(`.env`의 `EGRESS_IPS`).
 2. 방화벽은 22(운영자 IP만), 80, 443만 연다.
 3. DNS에 `<도메인>`과 `auth.<도메인>` A 레코드를 이 IP로 둔다.
 4. Docker Engine과 compose 플러그인을 설치하고, 저장소를 받아 둔다.
+5. 컨테이너 로그가 디스크를 채우지 않게 `/etc/docker/daemon.json`에 `{"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}}`를 넣고 Docker를 재시작한다. Loki 7일, Tempo 7일, Prometheus 15일 보존은 compose에 들어 있다.
 
 ## 2. 설정 (.env)
 `make env`로 만든 뒤 운영 값으로 바꾼다. `.env`는 커밋하지 않고 서버 밖에 암호화한 사본을 둔다.
-- `APP_ENV=production`은 compose가 넣는다. 운영에서는 `UDCP_VAULT_KEYS_*`를 두지 않는다(있으면 API가 시작을 거부한다).
+- 컨테이너에는 compose가 `APP_ENV=production`을 넣는다. 서버의 `.env`에도 `APP_ENV=production`을 둔다(`make backup`·`restore-check`·`keycloak-sync`가 이 값으로 운영 규칙을 켠다). 운영에서는 `UDCP_VAULT_KEYS_*`를 두지 않는다(있으면 API가 시작을 거부한다).
 - `UDCP_PUBLIC_HOST=<도메인>`, `ACME_EMAIL=<인증서 알림 받을 주소>`
 - `UDCP_TRANSIT_TOKEN`, `UDCP_TRANSIT_KEY=udcp-kek`: 4단계에서 만든다.
+- `keycloak-sync`용: `CONSOLE_URL=https://<도메인>`, `BFF_BACKCHANNEL_URL=http://api:8000/api/v1/auth/backchannel-logout`(빠지면 redirect URI가 127.0.0.1로 잡힌다)
 - `KEYCLOAK_BFF_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, `TOSS_CLIENT_KEY`, `TOSS_SECRET_KEY`
 - 메일: `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM`(초대 메일), `GF_SMTP_HOST`, `GF_SMTP_USER`, `GF_SMTP_PASSWORD`, `GF_SMTP_FROM_ADDRESS`(알림 메일), `UDCP_ALERT_EMAIL`
 - 백업: `BACKUP_KEY`(서버 밖에도 보관), 두 번째 저장소 `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY`
@@ -52,9 +68,9 @@ P
   bao token revoke -self    # 루트 토큰은 초기화 뒤 폐기. 필요하면 unseal 키로 다시 만든다(generate-root)
   exit
 ```
-- API·워커의 토큰은 이 Transit 키의 암호화·복호화·rewrap만 할 수 있다. 주기 토큰이라 한 달 안에 갱신해야 한다(`bao token renew`).
+- API·워커의 토큰은 이 Transit 키의 암호화·복호화·rewrap만 할 수 있다. 주기 토큰(768h)이라 워커가 한 시간마다 `renew-self`로 갱신한다(기본 정책에 포함). 갱신이 실패하거나 OpenBao가 봉인되면 `udcp_transit_ok` 알림이 온다.
 - unseal 키와 루트 토큰은 서버와 저장소에 두지 않는다. 운영자 두 명이 나눠 보관한다.
-- 서버가 재시작되면 unseal 전까지 비밀을 쓰는 작업은 실패한다(fail closed). 알림은 API 오류율 규칙으로 온다.
+- 서버가 재시작되면 unseal 전까지 비밀을 쓰는 작업은 실패한다(fail closed). 알림은 'KMS 봉인' 규칙으로 5분 안에 온다.
 
 ## 5. 마이그레이션, Keycloak 정책, 앱
 ```sh
@@ -71,8 +87,9 @@ curl -fsS https://<도메인>/api/v1/health
 ## 6. 백업, 복구 리허설, 알림
 crontab(서버의 운영 계정):
 ```
-15 3 * * *  cd /srv/udcp && make backup         >> /var/log/udcp-backup.log 2>&1
-40 4 1 * *  cd /srv/udcp && make restore-check  >> /var/log/udcp-backup.log 2>&1
+P="docker compose -f infrastructure/docker/compose.yaml -f infrastructure/docker/compose.prod.yaml --env-file .env"
+15 3 * * *  cd /srv/udcp && make backup        COMPOSE="$P" >> /var/log/udcp-backup.log 2>&1
+40 4 1 * *  cd /srv/udcp && make restore-check COMPOSE="$P" >> /var/log/udcp-backup.log 2>&1
 ```
 - 백업은 Postgres(플랫폼 DB, Keycloak DB)를 `pg_dump`로 받아 AES-256-GCM으로 암호화한 뒤 같은 서버 S3와 외부 S3 두 곳에 올린다. 14개를 남긴다.
 - 복구 리허설은 최신 백업을 빈 DB에 복원해 마이그레이션 버전과 표 목록을 운영 DB와 비교하고, 끝나면 그 DB를 지운다.
@@ -80,6 +97,7 @@ crontab(서버의 운영 계정):
 - Grafana는 `ssh -L 3000:127.0.0.1:${GRAFANA_PORT} <서버>`로 연다.
 - 알림 메일 릴레이: `GF_SMTP_HOST`, `GF_SMTP_USER`, `GF_SMTP_PASSWORD`, `GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS`.
 - 백업 자격 증명: 외부 S3는 버전 관리(또는 object lock)를 켜고, 백업 전용 키를 쓴다. 같은 서버 S3는 앱과 같은 키라서 앱이 털리면 지워질 수 있다. 그래서 외부 사본이 진짜 백업이다.
+- `COMPOSE`에 `compose.prod.yaml`이 빠지면 OpenBao를 못 찾는다. 운영(`APP_ENV=production`)에서는 이것과 외부 S3 미설정을 백업 실패로 처리한다(성공 표시를 남기지 않으니 '백업 26시간 초과' 알림이 온다).
 - OpenBao 데이터(`baodata`)도 같은 백업에 들어간다(`bao/…tar.enc`). 이 데이터는 unseal 키로 봉인돼 있어, 복구하려면 운영자가 가진 unseal 키가 꼭 있어야 한다.
 - 복구 리허설은 복원한 DB에서 저장된 연결 키 하나를 실제로 열어 본다. KEK와 백업이 서로 맞는지 확인하는 단계다.
 
@@ -91,6 +109,11 @@ crontab(서버의 운영 계정):
 
 ## 8. 업데이트와 되돌리기
 ```sh
-git pull && UDCP_VERSION=$(git rev-parse --short HEAD) $C --profile prod up -d --build
+git pull && export UDCP_VERSION=$(git rev-parse --short HEAD)
+$C --profile prod build
+make backup COMPOSE="$C"                                 # 마이그레이션 전에 되돌릴 지점을 만든다
+set -a; . ./.env; set +a
+$C --profile prod run --rm -e PG_MIGRATOR_PASSWORD worker alembic upgrade head   # 새 마이그레이션이 없으면 그대로 끝난다
+$C --profile prod up -d
 # 되돌리기: 이전 커밋으로 돌아가 같은 명령. 마이그레이션이 있었다면 백업에서 복원하는 것이 기본이다
 ```

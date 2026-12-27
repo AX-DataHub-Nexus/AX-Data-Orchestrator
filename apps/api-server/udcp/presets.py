@@ -6,6 +6,8 @@ endpoint_only presets (GraphQL, Elasticsearch, MCP) take an address; their test 
 Presets hold no credentials. Endpoints and test paths follow each provider's public API docs (docs_url).
 Header names that carry credentials are fixed here, never taken from user config (S7).
 """
+from .sources import SOURCES
+
 PRESETS: dict[str, dict] = {
     "anthropic": dict(name="Anthropic", category="AI", endpoint="https://api.anthropic.com/v1", test_path="/models",
                       auth=["api_key"], key_header="x-api-key", headers={"anthropic-version": "2023-06-01"},
@@ -169,6 +171,8 @@ PRESETS |= {
                  hint="https://minio.example.com"),
 }
 
+PRESETS.update(SOURCES)  # open data directory (sources.py): same connect, vault, test and ingest path
+
 # Slack-style APIs answer 200 with ok=false; map their error names to connection results.
 SLACK_ERRORS = {"invalid_auth": "AUTH_FAILED", "not_authed": "AUTH_FAILED", "token_revoked": "AUTH_FAILED",
                 "account_inactive": "AUTH_FAILED", "missing_scope": "PERMISSION_DENIED", "ratelimited": "RATE_LIMITED"}
@@ -176,6 +180,7 @@ SLACK_ERRORS = {"invalid_auth": "AUTH_FAILED", "not_authed": "AUTH_FAILED", "tok
 
 def public(key: str, p: dict) -> dict:
     return {"key": key, **{k: p.get(k) for k in ("name", "category", "auth", "key_label", "key_placeholder", "docs_url",
-                                                 "user_label", "defaults", "hints", "note")},
+                                                 "user_label", "defaults", "hints", "note", "signup_url", "approval",
+                                                 "description")},
             "kind": p.get("kind", "http"), "custom": p["endpoint"] is None and "kind" not in p and not p.get("endpoint_only"),
             "endpoint_only": bool(p.get("endpoint_only"))}

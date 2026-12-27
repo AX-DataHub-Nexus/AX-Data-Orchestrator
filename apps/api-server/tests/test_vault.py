@@ -222,3 +222,45 @@ def test_rewrap_job_moves_stored_keys_to_the_new_kek(monkeypatch):
     finally:
         monkeypatch.setenv("UDCP_VAULT_KEYS_DEVELOPMENT", old)
         vault.keyring.cache_clear()
+
+
+def test_transit_health_renews_the_token_and_reports_a_sealed_kms(monkeypatch):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    state = {"sealed": False, "renewals": 0, "token_ok": True}
+
+    class Bao(BaseHTTPRequestHandler):  # MOCK OpenBao: renew-self and seal-status only
+        def _send(self, code, body):
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            state["renewals"] += self.headers["X-Vault-Token"] == "mock-token"
+            self._send(200 if state["token_ok"] else 403, {})
+
+        def do_GET(self):
+            self._send(200, {"sealed": state["sealed"]})
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Bao)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert vault.transit_ok() is None  # no Transit: nothing to report
+        monkeypatch.setenv("UDCP_TRANSIT_ADDR", f"http://127.0.0.1:{srv.server_address[1]}")
+        monkeypatch.setenv("UDCP_TRANSIT_TOKEN", "mock-token")
+        monkeypatch.setenv("UDCP_TRANSIT_KEY", "udcp-kek")
+        monkeypatch.setattr(vault, "_renewed", [0.0])
+        assert vault.transit_ok() == 1.0 and state["renewals"] == 1
+        assert vault.transit_ok() == 1.0 and state["renewals"] == 1  # once an hour, not every push
+        state["sealed"] = True
+        assert vault.transit_ok() == 0.0
+        state["sealed"], state["token_ok"] = False, False
+        monkeypatch.setattr(vault, "_renewed", [0.0])
+        assert vault.transit_ok() == 0.0  # a token that no longer renews alerts before it expires
+    finally:
+        srv.shutdown()

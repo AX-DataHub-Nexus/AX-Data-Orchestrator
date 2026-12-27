@@ -40,6 +40,7 @@ SECURE = CONSOLE_URL.startswith("https://")
 SID_COOKIE = "__Host-udcp_sid" if SECURE else "udcp_sid"  # __Host- needs Secure; dev runs on plain http
 LOGIN_COOKIE = "__Host-udcp_login" if SECURE else "udcp_login"
 LOGIN_TTL, REFRESH_AT, LOCK_TTL, MAX_AGE = 600, 60, 10, 36_000  # MAX_AGE: 10 h hard cap even if Keycloak misbehaves
+LOGIN_RATE = 30  # sign-in starts per client IP per 10 minutes
 NO_STORE = {"Cache-Control": "no-store"}
 _NEXT = re.compile(r"^/(?![/\\])[\x21-\x7e]*$")  # one leading slash, no scheme-relative //, no backslash or controls
 LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
@@ -189,7 +190,10 @@ def end_kc_session(kcsid: str) -> None:
 # ---- routes (public: they create or end the session) ---------------------------------------------------------------
 
 @router.get("/login")
-def login(next: str | None = None, action: str | None = None):  # noqa: A002 -- the query name the console uses
+def login(request: Request, next: str | None = None, action: str | None = None):  # noqa: A002 -- the console's name
+    # unauthenticated and it writes to Valkey: bound per client IP (Caddy's X-Forwarded-For, trusted via uvicorn)
+    if not ratelimit.take("ip", f"login:{request.client.host if request.client else '-'}", LOGIN_RATE, 600):
+        raise UdcpError("RATE.LIMITED", "too many sign-in attempts from this address")
     state, nonce, verifier, pre = (secrets.token_urlsafe(32) for _ in range(4))
     challenge = urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     _kv().set(f"bff:login:{_h(pre)}", json.dumps({"state": state, "nonce": nonce, "verifier": verifier,

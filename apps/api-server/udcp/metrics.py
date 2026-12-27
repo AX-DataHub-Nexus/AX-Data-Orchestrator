@@ -17,6 +17,7 @@ import httpx
 log = logging.getLogger("udcp.metrics")
 PUSH_EVERY = 30
 _start, _lock, _http = time.time_ns(), threading.Lock(), {"requests": 0, "errors": 0}
+beat = {"t": 0.0}  # set by the worker's sweeper after each round: a stuck sweeper stops the heartbeat
 
 
 def count(status: int) -> None:
@@ -51,7 +52,10 @@ def _cert_expiry(host: str) -> float:
 
 def worker() -> list[dict]:
     from .ratelimit import _client  # the same Valkey the API uses
-    out = [_gauge("udcp_worker_last_seen", time.time())]
+    from .vault import transit_ok
+    out = [_gauge("udcp_worker_last_seen", beat["t"])] if time.time() - beat["t"] < 120 else []
+    if (ok := transit_ok()) is not None:
+        out.append(_gauge("udcp_transit_ok", ok))
     disk = shutil.disk_usage("/")
     out.append(_gauge("udcp_disk_free_ratio", disk.free / disk.total))
     mem = dict(line.split(":", 1) for line in open("/proc/meminfo"))

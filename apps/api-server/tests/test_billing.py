@@ -159,3 +159,15 @@ def test_prices_must_be_positive():
     for bad in ("a:b=0", "a:b=-5"):  # 0 = unlimited free calls, negative = minted credits
         with pytest.raises(ValueError):
             billing._prices(bad)
+
+
+def test_free_allowance_is_also_capped_per_person(ws, monkeypatch):
+    import uuid
+    u, tid = ws
+    monkeypatch.setattr(billing, "FREE_PER_USER", 1)
+    actor = "zz-" + uuid.uuid4().hex  # the per-person counter is keyed by the caller, across workspaces
+    assert billing.use_ai(tid, actor, "m:x", True, 5) == "free"
+    with pytest.raises(UdcpError) as e:  # the workspace still has allowance; this person does not: credits instead
+        billing.use_ai(tid, actor, "m:x", True, 5)
+    assert e.value.code == "BILLING.CREDITS_REQUIRED"
+    assert billing.use_ai(tid, "zz-" + uuid.uuid4().hex, "m:x", True, 5) == "free"  # a teammate is not affected

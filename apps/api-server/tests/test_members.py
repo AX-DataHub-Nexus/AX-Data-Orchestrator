@@ -174,3 +174,31 @@ def test_pruned_audit_keeps_a_verifiable_chain(user, monkeypatch):
     client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune2@example.com", "role": "viewer"})
     r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
     assert r["events"][0]["seq"] == 3 and r["chain_intact"] is True  # continues after the anchor (seq 1-2 pruned)
+
+
+def test_invitations_are_capped_per_day_and_while_open(user, monkeypatch):
+    import udcp.members as members
+    owner = user()
+    tid = workspace(owner)
+    monkeypatch.setattr(members, "MAX_PENDING_INVITES", 1)
+    invite(owner, tid, f"zz-cap-{uuid.uuid4().hex[:6]}@example.com", "viewer")
+    r = client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-cap2@example.com", "role": "viewer"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.QUOTA_EXCEEDED"
+    monkeypatch.setattr(members, "INVITES_PER_DAY", 1)  # this workspace already sent one today
+    r = client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-cap3@example.com", "role": "viewer"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+
+
+def test_parallel_creates_cannot_pass_the_workspace_cap(user, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import udcp.tenants as tenants
+    owner = user()
+    monkeypatch.setattr(tenants, "MAX_OWNED_TENANTS", 1)
+    hdr = h(owner)
+    def make(_):
+        return client.post("/api/v1/tenants", headers=hdr,
+                           json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "팀"}).status_code
+    with ThreadPoolExecutor(5) as pool:
+        codes = sorted(pool.map(make, range(5)))
+    assert codes == [201, 403, 403, 403, 403]

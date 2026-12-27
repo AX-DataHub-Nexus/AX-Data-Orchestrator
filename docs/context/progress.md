@@ -790,3 +790,24 @@
   - 확인: make test 364 PASS(1 SKIPPED, 픽스처 기동 상태), make e2e 7 PASS(대화상자 안 Select가 화면 안에 열림·Esc는 목록만 닫음·데이터셋 삭제 포함), ruff·lint-imports·tsc 통과, make types 재생성.
   - 보류(리포트 표 참고): 파일 분리·ENGINES·outbound.py, 비밀 로딩 공통화, 공용 Tabs(화살표 키·aria), 연결 행 펼침 모션, 콘솔 페이지 설정 입력, STAGING→STANDARD·계보·DLQ·증분·pipeline.run. 고아 S3 객체 정리 sweep 없음(삭제 실패 시 경고 로그만).
 - (43) 2026-12-27: 사용자 승인으로 실행 — (1) df00d41 커밋·푸시. (2) Postgres 볼륨 재생성: compose에 POSTGRES_INITDB_ARGS=--data-checksums(initdb 때만 적용), udcp_pgdata 삭제 → make up·db-roles·migrate(0023)·keycloak-sync. `show data_checksums` = on, make verify 26 PASS·FAIL 0. Keycloak DB도 같은 볼륨이라 로컬 realm 사용자는 초기화됨(정책은 keycloak-sync로 복구, Google 로그인은 처음 로그인 때 다시 생김). 손으로 만들었던 mart.demo_sales가 저장소에 없어 E2E가 깨질 상황 → infrastructure/postgres/init/02-demo-data.sql(합성 60행, udcp_owner 소유라 udcp_reader SELECT)로 추가하고 현재 볼륨에 적용. (3) 쓰지 않는 udcp_ollamadata 볼륨 삭제(사용 컨테이너·compose 없음 확인). 새 DB에서 make test 364 PASS(1 SKIPPED), make e2e 7 PASS. 운영 compose(compose.prod.yaml)에는 checksum 플래그를 넣지 않음 — 운영 DB는 initdb 시점이 지나 효과가 없고 변경은 별도 승인 대상.
+- (44) 2026-12-27: 3단계 잔여 + 공개 데이터 디렉터리(사용자 요청: "key 발급만 사용자에게 요청하고 그 값을 받아서 최적의 데이터를 만들어서 제공").
+  - 실행 이력·취소: GET /datasets/{id}/runs(최근 20), POST /datasets/{id}/runs/{jid}/cancel(편집자, QUEUED·RETRYING만, 상태 기계 transition → CANCELLED, 감사 dataset.run_cancelled). RUNNING 취소는 없음(워커 펜싱 필요). DLQ는 실패 실행 목록 + 새로고침으로 대신(격리 큐 없음).
+  - 스키마 드리프트: profile.drift — 직전 버전 대비 없어진 열·형식 바뀐 열(warn), 새 열(info), 제안 패널에 표시. 메일 알림 없음.
+  - MySQL 적재·질의: browse.readonly_query가 MySQL 계열도(SSCursor, max_execution_time 5초, START TRANSACTION READ ONLY, 바이트 상한). 비서 query_connection도 MySQL로 넓어짐. TableView는 백틱 인용·MySQL 가져오기. 파이프라인 표 소스도 MySQL 인용.
+  - 보안 리뷰 반영(MySQL): 파일(outfile·dumpfile·load_file)·힌트(/*+, max_execution_time)·sleep·benchmark·get_lock·for update/share·processlist 거부(주석 제거 후에도 검사), 오류 시에도 연결 강제 종료(남은 행을 읽지 않음). 키워드 거부는 임시 방편이며 읽기 전용 계정이 진짜 경계.
+  - 공개 데이터 디렉터리: udcp/sources.py(15개, 프리셋으로 합침), 비서 도구 find_sources·propose_connection, 대화 속 연결 카드(발급 링크·승인 소요·키 입력 → POST /connections → 시험 → 성공 시 이어서 진행 메시지). 키 위치 key_query·key_in_path(경로 세그먼트의 {key} 한 번만), 200 오류 문서 error_markers, records_path 숫자 인덱스·단일 객체. 응답 본문에 되돌아온 키는 저장 전에 [REDACTED]. 리서치 에이전트 3개(국내 공공·국내 포털·해외)가 공식 문서로 조사, 결과와 뺀 이유는 12 §3a·sources.py 머리.
+  - 실제 호출(egress 경유): World Bank 78행, Frankfurter 1,080행, BLS 120행, UN Comtrade 224행, ECOS·식품안전나라(공식 sample 키, 5행). 나머지 8개는 SKIPPED(사용자 키 필요).
+  - P2(프론트 에이전트): 공용 Tabs(lib/tabs.tsx, WAI-ARIA, 화살표·Home·End), Data·Billing·FAQ 적용, "API에서 데이터셋 만들기" 폼(페이지 처리 입력 포함).
+  - 보안 리뷰 반영(디렉터리): MEDIUM 되돌아온 키 저장 → 본문 가림 + 경로 세그먼트만, MEDIUM 모델이 고른 이름이 사용자 메시지로 자동 전송 → 고정된 소스 이름만, LOW find_sources 결과를 untrusted로 감쌈, 짧은 오류 표지를 "CODE":"…" 형태로 좁힘. 미반영: 소스별 성공 확인(목록에 없는 200 오류는 CONNECTED로 보일 수 있음).
+
+## (45) 2026-12-27 출시 준비 점검 후속: 남용 방지·운영·정확성·콘솔·데드코드
+- 검수: 리뷰어 8명 + 아키텍트 → 계획자·비판자 토론(판정: 공개 출시 전, 초대형 클로즈드 베타는 가능). 비판자가 새로 찾은 N1(운영 KEK 미백업)·N2(복구 리허설이 운영 키를 못 엶) 반영.
+- 테스트 멈춤 원인: Postgres 결과를 20MB 한도로 중단할 때 스트림을 닫지 않아 연결 종료 rollback이 무한 대기 → browse.run이 stream을 닫음.
+- 남용 방지: Caddy 본문 2MB, /auth/login IP당 10분 30회(RATE.LIMITED), 초대 워크스페이스당 하루 20건·대기 50건, 무료 AI 사용자당 30일 60회·서비스 하루 2000회(Valkey, shortcut 주석), 워크스페이스 생성은 사용자별 advisory lock으로 경쟁 상태에서도 상한 유지.
+- 운영: backup.py 운영에서 OpenBao 없음·외부 S3 미설정은 실패, 복구 리허설의 키 열기는 워커 컨테이너에서. 워커가 Transit 토큰 renew-self(1시간) + udcp_transit_ok 지표·알림(봉인 포함). 워커 신호는 sweeper가 돈 뒤에만. Loki·Tempo 7일 보존(고정 이미지로 기동 확인), 관측 스택 메모리 한도(합계 약 9GiB), 운영에서 Mailpit 제외(!override)·데모 시드 제외, KC_DB_POOL_MAX_SIZE=20, 웹 빌드에 VITE_OIDC_AUTHORITY 필수, keycloak-sync가 개발 외 환경에서 udcp-dev-tests 삭제(운영 실행은 미검증), deploy.md에 마이그레이션 단계·cron COMPOSE·로그 회전·사용자 할 일 표, ADR-0012에 12GB 현실 반영, .env.example 운영 키 목록.
+- 정확성: 웹훅은 연결 행 잠금 후 insert(교착 제거), AI 제공자 장애 시 무료 횟수·크레딧 환불(ledger 'refund').
+- 콘솔: 세션 문구(HttpOnly 쿠키), 워크스페이스 전환 시 화면 재생성, EgressNote 오류 처리, 200 비JSON 응답을 실패로, 다운로드 401 로그아웃 처리, 로그인 복귀 시 쿼리 유지, 없는 색 토큰, index.html Excel 문구.
+- 홈페이지(디자인 에이전트): 히어로·5단계 흐름·공개 데이터 15곳·연결 43개 파생·보안·요금·FAQ, 약관·처리방침의 Pro 플랜·자동결제·Anthropic 문구 제거, 사업자 정보는 BIZ 상수(비면 '준비 중').
+- 데드코드: assistant.MODEL, dbprobe.SSLMODES, sample.PATHS, api.ts Brief·TuningResult, ui.tsx select.
+- 마스킹 정책(사용자 승인 2026-12-27): 비서의 query_connection 결과는 문자열을 항상 가림(별칭·union all로 범주처럼 꾸미는 우회 차단). 숫자·불린·날짜는 통과, 저장된 데이터셋 미리보기는 범주 예외 유지.
+- 남음(계정은 마지막에): 사업자·법적 정보, 도메인·메일·R2·Oracle 계정, S3 객체(raw/·data/) 외부 백업, 유료 충전 재조정(PENDING), 보존 정책(outbox·jobs·idempotency) 배치, 데이터셋 바이트 할당량, 버튼 중복 클릭 방지·확인 창.

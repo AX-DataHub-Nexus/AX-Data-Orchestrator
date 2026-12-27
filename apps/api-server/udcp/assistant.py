@@ -18,6 +18,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -40,7 +41,6 @@ from .redact import redact
 
 router = APIRouter(prefix="/api/v1")
 log = logging.getLogger("udcp.assistant")
-MODEL = os.environ.get("UDCP_AI_MODEL", "claude-opus-5-5")
 # Every workspace gets billing.FREE_MESSAGES calls a month on this model, on the operator's key; after that, and for the
 # other models in billing.PRICES, calls spend credits. A workspace's own key reaches any model at no credit cost.
 FREE_MODEL = os.environ.get("UDCP_AI_FREE_MODEL", "gemini:gemini-3.5-flash-lite")
@@ -73,8 +73,8 @@ SYSTEM = """당신은 Nexus의 데이터 비서입니다. 사용자가 원하는
 일하는 순서:
 1. 니즈 파악: 무엇을 왜 알고 싶은지, 어떤 열(필드)이 필요한지, 기간과 범위를 짧게 물어 정리합니다.
 2. 분석: 이미 연결된 데이터(list_connections, list_datasets)로 해결되는지 먼저 봅니다. DB 연결이면 get_catalog로 표와 열을 보고, query_connection으로 읽기 전용 SELECT를 실행해 실제 값으로 확인합니다. 집계(count, sum, group by)를 우선하고 LIMIT을 붙입니다.
-3. 리서치: 부족하면 공개 API의 OpenAPI 문서를 research_openapi로 읽고, 필요한 열을 주는 엔드포인트를 고릅니다.
-4. 파이프라인: 니즈는 propose_brief로, 데이터 가져오기는 propose_dataset으로 제안합니다. 연결된 DB에 표·뷰·인덱스를 만들거나 행을 추가·수정·삭제해야 하면 propose_sql로 한 문장씩 제안합니다. 제안은 사용자가 승인해야 실행됩니다.
+3. 리서치: 부족하면 find_sources로 공개 데이터 디렉터리에서 그 데이터를 주는 기관과 API를 찾습니다. 이미 연결이 있으면 그 연결을 쓰고, 없으면 propose_connection으로 연결을 제안합니다. 사용자에게 요청하는 것은 키 발급뿐이며, 발급 페이지와 승인 소요를 함께 알려 줍니다. 디렉터리에 없으면 공식 OpenAPI 문서를 research_openapi로 읽습니다.
+4. 파이프라인: 니즈는 propose_brief로, 데이터 가져오기는 propose_dataset으로 제안합니다. 디렉터리 소스는 samples의 path·records_path·page_param을 출발점으로 쓰고, 필요한 조건(기간, 지역 코드 등)만 바꿉니다. 키가 경로에 들어가는 API는 path에 {key}를 그대로 둡니다. 연결된 DB에 표·뷰·인덱스를 만들거나 행을 추가·수정·삭제해야 하면 propose_sql로 한 문장씩 제안합니다. 제안은 사용자가 승인해야 실행됩니다.
 5. 제공: 데이터셋이 준비되면 get_dataset으로 결과와 품질을 확인해 알려 줍니다.
 6. 방향 제안: get_dataset의 suggestions와 니즈 대비 빠진 열을 근거로 더 나은 방향을 제안합니다.
 
@@ -93,6 +93,14 @@ TOOLS = [
      "description": "공개 API의 OpenAPI(JSON/YAML) 문서 URL을 읽어 GET 엔드포인트, 응답 열, 인증 방식, 페이지 처리, 연결 초안을 돌려준다. wanted_fields를 주면 엔드포인트를 커버리지 순으로 정렬한다.",
      "input_schema": {**_obj, "properties": {"url": {"type": "string"}, "wanted_fields": {"type": "array", "items": {"type": "string"}}},
                       "required": ["url", "wanted_fields"]}, "strict": True},
+    {"name": "find_sources",
+     "description": "공개 데이터 디렉터리에서 주제에 맞는 공개 API를 찾는다. 각 항목: preset, 이름, 설명, 키 필요 여부, 발급 페이지, 승인 소요, 요청 예시(samples: path, records_path, page_param), 이 워크스페이스에 이미 있는 연결(connections). query는 한국어나 영어 주제어.",
+     "input_schema": {**_obj, "properties": {"query": {"type": "string"}}, "required": ["query"]}, "strict": True},
+    {"name": "propose_connection",
+     "description": "find_sources로 고른 공개 API(preset)에 연결하자고 제안한다. 화면에 키 발급 페이지 링크와 키 입력란이 뜨고, 사용자가 키를 넣으면 연결이 만들어지고 시험된다. why는 이 소스가 필요한 이유 한 줄. 이미 연결이 있으면 제안하지 말고 그 연결을 쓴다.",
+     "input_schema": {**_obj, "properties": {"preset": {"type": "string"}, "name": {"type": "string"},
+                                              "why": {"type": "string"}},
+                      "required": ["preset", "name", "why"]}, "strict": True},
     {"name": "list_datasets", "description": "이 워크스페이스의 데이터셋 목록과 최근 적재 상태.",
      "input_schema": {**_obj, "properties": {}, "required": []}},
     {"name": "get_dataset", "description": "데이터셋 한 개의 열 정보, 품질 프로필, 개선 제안, 표본 행(개인정보 열은 가림).",
@@ -100,7 +108,7 @@ TOOLS = [
     {"name": "get_catalog", "description": "DB 연결 한 개의 스키마, 표, 열 이름과 형식, 외래 키, 추정 용도. 마지막으로 읽은 목록이며 값은 포함되지 않는다.",
      "input_schema": {**_obj, "properties": {"connection_id": {"type": "string"}}, "required": ["connection_id"]}, "strict": True},
     {"name": "query_connection",
-     "description": "PostgreSQL 계열 연결에 읽기 전용 SQL 한 문장(select, with, explain, show)을 실행한다. 5초 제한, 최대 100행. 개인정보로 보이는 열과 적은 행의 문자열 값은 가려진다. 쓰기와 여러 문장은 거부된다.",
+     "description": "PostgreSQL·MySQL 계열 연결에 읽기 전용 SQL 한 문장(select, with, explain, show)을 실행한다. 5초 제한, 최대 100행. 개인정보로 보이는 열과 적은 행의 문자열 값은 가려진다. 쓰기와 여러 문장은 거부된다.",
      "input_schema": {**_obj, "properties": {"connection_id": {"type": "string"}, "sql": {"type": "string"}},
                       "required": ["connection_id", "sql"]}, "strict": True},
     {"name": "propose_brief", "description": "니즈 명세(제목, 목표, 필요한 열)를 저장하자고 제안한다. 사용자가 승인해야 저장된다.",
@@ -129,21 +137,21 @@ def _untrusted(payload) -> str:
     return "<external_data>\n" + body + "\n</external_data>"
 
 
-def _safe_columns(fields: list[dict], row_count: int) -> set[str]:
+def _safe_columns(fields: list[dict], row_count: int, categories: bool = True) -> set[str]:
     """Columns whose values may go to the AI provider: numbers, booleans, dates and low-cardinality categories.
     Everything else (names, addresses, free text, ids, anything the PII heuristic misses) is masked by default."""
     safe = set()
     for f in fields:
         if f.get("pii"):
             continue
-        category = not f.get("distinct_capped") and f.get("distinct", 10**9) <= min(20, max(1, row_count // 2))
+        category = categories and not f.get("distinct_capped") and f.get("distinct", 10**9) <= min(20, max(1, row_count // 2))
         if f.get("type") in ("integer", "number", "boolean") or f.get("format") == "date" or category:
             safe.add(f["name"])
     return safe
 
 
-def _mask(rows: list[dict], fields: list[dict], row_count: int | None = None) -> list[dict]:
-    safe = _safe_columns(fields, len(rows) if row_count is None else row_count)
+def _mask(rows: list[dict], fields: list[dict], row_count: int | None = None, categories: bool = True) -> list[dict]:
+    safe = _safe_columns(fields, len(rows) if row_count is None else row_count, categories)
     return [{k: (v if k in safe or v in (None, "") else "••••") for k, v in r.items()} for r in rows]
 
 
@@ -178,6 +186,32 @@ def run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict 
             result = research.fetch(url)
             wanted = [str(w) for w in args.get("wanted_fields") or []][:50]
             return _untrusted(research.rank(result, wanted) if wanted else result), False
+        if name == "find_sources":
+            from .sources import find
+            hits = find(str(args["query"])[:200])
+            if not hits:
+                return "디렉터리에 맞는 소스가 없습니다. 공식 OpenAPI 문서 URL을 알면 research_openapi로 읽고, 모르면 사용자에게 원하는 기관이나 서비스를 물어보세요.", False
+            with tenant_session(ctx.tenant_id) as s:
+                have = s.execute(text("select id, name, preset, state from platform.connections where preset = any(:p)"),
+                                 {"p": [k for k, _ in hits]}).mappings().all()
+            return _untrusted([{"preset": k, "name": p["name"], "description": p.get("description"),
+                                "needs_key": p["auth"] != ["none"], "signup_url": p.get("signup_url"),
+                                "approval": p.get("approval"), "note": p.get("note"), "samples": p.get("samples", []),
+                                "openapi_url": p.get("openapi_url"),
+                                "connections": [{"id": str(c["id"]), "name": c["name"], "state": c["state"]}
+                                                for c in have if c["preset"] == k]} for k, p in hits]), False
+        if name == "propose_connection":
+            from .sources import SOURCES
+            src = SOURCES.get(str(args["preset"]))
+            if src is None:
+                return "디렉터리에 없는 preset입니다. find_sources 결과의 preset 값을 쓰세요.", True
+            proposals.append({"id": uuid.uuid4().hex, "type": "connection", "input": {
+                "preset": str(args["preset"]), "name": str(args.get("name") or src["name"])[:100],
+                "why": str(args.get("why", ""))[:300], "source_name": src["name"], "needs_key": src["auth"] != ["none"],
+                "signup_url": src.get("signup_url"), "approval": src.get("approval"), "key_label": src.get("key_label"),
+                "note": src.get("note")}})
+            return ("제안을 기록했습니다. 사용자가 키를 발급받아 화면에 넣으면 연결이 만들어집니다. 키를 대화에 적게 하지 마세요. "
+                    "승인 소요가 '즉시'가 아니면 승인까지 기다려야 한다고 알려 주세요. 연결되기 전에는 연결된 것처럼 말하지 마세요."), False
         if name == "list_datasets":
             return _untrusted(list_datasets(ctx)), False
         if name == "get_dataset":
@@ -209,7 +243,10 @@ def run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict 
             finally:
                 del secret
             seen["queried"].append(str(cid))
-            return _untrusted({"columns": out["columns"], "rows": _mask(out["rows"], out["fields"]),
+            # The query is the model's, so it can shape a result to look like a category (aliases, union all of one
+            # name column): strings are always masked here. Numbers, booleans and dates still pass; a stored dataset's
+            # preview keeps its category exemption because its profile comes from the whole stored result.
+            return _untrusted({"columns": out["columns"], "rows": _mask(out["rows"], out["fields"], categories=False),
                                "row_count": len(out["rows"]), "truncated": out["truncated"]}), False
         if name == "propose_sql":
             from .tuning import SQL_KINDS, dangerous
@@ -347,9 +384,9 @@ def _parse(choice: str) -> tuple[str, str]:
     return pid, model
 
 
-def _gate(ctx: TenantCtx, choice: str | None) -> tuple[str, str, object]:
+def _gate(ctx: TenantCtx, choice: str | None) -> tuple[str, str, object, tuple]:
     """Who pays for one AI call, paid before it is made (billing.use_ai).
-    -> (provider, model, key owner: the tenant id for its own key, or None for the operator's key)"""
+    -> (provider, model, key owner: the tenant id for its own key or None for the operator's, payment for _refund)"""
     pid, model = _parse((choice if MODEL_CHOICE else None) or FREE_MODEL)
     full, free = f"{pid}:{model}", f"{pid}:{model}" == FREE_MODEL
     if _key(ctx.tenant_id, pid)[1] == "workspace":  # its own key: any model, no credits; spends its own AI account
@@ -368,13 +405,31 @@ def _gate(ctx: TenantCtx, choice: str | None) -> tuple[str, str, object]:
         # a free model without a price is allowance-only: no balance can cover 10**12
         owner, cost = None, billing.PRICES.get(full, 10**12 if free else 0)
     _take_budget(ctx.tenant_id)
-    billing.use_ai(ctx.tenant_id, ctx.principal.sub, full, free, cost, credits_ok=ctx.role != "viewer")
-    return pid, model, owner
+    kind = billing.use_ai(ctx.tenant_id, ctx.principal.sub, full, free, cost, credits_ok=ctx.role != "viewer")
+    return pid, model, owner, (full, kind, cost)
+
+
+REFUNDABLE = {"AI.PROVIDER_UNAVAILABLE", "AI.RATE_LIMITED"}  # the provider's failure: the call is given back
+
+
+@contextmanager
+def _refund(ctx: TenantCtx, paid: tuple):
+    try:
+        yield
+    except UdcpError as e:
+        if e.code in REFUNDABLE:
+            billing.refund_ai(ctx.tenant_id, ctx.principal.sub, *paid)
+        raise
 
 
 def complete(ctx: TenantCtx, choice: str | None, system: str, user: str) -> tuple[str, str]:
     """One plain answer without tools (pipelines' AI step). -> (text, "provider:model")"""
-    pid, model, owner = _gate(ctx, choice)
+    pid, model, owner, paid = _gate(ctx, choice)
+    with _refund(ctx, paid):
+        return _complete(pid, model, owner, ctx, system, user)
+
+
+def _complete(pid: str, model: str, owner, ctx: TenantCtx, system: str, user: str) -> tuple[str, str]:
     if pid == "anthropic":
         try:
             r = _client(owner).beta.messages.create(
@@ -409,7 +464,12 @@ def complete(ctx: TenantCtx, choice: str | None, system: str, user: str) -> tupl
 
 def chat(ctx: TenantCtx, body: ChatIn, emit=None) -> dict:
     """emit(event, data), when given, receives "status" (a tool is running) and "delta" (answer text as it comes)."""
-    pid, model, owner = _gate(ctx, body.model)
+    pid, model, owner, paid = _gate(ctx, body.model)
+    with _refund(ctx, paid):
+        return _chat(ctx, body, emit, pid, model, owner)
+
+
+def _chat(ctx: TenantCtx, body: ChatIn, emit, pid: str, model: str, owner) -> dict:
     context = ""
     if body.brief_id:
         with tenant_session(ctx.tenant_id) as s:

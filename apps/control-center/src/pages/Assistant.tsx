@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, stream, type Conversation, type ConversationDetail, type AiKey, type AiModels, type SqlResult, type Catalog, type ChatReply, type ChatTurn, type Connection, type Proposal, type Role, type Workspace } from '../lib/api'
+import { api, stream, type Conversation, type ConversationDetail, type AiKey, type AiModels, type SqlResult, type Catalog, type ChatReply, type ChatTurn, type Connection, type Proposal, type Role, type TestResult, type Workspace } from '../lib/api'
 import { BrandMark, Icon } from '../lib/icons'
-import { AI_BRAND, hint } from '../lib/labels'
+import { AI_BRAND, hint, RESULT_TEXT, STATE } from '../lib/labels'
 import { navigate } from '../lib/nav'
 import { Dialog } from '../lib/dialog'
 import { btn, Chip, Empty, ErrorBox, input } from '../lib/ui'
@@ -115,6 +115,51 @@ function ProposalCard({ p, tenant, edit }: { p: Proposal; tenant: string; edit: 
           : <span className="text-[13px] text-sub">편집자 이상만 승인할 수 있어요.</span>}
         {done && <button className="ml-2 text-[14px] font-semibold text-primary-text" onClick={() => navigate('/app/data')}>데이터셋에서 보기</button>}
       </div>
+    </div>
+  )
+}
+
+// The one thing the assistant asks of the user: a key for a public API. It goes from this field to the vault, never into the chat.
+function ConnectionCard({ p, tenant, edit, onConnected }: { p: Proposal; tenant: string; edit: boolean; onConnected: (name: string) => void }) {
+  const i = p.input as { preset: string; name: string; why: string; source_name: string; needs_key: boolean; signup_url: string | null; approval: string | null; key_label: string | null; note: string | null }
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [test, setTest] = useState<TestResult | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const connect = async () => {
+    setBusy(true); setError(null)
+    try {
+      const c = await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: i.preset, name: i.name, ...(i.needs_key ? { secret: { value: key.trim() } } : {}) }) })
+      setKey('')
+      const r = await api<TestResult>(`/connections/${c.id}/test`, { tenant, method: 'POST' })
+      setTest(r)
+      if (r.result === 'CONNECTED') onConnected(i.source_name)
+    } catch (err) { setError(err) } finally { setBusy(false) }
+  }
+  return (
+    <div className="mt-3 rounded-2xl border border-grey-200 bg-white p-4">
+      <p className="mb-1 flex flex-wrap items-center gap-2 text-[14px] font-semibold"><Chip tone="blue">연결 제안</Chip>{i.source_name}</p>
+      <p className="text-[14px] text-sub">{i.why}</p>
+      {i.note && <p className="mt-1 text-[13px] text-sub">{i.note}</p>}
+      {test ? (
+        <p className="mt-3 flex items-center gap-2 text-[14px]"><Chip tone={STATE[test.result][1]}>{STATE[test.result][0]}</Chip>{RESULT_TEXT[test.result]}</p>
+      ) : !edit ? <p className="mt-3 text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p> : (
+        <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); void connect() }}>
+          {i.needs_key && (
+            <>
+              <p className="text-[14px]">
+                {i.signup_url && <a className="font-semibold text-primary-text underline-offset-2 hover:underline" href={i.signup_url} target="_blank" rel="noopener noreferrer">1. 키 발급받기 ↗</a>}
+                {i.approval && <span className="ml-2 text-[13px] text-sub">승인: {i.approval}</span>}
+              </p>
+              <label className="block text-[14px]" htmlFor={`key-${p.id}`}>2. {i.key_label || 'API 키'} 붙여넣기</label>
+              <input id={`key-${p.id}`} className={input} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />
+            </>
+          )}
+          <button className={btn('primary', 'sm')} disabled={busy || (i.needs_key && !key.trim())}>{busy ? '연결하는 중…' : i.needs_key ? '연결하고 시험하기' : '연결하기'}</button>
+          <p className="text-[12px] text-sub">키는 암호화해 보관하고 AI에게 보이지 않아요.</p>
+        </form>
+      )}
+      <ErrorBox error={error} />
     </div>
   )
 }
@@ -278,6 +323,7 @@ export function Assistant({ tenant, role }: { tenant: string; role: Role }) {
                 <div className="min-w-0 max-w-[85%]">
                   <p className={`whitespace-pre-wrap text-[15px] leading-relaxed ${m.role === 'user' ? 'rounded-3xl bg-grey-100 px-4 py-2.5' : 'pt-1.5'}`}>{m.text}</p>
                   {m.proposals?.map((p) => p.type === 'sql' ? <SqlCard key={p.id} p={p} tenant={tenant} manager={role === 'owner' || role === 'admin'} />
+                    : p.type === 'connection' ? <ConnectionCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} onConnected={(n) => void send(`'${n}' 연결을 마쳤어요. 이어서 진행해 줘.`)} />
                     : <ProposalCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} />)}
                 </div>
               </div>

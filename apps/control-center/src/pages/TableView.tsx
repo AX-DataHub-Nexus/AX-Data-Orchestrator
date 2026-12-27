@@ -18,7 +18,8 @@ function locate(cat: Catalog, full: string) {
 
 // Plain-language meaning of a column from its name and type (a guess, labelled as such in the UI).
 const short = (t: string) => t.slice(t.lastIndexOf('.') + 1)
-const quote = (n: string) => `"${n.replaceAll('"', '""')}"`  // a Postgres identifier, as text
+// An identifier as SQL text: Postgres "x", MySQL `x` (the server re-checks the statement either way)
+const quote = (n: string, kind: string) => kind === 'mysql' ? `\`${n.replaceAll('`', '``')}\`` : `"${n.replaceAll('"', '""')}"`
 const WORDS: [RegExp, string][] = [
   [/^(e_?mail)$|email/, '이메일 주소예요.'], [/phone|mobile|tel/, '전화번호예요.'],
   [/password|passwd|pw_hash/, '비밀번호를 알아볼 수 없게 바꿔 저장한 값이에요.'],
@@ -74,13 +75,13 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
   const [impAt, setImpAt] = useState<{ full: string | null; state: 'busy' | 'done' | 'idle'; error: unknown }>({ full: null, state: 'idle', error: null })
   const imp = impAt.full === full ? impAt.state : 'idle'
   const impErr = impAt.full === full ? impAt.error : null
-  const importable = !!tenant && cat.kind === 'postgres' && (hit?.item.type === 'table' || hit?.item.type === 'view')
+  const importable = !!tenant && ['postgres', 'mysql'].includes(cat.kind) && (hit?.item.type === 'table' || hit?.item.type === 'view')
   const doImport = async () => {
     if (!hit || !tenant) return
     setImpAt({ full, state: 'busy', error: null })
     try {
       await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({
-        connection_id: cat.connection_id, name: hit.item.name.slice(0, 100), sql: `select * from ${quote(hit.group)}.${quote(hit.item.name)}` }) })
+        connection_id: cat.connection_id, name: hit.item.name.slice(0, 100), sql: `select * from ${quote(hit.group, cat.kind)}.${quote(hit.item.name, cat.kind)}` }) })
       setImpAt({ full, state: 'done', error: null })
     } catch (e) { setImpAt({ full, state: 'idle', error: e }) }
   }
@@ -220,7 +221,7 @@ function DiagnosisReport({ name, recs }: { name: string; recs: Recommendation[] 
   return createPortal(
     <article id="print-report" className="text-[11pt] leading-relaxed text-black">
       <h1 className="text-[20pt] font-bold">데이터 진단 리포트</h1>
-      <p className="mt-1 text-[10pt] text-grey-700">{name} · {new Date().toLocaleString('ko-KR')} · Nexus</p>
+      <p className="mt-1 text-[10pt] text-body">{name} · {new Date().toLocaleString('ko-KR')} · Nexus</p>
       <table className="mt-5 w-full border-collapse text-[10pt]">
         <thead><tr>{['관점', '높음', '보통', '낮음', '합계'].map((h) => <th key={h} className="border border-grey-300 px-2 py-1 text-left">{h}</th>)}</tr></thead>
         <tbody>{GROUPS.map(([cat, title]) => {
@@ -238,19 +239,19 @@ function DiagnosisReport({ name, recs }: { name: string; recs: Recommendation[] 
         const list = recs.filter((r) => r.category === cat)
         return (
           <section key={cat} className="mt-6">
-            <h2 className="text-[14pt] font-bold">{title} <span className="text-[10pt] font-normal text-grey-700">{what}</span></h2>
+            <h2 className="text-[14pt] font-bold">{title} <span className="text-[10pt] font-normal text-body">{what}</span></h2>
             {list.length === 0 ? <p className="mt-1">찾은 문제가 없어요.</p> : list.map((r) => (
               <div key={r.id} className="mt-3 break-inside-avoid border-l-2 border-grey-300 pl-3">
-                <p className="font-semibold">{r.title} <span className="font-normal text-grey-700">[{sev(r)}] {r.target}</span></p>
+                <p className="font-semibold">{r.title} <span className="font-normal text-body">[{sev(r)}] {r.target}</span></p>
                 <p>{r.detail}</p>
                 {r.sql && <p className="mt-1 break-all font-mono text-[9pt]">개선 예시: {r.sql}</p>}
-                {r.risk && <p className="text-[9pt] text-grey-700">{r.risk}</p>}
+                {r.risk && <p className="text-[9pt] text-body">{r.risk}</p>}
               </div>
             ))}
           </section>
         )
       })}
-      <p className="mt-8 text-[9pt] text-grey-700">읽기 전용으로 살펴본 결과예요. 열 이름과 통계로 추정한 항목이 있으니 적용 전에 확인해 주세요.</p>
+      <p className="mt-8 text-[9pt] text-body">읽기 전용으로 살펴본 결과예요. 열 이름과 통계로 추정한 항목이 있으니 적용 전에 확인해 주세요.</p>
     </article>, document.body)
 }
 

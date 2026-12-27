@@ -32,6 +32,7 @@ DBS = [os.environ.get("PG_DATABASE", "udcp"), "keycloak"]
 if not all(re.fullmatch(r"[a-z0-9_]+", d) for d in DBS):
     sys.exit("backup: PG_DATABASE must be [a-z0-9_]+")
 ROOT = Path(__file__).resolve().parents[1]  # compose paths in $COMPOSE are relative to the repo root
+PROD = os.environ.get("APP_ENV") == "production"  # there a missing KEK or offsite copy is a failed backup
 COMPOSE = shlex.split(os.environ.get("COMPOSE") or "docker compose -f infrastructure/docker/compose.yaml --env-file .env")
 
 
@@ -123,10 +124,14 @@ def backup() -> int:
             if r.status_code == 200:
                 for old in keys(t, "bao/")[:-KEEP]:
                     s3(t, "DELETE", old)
+    elif PROD:  # e.g. COMPOSE without compose.prod.yaml: without the KEK no stored secret could be opened again
+        failed += 1
+        print("backup: openbao: FAILED not found (pass COMPOSE with compose.prod.yaml, docs/operations/deploy.md §6)")
     else:
         print("backup: openbao: SKIPPED (not running here; development keeps the KEK in .env)")
     if len(targets()) < 2:
-        print("backup: offsite: SKIPPED (BACKUP_S3_ENDPOINT not set) — one copy only")
+        failed += PROD
+        print(f"backup: offsite: {'FAILED' if PROD else 'SKIPPED'} (BACKUP_S3_ENDPOINT not set) — one copy only")
     if not failed:
         mark("udcp:backup:last_ok")
     return 1 if failed else 0
@@ -143,6 +148,15 @@ def _open_one() -> bool:
         print("restore-check: secret: SKIPPED (no stored secret to open)")
         return True
     t, c, v, k, w, ct = row.split("|")
+    if PROD and not os.environ.get("UDCP_TRANSIT_ADDR"):  # OpenBao is reachable only inside the stack network
+        code = ("import sys; from udcp import vault; t, c, v, k, w, ct = sys.stdin.read().split('|'); "
+                "vault.unseal(vault.Sealed(k, bytes.fromhex(w), bytes.fromhex(ct)), vault.aad(t, c, int(v)))")
+        r = subprocess.run([*COMPOSE, "exec", "-T", "worker", "python", "-c", code], input=row.encode(),
+                           capture_output=True, cwd=ROOT)
+        if r.returncode:
+            return False
+        print("restore-check: secret: opened one restored key (in the worker)")
+        return True
     try:
         vault.unseal(vault.Sealed(k, bytes.fromhex(w), bytes.fromhex(ct)), vault.aad(t, c, int(v)))
     except vault.VaultError:

@@ -59,7 +59,7 @@ export function Security() {
       <Card title="로그인 방법">
         <div className="grid gap-3 text-[15px]">
           <p className="flex items-start gap-2"><Icon name="shield" className="mt-0.5 size-4 shrink-0 text-primary" /><span className="min-w-0">구글 계정으로만 로그인해요. 비밀번호와 2단계 인증은 구글 계정 설정에서 관리해요.</span></p>
-          <p className="flex items-start gap-2"><Icon name="lock" className="mt-0.5 size-4 shrink-0 text-primary" /><span className="min-w-0">로그인 정보는 브라우저 메모리에만 두고, 창을 닫으면 사라져요.</span></p>
+          <p className="flex items-start gap-2"><Icon name="lock" className="mt-0.5 size-4 shrink-0 text-primary" /><span className="min-w-0">로그인 상태는 스크립트가 읽을 수 없는 보안 쿠키(HttpOnly)로만 유지되고, 30분 동안 쓰지 않거나 10시간이 지나면 끝나요.</span></p>
           <div className="flex flex-wrap gap-2 pt-1">
             <a className={btn('grey', 'sm')} href="https://myaccount.google.com/security" target="_blank" rel="noreferrer">구글 보안 설정</a>
             <a className={btn('grey', 'sm')} href={accountUrl} target="_blank" rel="noreferrer">계정 상세 설정</a>

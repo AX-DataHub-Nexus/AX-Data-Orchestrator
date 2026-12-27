@@ -8,12 +8,13 @@
   guard the agent uses (browse.readonly_query: read-only session, one statement, 5 s timeout), up to DB_ROWS rows.
 """
 import csv
+from collections.abc import Sequence
 import hashlib
 import io
 import json
 import logging
 import uuid
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -28,6 +29,7 @@ from .connections import EDITORS, _request, classify
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 from .presets import PRESETS
+from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1")
 MAX_RAW = 20 * 1024 * 1024
@@ -124,6 +126,8 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
         elif preset.get("kind", "http") in ("http", "sample") and not preset.get("method"):  # GraphQL/MCP: not a GET
             if not body.path:
                 raise UdcpError("VAL.INVALID_INPUT", "an API dataset needs a GET path")
+            if preset.get("key_in_path") and (body.path.count("{key}") != 1 or "/{key}/" not in body.path.split("?")[0] + "/"):
+                raise UdcpError("VAL.INVALID_INPUT", "this API takes its key in the path: put {key} where it goes")
             if body.next_path and not body.page_param:
                 raise UdcpError("VAL.INVALID_INPUT", "a cursor needs the query parameter it goes back in")
             source = {"path": body.path, "records_path": body.records_path}
@@ -247,6 +251,47 @@ def rows(did: uuid.UUID, limit: int = Query(PREVIEW_ROWS, ge=1, le=500), ctx: Te
     return {"rows": data, "total": total}
 
 
+RUNS = 20
+WAITING = ("QUEUED", "RETRYING")  # a run that has not started can be cancelled; a running one finishes (no safe stop)
+
+
+@router.get("/datasets/{did}/runs")
+def runs(did: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
+    """The last RUNS ingest runs, newest first: state, attempts, outcome (catalog code and Korean message only)."""
+    with tenant_session(ctx.tenant_id) as s:
+        rows = s.execute(text("""select id, state, attempt, max_attempts, created_at, updated_at, result
+            from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d order by created_at desc limit :n"""),
+            {"d": str(did), "n": RUNS}).mappings().all()
+    out = []
+    for r in rows:
+        res = r["result"] or {}
+        code = res.get("error_code")
+        out.append({"id": r["id"], "state": r["state"], "attempt": r["attempt"], "max_attempts": r["max_attempts"],
+                    "created_at": r["created_at"], "updated_at": r["updated_at"], "rows": res.get("rows"),
+                    "unchanged": bool(res.get("unchanged")), "truncated": bool(res.get("truncated")),
+                    "error_code": code, "error_message": CATALOG[code]["ko"] if code in CATALOG else None,
+                    "cancellable": r["state"] in WAITING})
+    return out
+
+
+@router.post("/datasets/{did}/runs/{jid}/cancel")
+def cancel_run(did: uuid.UUID, jid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+    require_role(ctx, EDITORS)
+    with tenant_session(ctx.tenant_id) as s:
+        # the row lock keeps the worker's claim (FOR UPDATE SKIP LOCKED) from taking it while we cancel
+        j = s.execute(text("""select state, row_version from platform.jobs where id = :j and kind = 'dataset.ingest'
+            and dataset_id = :d for update"""), {"j": jid, "d": str(did)}).one_or_none()
+        if j is None:
+            raise UdcpError("VAL.NOT_FOUND", "run not found")
+        if j.state not in WAITING:
+            raise UdcpError("STATE.INVALID_TRANSITION", f"{j.state} cannot be cancelled here")
+        transition(s, "job", jid, "CANCELLED", expected_version=j.row_version, actor_type="user",
+                   actor_id=ctx.principal.sub, reason_code="user.cancelled", trace_id=request.state.trace_id)
+        record(s, ctx.tenant_id, ctx.principal.sub, "dataset.run_cancelled", "dataset", str(did), {"job": str(jid)},
+               request.state.trace_id)
+    return {"state": "CANCELLED"}
+
+
 @router.delete("/datasets/{did}", status_code=204)
 def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
     """Deletes the dataset, every version and their stored objects. Refused while an ingest is waiting or running, so
@@ -329,7 +374,16 @@ def _get(preset: dict, url: str, headers: dict, budget: int) -> bytes:
     return reply.body
 
 
-def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds) -> tuple[list[dict], object, bytes, bool]:
+def _scrub(secret: dict | None) -> list[bytes]:
+    """The key as an API might echo it back (plain, path-quoted, form-encoded), to blank out of response bodies before
+    anything is stored or shown: open-data APIs carry it in the URL, and some echo the request URL."""
+    v = (secret or {}).get("value") or ""
+    v = unquote(v) if "%" in v else v
+    forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"))  # JSON may escape / as \/
+    return sorted({x.encode() for x in forms if len(x) >= 8}, key=len, reverse=True)
+
+
+def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[bytes] = ()) -> tuple[list[dict], object, bytes, bool]:
     """req is (url, headers) built by the caller, which drops the secret before any network call; None for sample.
     Paging (source.page_param, max_pages > 1): with next_path, the cursor found there goes back as page_param;
     without, page_param counts 1, 2, 3... It stops at an empty page, a missing or repeated cursor, max_pages, or
@@ -352,6 +406,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds) -> tuple[list[di
             else:
                 page_url = _with_param(url, param, token if nxt else n)
             body = _get(preset, page_url, headers, MAX_RAW - used)
+            for k in scrub:
+                body = body.replace(k, b"[REDACTED]")
             got, doc = profile.rows_from(body, rp)
             bodies.append(body)
             used += len(body) + 1
@@ -408,16 +464,18 @@ def ingest(job) -> dict:
             raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; select fewer columns or rows")
     else:
         req = None if preset.get("kind") == "sample" else _request(conn, secret, ds["source"]["path"])
+        scrub = _scrub(secret)
         del secret
-        rows_, doc, body, truncated = _fetch_http(preset, req, ds)
+        rows_, doc, body, truncated = _fetch_http(preset, req, ds, scrub)
     data = "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode()
     digest = hashlib.sha256(data).digest()
     with tenant_session(tid) as s:
-        last = s.execute(text("select id, content_sha256 from platform.dataset_versions where dataset_id = :d "
+        last = s.execute(text("select id, content_sha256, fields from platform.dataset_versions where dataset_id = :d "
                               "order by created_at desc limit 1"), {"d": did}).one_or_none()
     if last is not None and last.content_sha256 == digest:  # same rows as the latest version: nothing new to keep
         return {"version_id": str(last.id), "rows": len(rows_), "truncated": truncated, "unchanged": True}
     fields, prof, suggestions = profile.analyze(rows_, doc, wanted)
+    suggestions += profile.drift(last.fields if last else None, fields)
     version = uuid.uuid4()
     raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
     data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl", data)

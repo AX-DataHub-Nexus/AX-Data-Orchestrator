@@ -81,6 +81,8 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
     await expect(page.getByText(/SQL 조회 · \d+행/)).toBeVisible({ timeout: 2000 })
   }).toPass({ timeout: 25_000 })
   await page.getByText(/SQL 조회 · \d+행/).click()
+  await expect(page.getByText('실행 이력')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: /\d+행$/ }).getByText('완료')).toBeVisible()
   page.once('dialog', (d) => void d.accept())
   await page.getByRole('button', { name: '데이터셋 삭제' }).click()
   await expect(page.getByText(/SQL 조회 · \d+행/)).toHaveCount(0)

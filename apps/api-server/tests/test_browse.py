@@ -145,3 +145,22 @@ def test_a_bare_name_is_personal_only_in_a_table_of_people():
     from udcp.browse import pii_column
     assert pii_column("name", "customers") and pii_column("customer_name") and pii_column("email")
     assert not pii_column("name", "products") and not pii_column("name") and not pii_column("product_name")
+
+
+@pytest.mark.parametrize("sql", [
+    "select load_file('/etc/passwd')",
+    "select 1 into outfile '/tmp/x'",
+    "select /*+ MAX_EXECUTION_TIME(4294967295) */ 1",
+    "select sleep(100)",
+    "select get_lock('a', 0)",
+    "select * from t for update",
+    "show full processlist",
+    "select * from t for/**/update",
+    "select * from t /*!50000 for */ update",
+])
+def test_mysql_query_refuses_files_locks_sleeps_and_hints_before_connecting(sql):
+    from udcp.browse import readonly_query
+    from udcp.errors import UdcpError
+    with pytest.raises(UdcpError) as e:  # no host: it must refuse before any connection
+        readonly_query({"preset": "mysql", "config": {}}, None, sql)
+    assert e.value.code == "VAL.INVALID_INPUT"

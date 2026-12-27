@@ -18,6 +18,7 @@
 
 ## 3. 배포: 무료 VM 1대 + docker compose — **구성 완료 (2026-12-23, compose.prod.yaml, docs/operations/deploy.md). 실제 배포는 승인 후**
 - 후보: Oracle Cloud Always Free(Ampere A1). 무료 한도와 고정 IP 조건은 가입 시점에 다시 확인한다.
+- 2026-12-27 갱신: 현재 무료 한도는 A1 합계 2 OCPU/12GB, 블록 스토리지 200GB다(조사 기준, 가입 시 재확인). compose 메모리 한도를 core+observability+prod 합계 약 9GiB로 맞췄고, 로그는 Loki·Tempo 7일, Prometheus 15일, Docker json-file 10MB×3으로 묶었다. 유휴 인스턴스 회수 정책이 있으니 가입 후 계정 상태(유료 전환 여부)를 확인한다.
 - 지금 쓰는 compose를 운영용 프로필로 띄우고, TLS는 Let's Encrypt(무료)를 쓰는 리버스 프록시 공식 이미지 1개를 앞에 둔다.
 - 한계: 단일 서버라 장애 시 전체가 멈춘다. 로드맵의 무중단 배포는 유료 전환 때 다룬다.
 
@@ -28,6 +29,7 @@
 
 ## 5. 알림: Grafana 알림(이미 관측 스택에 있음) → 무료 채널 — **구현 (2026-12-23, udcp/metrics.py + provisioning/alerting)**
 - API 오류율, 워커 정지, 디스크·메모리, 백업 실패, 인증서 만료를 규칙으로 둔다.
+- 2026-12-27 추가: KMS 봉인·Transit 토큰 갱신 실패(`udcp_transit_ok`). 워커 신호는 sweeper가 실제로 돈 뒤에만 나간다.
 - 받는 곳은 이메일 또는 메신저 웹훅(무료) 중 하나. 웹훅 URL은 비밀로 다룬다.
 
 ## 6. 운영 KMS: 같은 서버의 OpenBao(Transit) — **구성 + KEK 교체 작업 구현 (2026-12-23, udcp/rekey.py)**

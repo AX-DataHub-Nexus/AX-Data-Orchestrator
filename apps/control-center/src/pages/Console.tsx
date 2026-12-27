@@ -187,7 +187,7 @@ export function Console({ path }: { path: string }) {
             : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>)
             : me.memberships.length === 0 ? <CreateWorkspace onCreated={(id) => void refresh(id)} />
             : membership?.state === 'DELETION_SCHEDULED' ? <Scheduled m={membership} onRestored={() => void refresh()} />
-            : membership && <>{!KEEP.includes(here) && <PageGuard key={path}>{(
+            : membership && <>{!KEEP.includes(here) && <PageGuard key={`${membership.tenant_id}:${path}`}>{(
               !PATHS.includes(path.replace(/\/+$/, '') || '/app') ? <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/app')}>홈으로</button>} />
               : path === '/app/audit' && !manager ? <Empty icon="lock" title="관리자만 볼 수 있어요" body="활동 기록은 소유자와 관리자에게만 보여요. 필요하면 워크스페이스 소유자에게 역할 변경을 요청하세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button>} />
               : path === '/app/sources' ? <Sources tenant={membership.tenant_id} role={membership.role} />

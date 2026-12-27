@@ -21,11 +21,17 @@ PAGE_KEYS = {"next", "next_page", "nextpage", "next_cursor", "cursor", "next_pag
 
 def records(doc, path: str | None) -> list:
     """The list of records in a decoded response. path '' or None: auto (the body, or its first list of objects);
-    'a.b': follow keys."""
+    'a.b': follow keys; a number steps into a list ('1' for World Bank's [meta, rows]). A lone object at the end
+    is one record (data.go.kr sends item as an object when there is a single result)."""
     if path:
         node = doc
         for part in path.split("."):
-            node = node.get(part) if isinstance(node, dict) else None
+            if isinstance(node, list) and part.isdigit():
+                node = node[int(part)] if int(part) < len(node) else None
+            else:
+                node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node = [node]
         if not isinstance(node, list):
             raise UdcpError("DATA.NO_RECORDS", f"no list at {path}")
         return node
@@ -170,6 +176,24 @@ def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
             f"니즈에 적은 열 {len(wanted)}개 중 {len(c['matched'])}개가 이 데이터에 있어요."
             + (f" 없는 열: {', '.join(c['missing'][:10])}. 리서치에서 이 열을 주는 다른 엔드포인트를 찾아보세요." if c["missing"] else ""))
     return out
+
+
+def drift(before: list[dict] | None, after: list[dict]) -> list[dict]:
+    """Columns that changed since the previous version: gone, new, or a different type ('null' = no values, ignored).
+    A warn suggestion each, so a source that changed shape is seen before a pipeline silently reads blanks."""
+    if not before:
+        return []
+    old = {f["name"]: f.get("type") for f in before}
+    new = {f["name"]: f.get("type") for f in after}
+    out = [{"level": "warn", "code": "SCHEMA_DRIFT", "field": k,
+            "message": f"'{k}' 열이 지난 버전에는 있었는데 이번에는 없어요. 원본이 바뀌었는지 확인해 주세요."}
+           for k in old if k not in new]
+    out += [{"level": "info", "code": "SCHEMA_DRIFT", "field": k, "message": f"'{k}' 열이 이번에 새로 생겼어요."}
+            for k in new if k not in old]
+    out += [{"level": "warn", "code": "SCHEMA_DRIFT", "field": k,
+             "message": f"'{k}' 열의 형식이 {old[k]}에서 {new[k]}(으)로 바뀌었어요. 이 열을 쓰는 가공 단계를 확인해 주세요."}
+            for k in new if k in old and "null" not in (old[k], new[k]) and old[k] != new[k]]
+    return out[:20]
 
 
 def coverage(wanted: list[str], fields: list[dict]) -> dict:

@@ -32,6 +32,7 @@ export type Preset = {
   docs_url: string | null; custom: boolean; endpoint_only?: boolean; kind: 'http' | 'postgres' | 'mysql' | 's3' | 'redis' | 'clickhouse' | 'mongodb' | 'sqlserver' | 'oracle' | 'webhook' | 'sample'; user_label?: string | null
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
+  signup_url?: string | null; approval?: string | null; description?: string | null
 }
 export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[] }
 
@@ -42,8 +43,9 @@ export async function api<T>(path: string, init: RequestInit & { tenant?: string
   if (init.body) headers.set('Content-Type', 'application/json')
   const r = await fetch(`/api/v1${path}`, { ...init, headers })
   if (r.status === 204) return undefined as T
-  const body = await r.json().catch(() => null)
-  if (!r.ok) fail(r, body)
+  const NOT_JSON = Symbol()
+  const body = await r.json().catch(() => NOT_JSON)
+  if (!r.ok || body === NOT_JSON) fail(r, body === NOT_JSON ? null : body) // a 200 HTML page (a proxy's) fails too
   return body as T
 }
 
@@ -81,7 +83,6 @@ export async function stream<T>(path: string, tenant: string, body: unknown, on:
 
 // Data assistant flow (docs/architecture/12): need (brief) → research → dataset → result and suggestions.
 export type Workspace = { id: string; slug: string; name: string; state: string; role: Role }
-export type Brief = { id: string; title: string; goal: string; fields: string[]; source: 'form' | 'assistant'; created_at: string }
 export type Coverage = { matched: string[]; missing: string[]; score: number | null }
 export type FieldSpec = { name: string; type?: string; null_rate?: number; distinct?: number; pii?: string | null; format?: string | null }
 export type Operation = {
@@ -94,6 +95,10 @@ export type Research = {
   connection_draft: { preset: string; name: string; auth_type: AuthType; config: Record<string, unknown> } | null
 }
 export type Suggestion = { level: 'info' | 'warn'; code: string; message: string; field: string | null }
+export type DatasetRun = {
+  id: string; state: string; attempt: number; max_attempts: number; created_at: string; updated_at: string
+  rows: number | null; unchanged: boolean; truncated: boolean; error_code: string | null; error_message: string | null; cancellable: boolean
+}
 export type DatasetSummary = {
   id: string; name: string; connection_id: string; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string }
   created_at: string; version_id: string | null; row_count: number | null; version_at: string | null
@@ -104,7 +109,7 @@ export type Dataset = DatasetSummary & {
   latest: { id: string; row_count: number; fields: FieldSpec[]; profile: Record<string, unknown>; suggestions: Suggestion[]; created_at: string } | null
   versions: { id: string; row_count: number; created_at: string }[]
 }
-export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql'; input: Record<string, unknown> }
+export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql' | 'connection'; input: Record<string, unknown> }
 export type SqlResult = { ok: boolean; status?: string; rowcount?: number; columns?: string[]; rows?: Record<string, unknown>[]; error_code: string | null }
 export type ChatTurn = { role: 'user' | 'assistant'; text: string }
 export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }
@@ -120,8 +125,7 @@ export type AiKey = { provider: string; name: string; set: boolean; hint: string
 export async function download(path: string, tenant: string, filename: string) {
   const r = await fetch(`/api/v1${path}`, { headers: { 'X-Tenant-Id': tenant } })
   if (!r.ok) {
-    const body = await r.json().catch(() => null)
-    throw new ApiError(body?.error_code ? body : { error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.', recovery_action: 'RETRY_BACKOFF', trace_id: '' })
+    fail(r, await r.json().catch(() => null)) // same handling as api(): a lost session signs the console out
   }
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: filename })
   a.click()
@@ -139,7 +143,6 @@ export type Recommendation = {
   id: string; category: 'optimize' | 'advance' | 'tuning' | 'security'; severity: 'high' | 'medium' | 'low'; title: string; detail: string
   target: string; sql: string | null; rollback: string | null; applicable: boolean; risk: string; blocked?: 'OWNER_REQUIRED'
 }
-export type TuningResult = Recommendation & { ok: boolean; error_code: string | null }
 export type CatalogGroup = { name: string; count?: number; items: CatalogItem[] }
 export type Catalog = { connection_id: string; kind: Preset['kind']; at: string | null; groups: CatalogGroup[]; truncated: boolean }
 

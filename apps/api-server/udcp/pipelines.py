@@ -141,6 +141,10 @@ def _q(ident: str) -> str:
     return '"' + ident.replace('"', '""') + '"'
 
 
+def _q_mysql(ident: str) -> str:
+    return "`" + ident.replace("`", "``") + "`"
+
+
 def _transform(n: Node, ins: list[list[dict]], handles: list[str | None]) -> list[dict]:
     c, rows = n.config, ins[0] if ins else []
     if n.type == "filter":
@@ -266,6 +270,7 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
     """Execute the ancestors of `target` (default: the output node). A failing node fails only its descendants."""
     from .browse import readonly_query
     from .connections import unsealed
+    from .presets import PRESETS
 
     nodes, incoming, order = _order(g)
     if target is None:
@@ -304,13 +309,15 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
             if n.type == "source.dataset":
                 rows = _latest_rows(ctx, uuid.UUID(str(n.config.get("dataset_id"))), SOURCE_ROWS)
             elif n.type in ("source.table", "source.sql"):
+                conn, secret, _ = unsealed(ctx, uuid.UUID(str(n.config.get("connection_id"))), None)
                 if n.type == "source.table":
                     if not n.config.get("table"):
                         raise ValueError("table")
-                    sql = f"select * from {_q(str(n.config.get('schema') or 'public'))}.{_q(str(n.config['table']))}"
+                    q = _q_mysql if PRESETS[conn["preset"]].get("kind") == "mysql" else _q
+                    schema = n.config.get("schema") or ("public" if q is _q else None)
+                    sql = f"select * from {q(str(schema)) + '.' if schema else ''}{q(str(n.config['table']))}"
                 else:
                     sql = str(n.config.get("sql") or "")
-                conn, secret, _ = unsealed(ctx, uuid.UUID(str(n.config.get("connection_id"))), None)
                 try:
                     out = readonly_query(conn, secret, sql, SOURCE_ROWS)
                 finally:

@@ -13,7 +13,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -398,7 +398,14 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
     headers = {"Accept": "application/json", "User-Agent": "UDCP-connection-test/1"} | p.get("headers", {}) \
         | cfg.get("headers", {})
     a = conn["auth_type"]
-    if a == "api_key":
+    if a == "api_key" and (p.get("key_query") or p.get("key_in_path")):
+        # data.go.kr hands out the same key URL-encoded and plain: either works once decoded here
+        v = unquote(secret["value"]) if "%" in secret["value"] else secret["value"]
+        if p.get("key_in_path"):  # e.g. ECOS, Seoul: /api/{key}/json/...; only these presets fill the placeholder
+            url = url.replace("{key}", quote(v, safe=""))
+        else:
+            url += ("&" if urlsplit(url).query else "?") + urlencode({p["key_query"]: v})
+    elif a == "api_key":
         headers[p.get("key_header") or cfg["header_name"]] = p.get("key_prefix", "") + secret["value"]
     elif a == "bearer":
         headers["Authorization"] = "Bearer " + secret["value"]
@@ -406,6 +413,10 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
         headers["Authorization"] = "Basic " + base64.b64encode(
             f"{secret['username']}:{secret['password']}".encode()).decode()
     return url, headers
+
+
+_STATE_CODE = {"AUTH_FAILED": "AUTH.INVALID_CREDENTIALS", "PERMISSION_DENIED": "PERM.DENIED",
+               "RATE_LIMITED": "RATE.LIMITED"}
 
 
 def classify(preset: dict, status: int | None, body: bytes, exc: Exception | None) -> tuple[str, str | None]:
@@ -431,6 +442,10 @@ def classify(preset: dict, status: int | None, body: bytes, exc: Exception | Non
     if status == 429:
         return "RATE_LIMITED", "RATE.LIMITED"
     if status is not None and 200 <= status < 300:
+        # public-data gateways answer 200 with an error document (data.go.kr: XML even when JSON was asked for)
+        for marker, state in preset.get("error_markers", ()):
+            if marker in body[:4096]:
+                return state, _STATE_CODE.get(state, "NET.UNEXPECTED_RESPONSE")
         if field := preset.get("ok_field"):
             try:
                 data = json.loads(body)
@@ -444,8 +459,7 @@ def classify(preset: dict, status: int | None, body: bytes, exc: Exception | Non
                 return "CONNECTION_FAILED", "NET.UNEXPECTED_RESPONSE"
             if not data.get(field):
                 state = SLACK_ERRORS.get(str(data.get("error")), "CONNECTION_FAILED")
-                return state, {"AUTH_FAILED": "AUTH.INVALID_CREDENTIALS", "PERMISSION_DENIED": "PERM.DENIED",
-                               "RATE_LIMITED": "RATE.LIMITED"}.get(state, "NET.UNEXPECTED_RESPONSE")
+                return state, _STATE_CODE.get(state, "NET.UNEXPECTED_RESPONSE")
         return "CONNECTED", None
     return "CONNECTION_FAILED", "NET.UNEXPECTED_RESPONSE"  # 3xx (redirects are not followed), other 4xx, 5xx
 

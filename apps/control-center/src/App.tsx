@@ -38,7 +38,7 @@ export default function App() {
 
   const inApp = path.startsWith('/app')
   // Signed out in the console: our own Google-only login page, which comes back here afterwards.
-  useEffect(() => { if (inApp && user === null) navigate(`/login?next=${encodeURIComponent(window.location.pathname)}`, true) }, [inApp, user])
+  useEffect(() => { if (inApp && user === null) navigate(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`, true) }, [inApp, user])
 
   if (user === undefined || (inApp && !user)) return wait
   if (!inApp) {

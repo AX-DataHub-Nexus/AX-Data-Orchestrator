@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type ApiToken, type Billing as B, type Role, type TopupStart } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Select } from '../lib/select'
+import { Tabs } from '../lib/tabs'
 import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton } from '../lib/ui'
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
@@ -152,12 +153,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
     <>
       <PageTitle title="설정" sub="AI를 쓸 때만 크레딧이 빠져요. 1 크레딧은 1원이고, 구독료는 없어요." />
       <ErrorBox error={error} />
-      <div role="tablist" aria-label="설정" className="no-scrollbar inline-flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-2xl bg-grey-100 p-1">
-        {TABS.filter(([k]) => manager || k !== 'tokens').map(([k, label]) => (
-          <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-[background-color,color,box-shadow] duration-200 ${tab === k ? 'bg-white text-ink shadow-sm' : 'text-sub hover:text-ink'}`}>{label}</button>
-        ))}
-      </div>
+      <Tabs label="설정" tabs={TABS.filter(([k]) => manager || k !== 'tokens')} value={tab} onChange={setTab}>
       {notice && <p role="status" className="rise rounded-2xl bg-primary-weak px-4 py-3 text-[15px] text-primary-text">{notice}</p>}
       {b.checkout.provider === 'mock' && (
         <p className="rounded-2xl bg-warn-weak px-4 py-3 text-[14px] text-warn">개발 환경이라 결제사 키가 없어요. 충전은 실제 돈이 오가지 않는 모의 결제로 처리돼요.</p>
@@ -237,6 +233,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       </Card>)}
 
       {tab === 'tokens' && manager && <ApiTokens tenant={tenant} />}
+      </Tabs>
 
       <Dialog open={!!mock} onClose={() => setMock(null)} title="모의 충전">
         <p className="text-[15px] text-body">결제사 키가 없는 개발 환경이에요. {mock && <>{won(mock.amount)} 결제와 {num(mock.credits)} 크레딧 충전을 모의로 처리해요.</>} 실제 돈은 오가지 않고, 내역에도 '모의'로 표시돼요.</p>

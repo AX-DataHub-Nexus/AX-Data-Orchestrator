@@ -72,7 +72,10 @@ services:
       PG_SYSTEM_PASSWORD: ${PG_SYSTEM_PASSWORD}  # sweeps, purges, rekey: the system role lives in the worker only
 
   web:
-    build: {context: ../.., dockerfile: infrastructure/docker/web.Dockerfile}
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/web.Dockerfile
+      args: {VITE_OIDC_AUTHORITY: "https://auth.${UDCP_PUBLIC_HOST}/realms/udcp"}  # the console's account links
     image: udcp-web:${UDCP_VERSION:-local}
     restart: unless-stopped
     profiles: [prod]
@@ -106,6 +109,14 @@ services:
       KC_HOSTNAME: https://auth.${UDCP_PUBLIC_HOST}
       KC_PROXY_HEADERS: xforwarded
       KC_HTTP_ENABLED: "true"
+      KC_DB_POOL_MAX_SIZE: "20"  # Keycloak's default (100) could take most of Postgres' 100 connections
+
+  postgres:
+    volumes:  # the demo table is for local catalog/E2E only (initdb runs once, on an empty volume)
+      - /dev/null:/docker-entrypoint-initdb.d/02-demo-data.sql:ro
+
+  mailpit:
+    profiles: !override [dev]  # local mail sink only: production mails through SMTP_HOST / GF_SMTP_HOST
 
   grafana:
     environment:

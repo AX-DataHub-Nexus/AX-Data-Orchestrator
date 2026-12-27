@@ -38,6 +38,22 @@ groups:
         execErrState: Error
         annotations: {summary: '3분 넘게 워커 신호가 없어요. 작업 실행, 키 만료 처리, 예약 동기화가 멈춰 있어요.'}
         labels: {severity: critical}
+      - uid: udcp-transit-down
+        title: KMS(OpenBao) 봉인 또는 토큰 갱신 실패
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'min(udcp_transit_ok)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1]}}]}
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: 'OpenBao가 봉인됐거나 Transit 토큰을 갱신하지 못했어요. 연결 키를 쓰는 작업이 모두 실패해요. unseal하거나 토큰을 다시 발급하세요(deploy.md §4).'}
+        labels: {severity: critical}
       - uid: udcp-disk-low
         title: 디스크 여유 10% 미만
         condition: C

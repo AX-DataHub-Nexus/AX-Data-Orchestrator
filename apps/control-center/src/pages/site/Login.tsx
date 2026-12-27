@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { login } from '../../lib/auth'
 import { GoogleG, Icon, Wordmark } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
-import { TOTAL } from './data'
+import { OPEN_DATA, TOTAL } from './data'
 import { Link, type SiteProps } from './Shell'
 
 // Sign-in is Google only (ADR-0008): one button signs in or up. /login and /signup differ only in what they say:
@@ -12,7 +12,7 @@ const COPY = {
     points: ['처음이어도 같은 버튼으로 바로 가입돼요. 비밀번호는 만들지 않아요.', 'Nexus는 Google 계정의 이름, 이메일, 프로필 사진만 받아요.'],
     other: ['처음이신가요?', '무료로 시작하기', '/signup'] },
   signup: { tab: '무료로 시작하기', title: 'Nexus 무료로 시작하기', lead: 'Google 계정 하나로 가입하고, 바로 워크스페이스를 만들어요.',
-    points: ['카드 등록 없이 무료 플랜으로 시작해요. 데이터 연결, 리서치, 데이터셋을 모두 쓸 수 있어요.', '가입하면 시작 안내가 단계별로 열려요. 팀원은 메일로 초대하면 돼요.'],
+    points: ['카드 등록 없이 시작해요. 연결, 데이터셋, 데이터 가공은 무료이고, AI는 매달 무료 사용량 뒤에 충전한 크레딧으로 써요.', '가입하면 시작 안내가 단계별로 열려요. 팀원은 메일로 초대하면 돼요.'],
     other: ['이미 계정이 있나요?', '로그인', '/login'] },
 } as const
 
@@ -32,8 +32,8 @@ export function Login({ signedIn, signup = false }: SiteProps & { signup?: boole
           <img src="/brand/nexus-logo-white.svg" alt="" className="h-10 w-auto" />
         </Link>
         <div className="relative mt-auto">
-          <p className="text-[34px] font-bold leading-[1.32] tracking-[-0.035em]">어디에 있든 모든 데이터,<br />하나의 플랫폼으로</p>
-          <p className="mt-5 flex items-center gap-2 text-[15px] text-white/85"><Icon name="lock" className="size-4" />{TOTAL}개 서비스 연결 · 키는 암호화해서 보관해요</p>
+          <p className="text-[34px] font-bold leading-[1.32] tracking-[-0.035em]">원하는 데이터를 말하면,<br />키 하나로 연결돼요</p>
+          <p className="mt-5 flex items-center gap-2 text-[15px] text-white/85"><Icon name="lock" className="size-4" />{TOTAL}가지 연결 · 공개 데이터 {OPEN_DATA.length}곳 · 키는 암호화해서 보관해요</p>
         </div>
       </aside>
 

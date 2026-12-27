@@ -6,7 +6,6 @@ import json
 import random
 from datetime import date, timedelta
 
-PATHS = {"/orders": "주문 200건", "/customers": "고객 50명"}
 REGIONS = ["서울", "경기", "부산", "대구", "인천", "광주", "대전"]
 PRODUCTS = [("무선 이어폰", 89000), ("보조 배터리", 32000), ("USB-C 케이블", 9900), ("노트북 거치대", 45000),
             ("기계식 키보드", 129000), ("모니터 암", 76000)]

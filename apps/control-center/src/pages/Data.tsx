@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  api, download, type Catalog, type CatalogItem, type Connection, type Dataset, type DatasetSummary,
+  api, download, type Catalog, type CatalogItem, type Connection, type Dataset, type DatasetRun, type DatasetSummary,
   type Preset, type Role,
 } from '../lib/api'
 import { BrandMark, Icon, type IconName } from '../lib/icons'
 import { ago, STATE } from '../lib/labels'
 import { navigate } from '../lib/nav'
 import { Select } from '../lib/select'
+import { Tabs } from '../lib/tabs'
 import { TableView, TuningDialog } from './TableView'
-import { btn, Card, Chip, Empty, ErrorBox, input, PageTitle, Skeleton, type Tone } from '../lib/ui'
+import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton, type Tone } from '../lib/ui'
 
 // Need → research → dataset → result and suggestions (docs/architecture/12). Writes need an editor; viewers read.
 const JOB: Record<string, [string, Tone]> = {
@@ -16,7 +17,41 @@ const JOB: Record<string, [string, Tone]> = {
   COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
 }
 
-function Detail({ tenant, id, edit, onRefreshed }: { tenant: string; id: string; edit: boolean; onRefreshed: () => void }) {
+// Last runs of one dataset. Remounted (key) when the list's job state changes, so it follows the 3 s polling.
+function Runs({ tenant, id, edit, onChanged }: { tenant: string; id: string; edit: boolean; onChanged: () => void }) {
+  const [runs, setRuns] = useState<DatasetRun[] | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const load = useCallback(() => api<DatasetRun[]>(`/datasets/${id}/runs`, { tenant }).then(setRuns, setError), [tenant, id])
+  useEffect(() => { void load() }, [load])
+  const cancel = async (jid: string) => {
+    try { await api(`/datasets/${id}/runs/${jid}/cancel`, { tenant, method: 'POST' }); await load(); onChanged() } catch (err) { setError(err) }
+  }
+  if (!runs?.length) return <ErrorBox error={error} />
+  const what = (r: DatasetRun) => r.state === 'FAILED' ? (r.error_message ?? r.error_code ?? '')
+    : r.state === 'COMPLETED' ? (r.unchanged ? '변경 없음 · 새 버전 안 만듦' : `${(r.rows ?? 0).toLocaleString()}행${r.truncated ? ' (일부만)' : ''}`)
+    : r.state === 'RETRYING' ? `다시 시도 ${r.attempt}/${r.max_attempts}${r.error_message ? ` · ${r.error_message}` : ''}` : ''
+  return (
+    <div>
+      <p className="mb-2 text-[15px] font-semibold">실행 이력</p>
+      <ErrorBox error={error} />
+      <ul className="grid gap-1.5">
+        {runs.map((r) => {
+          const [label, tone] = JOB[r.state] ?? [r.state, 'grey']
+          return (
+            <li key={r.id} className="flex min-w-0 items-center gap-2 text-[14px]">
+              <Chip tone={tone}>{label}</Chip>
+              <span className="shrink-0 text-sub">{ago(r.created_at)}</span>
+              <span className="min-w-0 flex-1 truncate" title={what(r)}>{what(r)}</span>
+              {edit && r.cancellable && <button className={btn('grey', 'sm')} onClick={() => void cancel(r.id)}>취소</button>}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; id: string; edit: boolean; jobState: string | null; onRefreshed: () => void }) {
   const [d, setD] = useState<Dataset | null>(null)
   const [rows, setRows] = useState<Record<string, unknown>[] | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -77,6 +112,7 @@ function Detail({ tenant, id, edit, onRefreshed }: { tenant: string; id: string;
           )}
         </>
       )}
+      <Runs key={jobState ?? ''} tenant={tenant} id={id} edit={edit} onChanged={onRefreshed} />
       {edit && d && (
         <div className="flex justify-end">
           <button className={btn('danger', 'sm')} onClick={() => void remove()}>데이터셋 삭제</button>
@@ -277,6 +313,77 @@ function Browser({ tenant, edit, conns, presets }: { tenant: string; edit: boole
   )
 }
 
+// ---- New dataset from an HTTP connection (GET path, optional paging). Mirrors DatasetIn's patterns and ranges. ----
+const PATH_RE = /^(\/[^\s#]*)?$/
+const DOT_RE = /^[A-Za-z0-9_.-]*$/
+const PAGE_RE = /^[A-Za-z0-9_.[\]-]*$/
+const EMPTY_HTTP = { conn: '', name: '', path: '', records: '', page: '', next: '', pages: '1' }
+
+function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: Connection[]; onCreated: () => void }) {
+  const [f, setF] = useState(EMPTY_HTTP)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const set = (k: keyof typeof EMPTY_HTTP) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
+  const pages = Number(f.pages)
+  const bad = {
+    path: !PATH_RE.test(f.path) ? '/로 시작하고 공백이나 #이 없어야 해요.' : '',
+    records: !DOT_RE.test(f.records) ? '영문, 숫자, _ . - 만 쓸 수 있어요.' : '',
+    page: !PAGE_RE.test(f.page) ? '영문, 숫자, _ . - [ ] 만 쓸 수 있어요.' : '',
+    next: !DOT_RE.test(f.next) ? '영문, 숫자, _ . - 만 쓸 수 있어요.' : f.next && !f.page.trim() ? '페이지 파라미터 이름을 먼저 적어 주세요.' : '',
+    pages: !Number.isInteger(pages) || pages < 1 || pages > 50 ? '1에서 50 사이 정수로 적어 주세요.' : '',
+  }
+  const conn = f.conn || conns[0]?.id || ''
+  const ok = conn && f.name.trim() && f.path && !Object.values(bad).some(Boolean)
+  const submit = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const page = f.page.trim()
+      await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({
+        connection_id: conn, name: f.name.trim(), path: f.path, records_path: f.records,
+        ...(page && { page_param: page, next_path: f.next, max_pages: pages }) }) })
+      setF(EMPTY_HTTP)
+      onCreated()
+    } catch (err) { setError(err) } finally { setBusy(false) }
+  }
+  const err = (m: string) => m && <span className="text-[13px] text-err">{m}</span>
+  return (
+    <Card title="API에서 데이터셋 만들기" className="rise">
+      <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ok) void submit() }}>
+        <ErrorBox error={error} />
+        {conns.length > 1 && <Select label="연결" value={conn} onChange={(v) => setF({ ...f, conn: v })} options={conns.map((c) => ({ value: c.id, label: c.name }))} />}
+        <Field label="이름"><input className={input} required maxLength={100} value={f.name} onChange={set('name')} placeholder="예: 주문 목록" /></Field>
+        <Field label="GET 경로" hint="연결의 기본 주소 뒤에 붙는 경로예요.">
+          <input className={input} required maxLength={300} value={f.path} onChange={set('path')} placeholder="예: /v1/orders?status=paid" aria-invalid={!!bad.path} />
+          {err(bad.path)}
+        </Field>
+        <Field label="목록 위치 (선택)" hint="응답에서 행 목록이 있는 곳이에요. 비우면 응답 전체를 봐요.">
+          <input className={input} maxLength={100} value={f.records} onChange={set('records')} placeholder="예: data.items" aria-invalid={!!bad.records} />
+          {err(bad.records)}
+        </Field>
+        <details className="rounded-2xl border border-grey-100 px-4 py-3">
+          <summary className="cursor-pointer text-[15px] font-semibold text-body">페이지 처리 (선택)</summary>
+          <div className="mt-4 grid gap-4">
+            <Field label="페이지 파라미터 이름" hint="다음 페이지를 요청할 때 쓰는 쿼리 이름이에요. 비우면 한 페이지만 가져와요.">
+              <input className={input} maxLength={40} value={f.page} onChange={set('page')} placeholder="예: page, cursor" aria-invalid={!!bad.page} />
+              {err(bad.page)}
+            </Field>
+            <Field label="다음 커서 위치" hint="응답에서 다음 커서 값이 있는 곳이에요. 비우면 페이지 번호 방식(1, 2, 3…)으로 넘겨요.">
+              <input className={input} maxLength={100} value={f.next} onChange={set('next')} placeholder="예: meta.next_cursor" aria-invalid={!!bad.next} />
+              {err(bad.next)}
+            </Field>
+            <Field label="최대 페이지 수" hint="1~50. 1이면 페이지를 넘기지 않아요.">
+              <input className={input} type="number" inputMode="numeric" min={1} max={50} step={1} value={f.pages} onChange={set('pages')} aria-invalid={!!bad.pages} />
+              {err(bad.pages)}
+            </Field>
+          </div>
+        </details>
+        <div className="flex justify-end"><button className={btn()} disabled={!ok || busy}>{busy ? '만드는 중…' : '만들고 가져오기'}</button></div>
+      </form>
+    </Card>
+  )
+}
+
 export function Data({ tenant, role }: { tenant: string; role: Role }) {
   const edit = role !== 'viewer'
   const [conns, setConns] = useState<Connection[] | null>(null)
@@ -298,20 +405,17 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
     return () => clearInterval(t)
   }, [busy, load])
 
+  const httpConns = (conns ?? []).filter((c) => !unusable(c) && ['http', 'sample'].includes(presets.find((p) => p.key === c.preset)?.kind ?? ''))
   const TABS = [['browse', '연결된 데이터'], ['sets', `가져온 데이터${sets?.length ? ` ${sets.length}` : ''}`]] as const
   return (
     <>
       <PageTitle title="데이터셋" sub="연결한 곳의 표, 컬렉션, 파일을 여기서 열어 봐요." />
       <ErrorBox error={error} onRetry={conns ? undefined : load} />
-      <div role="tablist" aria-label="데이터셋 보기" className="no-scrollbar inline-flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-2xl bg-grey-100 p-1">
-        {TABS.map(([k, label]) => (
-          <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-[background-color,color,box-shadow] duration-200 ${tab === k ? 'bg-white text-ink shadow-sm' : 'text-sub hover:text-ink'}`}>{label}</button>
-        ))}
-      </div>
+      <Tabs label="데이터셋 보기" tabs={TABS} value={tab} onChange={setTab}>
       {tab === 'browse' && (conns
         ? <Browser tenant={tenant} edit={edit} conns={conns} presets={presets} />
         : !error && <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]"><Skeleton className="h-64" /><Skeleton className="h-96" /></div>)}
+      {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} onCreated={load} />}
       {tab === 'sets' && (
       <Card title="가져온 데이터" className="rise">
         {!sets && !error && <Skeleton className="h-16" count={3} />}
@@ -334,7 +438,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
                     <Icon name="chevron" className={`size-5 text-grey-400 transition-transform ${open === s.id ? 'rotate-90' : ''}`} />
                   </button>
                   {s.job_state === 'FAILED' && s.job_error && <p className="px-4 pt-1 text-[13px] text-err">실패 이유: {s.job_error_message ?? s.job_error}</p>}
-                  {open === s.id && <Detail tenant={tenant} id={s.id} edit={edit} onRefreshed={load} />}
+                  {open === s.id && <Detail tenant={tenant} id={s.id} edit={edit} jobState={s.job_state} onRefreshed={load} />}
                 </li>
               )
             })}
@@ -342,6 +446,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
         )}
       </Card>
       )}
+      </Tabs>
     </>
   )
 }
