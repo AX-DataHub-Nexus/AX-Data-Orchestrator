@@ -13,8 +13,6 @@ Node types and their inputs:
   output                                                                                      1 input
 """
 import logging
-import csv
-import io
 import json
 import re
 import uuid
@@ -22,7 +20,6 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -31,7 +28,7 @@ from . import ratelimit
 from .audit import record, require_role
 from .auth import TenantCtx, tenant
 from .connections import EDITORS
-from .datasets import _cell as csv_cell, _latest_rows
+from .datasets import _latest_rows, table_file
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 
@@ -424,8 +421,8 @@ def run(body: RunIn, ctx: TenantCtx = Depends(tenant)):
     return run_graph(ctx, body.graph, body.node_id)
 
 
-@router.get("/pipelines/{pid}/export.csv")
-def export_csv(pid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+@router.get("/pipelines/{pid}/export.{fmt}")
+def export(pid: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
     p = _get(ctx, pid)
     out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
     if out["result"] is None:
@@ -433,13 +430,7 @@ def export_csv(pid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant
         raise UdcpError(bad["code"] if bad else "VAL.INVALID_INPUT", "pipeline did not produce a result",
                         pipeline_id=str(pid))
     cols, rows = out["result"]["columns"], out["result"]["rows"]
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow([csv_cell(c) for c in cols])
-    for r in rows:
-        w.writerow([csv_cell(r.get(c)) for c in cols])
     with tenant_session(ctx.tenant_id) as s:
-        record(s, ctx.tenant_id, ctx.principal.sub, "pipeline.exported", "pipeline", str(pid), {"rows": len(rows)},
+        record(s, ctx.tenant_id, ctx.principal.sub, "pipeline.exported", "pipeline", str(pid), {"rows": len(rows), "format": fmt},
                request.state.trace_id)
-    return StreamingResponse(iter(["\ufeff" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="pipeline-{pid}.csv"'})
+    return table_file(cols, rows, fmt, f"pipeline-{pid}")

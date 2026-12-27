@@ -98,7 +98,8 @@ def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(princ
         c.execute(text("select pg_advisory_xact_lock(hashtextextended(:s, 0))"), {"s": "tenant_create:" + p.sub})
         owned = c.execute(text("select count(*) from platform.memberships_of(:s) where role = 'owner'"),
                           {"s": p.sub}).scalar_one()
-        if owned >= MAX_OWNED_TENANTS:
+        made = c.execute(text("select platform.created_count(:s)"), {"s": p.sub}).scalar_one()  # stepping down frees nothing
+        if max(owned, made) >= MAX_OWNED_TENANTS:
             raise UdcpError("PERM.DENIED", "workspace limit reached")
         tid = c.execute(text("select platform.provision_tenant(:slug, :name, :sub, :email)"),
                         {"slug": body.slug, "name": body.name, "sub": p.sub, "email": p.email}).scalar_one()

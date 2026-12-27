@@ -2320,6 +2320,7 @@
   "/api/v1/datasets/{did}/rows": {
    "get": {
     "summary": "Rows",
+    "description": "A page of the latest version: rows offset..offset+limit, and total to page through it (API tokens, scripts).",
     "operationId": "rows_api_v1_datasets__did__rows_get",
     "parameters": [
      {
@@ -2342,6 +2343,18 @@
        "minimum": 1,
        "default": 50,
        "title": "Limit"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10000000,
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
       }
      },
      {
@@ -2553,10 +2566,10 @@
     }
    }
   },
-  "/api/v1/datasets/{did}/export.csv": {
+  "/api/v1/datasets/{did}/export.{fmt}": {
    "get": {
-    "summary": "Export Csv",
-    "operationId": "export_csv_api_v1_datasets__did__export_csv_get",
+    "summary": "Export",
+    "operationId": "export_api_v1_datasets__did__export__fmt__get",
     "parameters": [
      {
       "name": "did",
@@ -2566,6 +2579,19 @@
        "type": "string",
        "format": "uuid",
        "title": "Did"
+      }
+     },
+     {
+      "name": "fmt",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "enum": [
+        "csv",
+        "xlsx"
+       ],
+       "type": "string",
+       "title": "Fmt"
       }
      },
      {
@@ -4143,10 +4169,10 @@
     }
    }
   },
-  "/api/v1/pipelines/{pid}/export.csv": {
+  "/api/v1/pipelines/{pid}/export.{fmt}": {
    "get": {
-    "summary": "Export Csv",
-    "operationId": "export_csv_api_v1_pipelines__pid__export_csv_get",
+    "summary": "Export",
+    "operationId": "export_api_v1_pipelines__pid__export__fmt__get",
     "parameters": [
      {
       "name": "pid",
@@ -4156,6 +4182,19 @@
        "type": "string",
        "format": "uuid",
        "title": "Pid"
+      }
+     },
+     {
+      "name": "fmt",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "enum": [
+        "csv",
+        "xlsx"
+       ],
+       "type": "string",
+       "title": "Fmt"
       }
      },
      {
@@ -4660,6 +4699,31 @@
       ],
       "title": "Header Name"
      },
+     "token_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Token Url"
+     },
+     "scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200,
+        "pattern": "^[A-Za-z0-9_.:/ -]*$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope"
+     },
      "headers": {
       "additionalProperties": {
        "type": "string"
@@ -4832,6 +4896,7 @@
          "api_key",
          "bearer",
          "basic",
+         "oauth2",
          "none"
         ]
        },
@@ -4894,9 +4959,28 @@
    "DatasetIn": {
     "properties": {
      "connection_id": {
-      "type": "string",
-      "format": "uuid",
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Connection Id"
+     },
+     "pipeline_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Id"
      },
      "name": {
       "type": "string",
@@ -4940,7 +5024,7 @@
      "next_path": {
       "type": "string",
       "maxLength": 100,
-      "pattern": "^[A-Za-z0-9_.-]*$",
+      "pattern": "^(@link|[A-Za-z0-9_.-]*)$",
       "title": "Next Path",
       "default": ""
      },
@@ -4950,6 +5034,13 @@
       "minimum": 1.0,
       "title": "Max Pages",
       "default": 1
+     },
+     "page_size": {
+      "type": "integer",
+      "maximum": 1000.0,
+      "minimum": 1.0,
+      "title": "Page Size",
+      "default": 100
      },
      "brief_id": {
       "anyOf": [
@@ -4966,7 +5057,6 @@
     },
     "type": "object",
     "required": [
-     "connection_id",
      "name"
     ],
     "title": "DatasetIn"
@@ -5437,6 +5527,22 @@
       "minimum": 1.0,
       "title": "Days",
       "default": 90
+     },
+     "scopes": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "datasets",
+        "pipelines",
+        "connections",
+        "briefs",
+        "assistant"
+       ]
+      },
+      "type": "array",
+      "maxItems": 5,
+      "title": "Scopes",
+      "default": []
      }
     },
     "type": "object",

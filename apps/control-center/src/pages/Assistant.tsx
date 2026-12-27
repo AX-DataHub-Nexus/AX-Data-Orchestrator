@@ -88,30 +88,40 @@ function SqlCard({ p, tenant, manager }: { p: Proposal; tenant: string; manager:
   )
 }
 
+// Plain names for the proposal's fields; the values stay exactly as they will be sent.
+const FIELD_KO: Record<string, string> = {
+  title: '제목', goal: '목표', summary: '요약', fields: '필요한 항목', name: '이름', connection_id: '연결 ID', path: '가져올 경로',
+  records_path: '목록 위치', page_param: '페이지 파라미터', next_path: '다음 커서 위치', max_pages: '최대 페이지 수', page_size: '페이지당 행 수',
+  sql: '조회 SQL', brief_id: '니즈 명세 ID', dataset_id: '데이터셋 ID',
+}
+const EMPTY_OK = new Set(['records_path', 'page_param', 'next_path']) // blank means "auto" or "no paging": not worth a row
+
 function ProposalCard({ p, tenant, edit }: { p: Proposal; tenant: string; edit: boolean }) {
   const [done, setDone] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const i = p.input as Record<string, string | string[]>
   const approve = async () => {
-    setError(null)
+    if (busy) return // a double click must not create two datasets
+    setBusy(true); setError(null)
     try {
       await api(p.type === 'brief' ? '/briefs' : '/datasets', { tenant, method: 'POST', body: JSON.stringify(p.input) })
       setDone(true)
-    } catch (err) { setError(err) }
+    } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
     <div className="mt-3 rounded-2xl border border-grey-200 bg-white p-4">
       <p className="mb-2 flex items-center gap-2 text-[14px] font-semibold"><Chip tone="blue">{p.type === 'brief' ? '니즈 명세 제안' : '데이터셋 제안'}</Chip>승인하면 실행돼요</p>
       {/* show exactly what will run: the AI's text never replaces these fields */}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[14px]">
-        {Object.entries(i).map(([k, v]) => (
-          <div key={k} className="contents"><dt className="text-sub">{k}</dt><dd className="break-all">{Array.isArray(v) ? v.join(', ') : String(v)}</dd></div>
+        {Object.entries(i).filter(([k, v]) => !(EMPTY_OK.has(k) && v === '') && !(k === 'max_pages' && String(v) === '1')).map(([k, v]) => (
+          <div key={k} className="contents"><dt className="text-sub" title={k}>{FIELD_KO[k] ?? k}</dt><dd className={k === 'sql' || k === 'path' ? 'break-all font-mono text-[13px]' : 'break-all'}>{Array.isArray(v) ? v.join(', ') : String(v)}</dd></div>
         ))}
       </dl>
       <ErrorBox error={error} />
       <div className="mt-3">
         {done ? <Chip tone="ok">승인했어요</Chip>
-          : edit ? <button className={btn('primary', 'sm')} onClick={() => void approve()}>승인하고 만들기</button>
+          : edit ? <button className={btn('primary', 'sm')} disabled={busy} aria-busy={busy} onClick={() => void approve()}>{busy ? '만드는 중…' : '승인하고 만들기'}</button>
           : <span className="text-[13px] text-sub">편집자 이상만 승인할 수 있어요.</span>}
         {done && <button className="ml-2 text-[14px] font-semibold text-primary-text" onClick={() => navigate('/app/data')}>데이터셋에서 보기</button>}
       </div>
@@ -126,12 +136,19 @@ function ConnectionCard({ p, tenant, edit, onConnected }: { p: Proposal; tenant:
   const [busy, setBusy] = useState(false)
   const [test, setTest] = useState<TestResult | null>(null)
   const [error, setError] = useState<unknown>(null)
+  const [connId, setConnId] = useState<string | null>(null) // created once: a retry replaces the key, never adds a second connection
   const connect = async () => {
     setBusy(true); setError(null)
     try {
-      const c = await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: i.preset, name: i.name, ...(i.needs_key ? { secret: { value: key.trim() } } : {}) }) })
+      let id = connId
+      if (!id) {
+        id = (await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: i.preset, name: i.name, ...(i.needs_key ? { secret: { value: key.trim() } } : {}) }) })).id
+        setConnId(id)
+      } else if (i.needs_key && key.trim()) { // empty: just test again (an approval that was pending)
+        await api(`/connections/${id}/secret`, { tenant, method: 'PUT', body: JSON.stringify({ secret: { value: key.trim() } }) })
+      }
       setKey('')
-      const r = await api<TestResult>(`/connections/${c.id}/test`, { tenant, method: 'POST' })
+      const r = await api<TestResult>(`/connections/${id}/test`, { tenant, method: 'POST' })
       setTest(r)
       if (r.result === 'CONNECTED') onConnected(i.source_name)
     } catch (err) { setError(err) } finally { setBusy(false) }
@@ -141,9 +158,10 @@ function ConnectionCard({ p, tenant, edit, onConnected }: { p: Proposal; tenant:
       <p className="mb-1 flex flex-wrap items-center gap-2 text-[14px] font-semibold"><Chip tone="blue">연결 제안</Chip>{i.source_name}</p>
       <p className="text-[14px] text-sub">{i.why}</p>
       {i.note && <p className="mt-1 text-[13px] text-sub">{i.note}</p>}
-      {test ? (
+      {test && (
         <p className="mt-3 flex items-center gap-2 text-[14px]"><Chip tone={STATE[test.result][1]}>{STATE[test.result][0]}</Chip>{RESULT_TEXT[test.result]}</p>
-      ) : !edit ? <p className="mt-3 text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p> : (
+      )}
+      {test?.result === 'CONNECTED' ? null : !edit ? <p className="mt-3 text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p> : (
         <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); void connect() }}>
           {i.needs_key && (
             <>
@@ -155,7 +173,7 @@ function ConnectionCard({ p, tenant, edit, onConnected }: { p: Proposal; tenant:
               <input id={`key-${p.id}`} className={input} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />
             </>
           )}
-          <button className={btn('primary', 'sm')} disabled={busy || (i.needs_key && !key.trim())}>{busy ? '연결하는 중…' : i.needs_key ? '연결하고 시험하기' : '연결하기'}</button>
+          <button className={btn('primary', 'sm')} disabled={busy || (i.needs_key && !key.trim() && !connId)}>{busy ? '연결하는 중…' : test ? '다시 시험하기' : i.needs_key ? '연결하고 시험하기' : '연결하기'}</button>
           <p className="text-[12px] text-sub">키는 암호화해 보관하고 AI에게 보이지 않아요.</p>
         </form>
       )}
@@ -265,6 +283,8 @@ export function Assistant({ tenant, role }: { tenant: string; role: Role }) {
       setText(message)
     } finally { setBusy(false); setStatus(null) }
   }
+  const sendRef = useRef(send)  // a card calls back after its own await: it must reach the latest send (cid, busy)
+  sendRef.current = send
   const fresh = () => { live.current?.abort(); setMsgs([]); setCid(null); setError(null) }
   const showHistory = () => { setConvs([]); api<Conversation[]>('/assistant/conversations', { tenant }).then(setConvs, (e) => { setConvs(null); setError(e) }) }
   const open = async (id: string) => {
@@ -295,7 +315,9 @@ export function Assistant({ tenant, role }: { tenant: string; role: Role }) {
           {msgs.length > 0 && <button type="button" className={btn('grey', 'sm')} disabled={busy} onClick={fresh}><Icon name="plus" />새 대화</button>}
         </div>
       </header>
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pt-4" aria-live="polite">
+      {/* announce start and end only: a live region over the streamed text would read every fragment */}
+      <p className="sr-only" aria-live="polite">{busy ? '답을 만드는 중이에요' : msgs.at(-1)?.role === 'assistant' ? '답이 도착했어요' : ''}</p>
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pt-4">
         {msgs.length === 0 ? (
           <div className="mx-auto grid max-w-[720px] justify-items-center gap-6 pt-[8vh] text-center">
             <span className="rise grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary"><Icon name="spark" className="size-7" /></span>
@@ -323,7 +345,7 @@ export function Assistant({ tenant, role }: { tenant: string; role: Role }) {
                 <div className="min-w-0 max-w-[85%]">
                   <p className={`whitespace-pre-wrap text-[15px] leading-relaxed ${m.role === 'user' ? 'rounded-3xl bg-grey-100 px-4 py-2.5' : 'pt-1.5'}`}>{m.text}</p>
                   {m.proposals?.map((p) => p.type === 'sql' ? <SqlCard key={p.id} p={p} tenant={tenant} manager={role === 'owner' || role === 'admin'} />
-                    : p.type === 'connection' ? <ConnectionCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} onConnected={(n) => void send(`'${n}' 연결을 마쳤어요. 이어서 진행해 줘.`)} />
+                    : p.type === 'connection' ? <ConnectionCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} onConnected={(n) => void sendRef.current(`'${n}' 연결을 마쳤어요. 이어서 진행해 줘.`)} />
                     : <ProposalCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} />)}
                 </div>
               </div>

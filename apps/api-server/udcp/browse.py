@@ -426,7 +426,7 @@ _QUERY_START = re.compile(r"^\s*(select|with|table|values|explain|show)\b", re.I
 # max_execution_time, and locks that can block the customer's application.
 # shortcut: a keyword denylist (may refuse a literal that spells one); a least-privilege login is the real boundary.
 _MYSQL_DENY = re.compile(r"/\*\+|\b(outfile|dumpfile|load_file|max_execution_time|get_lock|sleep|benchmark|"
-                         r"for\s+update|for\s+share|lock\s+in\s+share\s+mode|processlist)\b", re.I)
+                         r"for\s+update|for\s+share|lock\s+in\s+share\s+mode|processlist|max_statement_time)\b", re.I)
 
 
 def _cell(v, full: bool = False):
@@ -463,7 +463,8 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
     if len(sql) > 5000 or not _QUERY_START.match(sql):
         raise UdcpError("VAL.INVALID_INPUT", "only one read-only query (select, with, explain, show)")
     mysql = PRESETS[conn["preset"]].get("kind") == "mysql"
-    if mysql and _MYSQL_DENY.search(re.sub(r"/\*!?\d*|\*/|--[^\n]*|#[^\n]*", " ", sql) + "\n" + sql):  # for/**/update, /*!50000 */
+    if mysql and _MYSQL_DENY.search(re.sub(r"/\*!?\d*|\*/|--[^\n]*|#[^\n]*", " ", sql) + "\n" + sql + "\n"
+                                    + re.sub(r"/\*(?!!).*?\*/", " ", sql, flags=re.S)):  # for/*x*/update  # for/**/update, /*!50000 */
         raise UdcpError("VAL.INVALID_INPUT", "files, locks, sleeps and hints are not allowed in a query")
 
     def collect(rows_in):
@@ -491,7 +492,9 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
         c._cap = (max_bytes or 0) + dbprobe.MYSQL_MAX_CATALOG_BYTES  # wire bytes; max_bytes counts values
         cur = c.cursor(pymysql.cursors.SSCursor)  # unbuffered: rows stream, nothing past max_rows is decoded
         try:
-            cur.execute("set session max_execution_time = 5000")
+            # MariaDB (same wire protocol) names the statement limit differently, in seconds
+            cur.execute("set session max_statement_time = 5" if "MariaDB" in c.get_server_info()
+                        else "set session max_execution_time = 5000")
             cur.execute("start transaction read only")
             cur.execute(sql)
             rows, cut = collect(iter(cur.fetchone, None))
@@ -509,9 +512,13 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
         _, code = (dbprobe.classify_mysql if mysql else dbprobe.classify)(e)
         if type(e).__name__ in ("SyntaxError", "UndefinedTable", "UndefinedColumn", "ReadOnlySqlTransaction"):
             code = "VAL.INVALID_INPUT"
+        elif type(e).__name__ == "QueryCanceled":  # the 5 s statement_timeout, not a lost connection
+            code = "TIMEOUT.READ"
         err = getattr(e, "args", (None,))[0] if mysql else None
         if err in (1064, 1146, 1054, 1792):  # syntax, unknown table, unknown column, write in a read-only transaction
             code = "VAL.INVALID_INPUT"
+        elif err in (3024, 1969):  # MySQL max_execution_time / MariaDB max_statement_time reached
+            code = "TIMEOUT.READ"
         elif err == 1142:  # the login may not read that table
             code = "PERM.DENIED"
         raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", type(e).__name__) from None
@@ -559,6 +566,8 @@ def refresh_catalog(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(t
     trace = request.state.trace_id
     conn, secret, _ = unsealed(ctx, cid, trace)  # also refuses NOT_CONFIGURED / DISABLED connections
     kind = PRESETS[conn["preset"]].get("kind", "http")
+    if kind == "webhook_out":
+        raise UdcpError("VAL.INVALID_INPUT", "an outgoing webhook has nothing to browse")
     started = time.monotonic()
     try:
         # HTTP: nothing to ask the provider; the base URL and the dataset paths are ours.

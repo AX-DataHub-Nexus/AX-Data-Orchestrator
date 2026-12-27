@@ -23,7 +23,7 @@ from typing import Callable
 
 from sqlalchemy import text
 
-from . import datasets, directory, metrics, notify, ratelimit, storage, tracing, vault
+from . import billing, datasets, directory, metrics, notify, ratelimit, storage, tracing, vault
 from .audit import record
 from .errors import UdcpError
 from .provisioning import system_engine
@@ -60,6 +60,7 @@ def _move(s, jid, to: str, version: int, reason: str, *, fenced: bool = True) ->
 
 
 def claim(kinds=None) -> Job | None:
+    # Fair share: the workspace served least recently goes first, so one workspace's 60 queued ingests do not starve others.
     kinds = list(HANDLERS if kinds is None else kinds)
     if not kinds:
         return None
@@ -67,7 +68,9 @@ def claim(kinds=None) -> Job | None:
         r = s.execute(text("""select id, tenant_id, kind, payload, attempt, max_attempts, row_version, trace_id from platform.jobs
             where state = 'QUEUED' and next_attempt_at <= now() and not quarantined and kind = any(:k)
               and tenant_id in (select id from platform.tenants where state = 'ACTIVE')
-            order by priority, next_attempt_at for update skip locked limit 1"""), {"k": kinds}).one_or_none()
+            order by priority, (select max(h.heartbeat_at) from platform.jobs h where h.tenant_id = jobs.tenant_id
+                and h.heartbeat_at > now() - interval '1 hour') nulls first, next_attempt_at
+            for update skip locked limit 1"""), {"k": kinds}).one_or_none()
         if r is None:
             return None
         v = _move(s, r.id, "INITIALIZING", r.row_version, "dispatch.claimed", fenced=False)
@@ -231,7 +234,7 @@ def _purge_one(s, r) -> None:
     schemas = s.execute(text("select platform.drop_tenant_schemas(:s)"), {"s": r.slug}).scalar_one()  # ADR-0007 data layers
     transition(s, "tenant", r.id, "DELETED", expected_version=r.row_version, actor_type="system", actor_id=ME,
                reason_code="tenant.purged")
-    s.execute(text("update platform.tenants set name = '삭제된 워크스페이스', delete_after = null, "
+    s.execute(text("update platform.tenants set name = '삭제된 워크스페이스', delete_after = null, created_by = null, "
                    "slug = 'zdel_' || left(replace(id::text, '-', ''), 30) where id = :t"), {"t": r.id})
     record(s, r.id, "system:worker", "tenant.purged", "tenant", str(r.id), {"objects": 2 * len(keys), "schemas": schemas})
 
@@ -266,16 +269,48 @@ def prune_audit(only=None) -> int:
 KEEP_CONVERSATIONS = "180 days"  # answers can quote connected data: not kept forever
 
 
+BATCH = 5000  # rows per table per sweep: a backlog drains over sweeps instead of one long transaction
+
+
+def _prune(table: str, where: str) -> int:
+    with system_engine().begin() as s:
+        return s.execute(text(f"""delete from platform.{table} where ctid = any(array(
+            select ctid from platform.{table} where {where} limit {BATCH}))""")).rowcount
+
+
 def expire_conversations() -> int:
     """Agent conversations nobody opened or continued for KEEP_CONVERSATIONS (their messages go by FK cascade)."""
-    with system_engine().begin() as s:
-        return s.execute(text(f"delete from platform.conversations where updated_at < now() - interval '{KEEP_CONVERSATIONS}'")).rowcount
+    return _prune("conversations", f"updated_at < now() - interval '{KEEP_CONVERSATIONS}'")
 
 
 def expire_webhook_events() -> int:
     from .webhooks import KEEP
-    with system_engine().begin() as s:
-        return s.execute(text(f"delete from platform.webhook_events where received_at < now() - interval '{KEEP}'")).rowcount
+    return _prune("webhook_events", f"received_at < now() - interval '{KEEP}'")
+
+
+# Retention of operational rows (0024). Not here: audit events (prune_audit keeps the chain), billing records.
+PRUNE = {
+    "outbox": "published_at < now() - interval '7 days'",
+    "idempotency_keys": "expires_at < now() - interval '1 day'",
+    "state_transitions": f"created_at < now() - interval '{KEEP_AUDIT}'",
+    # a dataset's latest ingest stays: the dataset page shows its state and error
+    "jobs": """state in ('COMPLETED', 'FAILED', 'CANCELLED') and updated_at < now() - interval '90 days'
+        and not exists (select 1 from platform.dataset_versions v where v.job_id = jobs.id)
+        and not exists (select 1 from platform.jobs r where r.retry_of = jobs.id)
+        and (kind <> 'dataset.ingest' or exists (select 1 from platform.jobs n where n.kind = 'dataset.ingest'
+             and n.dataset_id = jobs.dataset_id and n.created_at > jobs.created_at))""",
+}
+
+
+def prune_tables() -> int:
+    n = 0
+    for table, where in PRUNE.items():
+        try:
+            n += _prune(table, where)
+        except Exception:  # one table must not stop the others
+            log.exception("prune %s failed", table)
+            metrics.sweep_errors["n"] += 1
+    return n
 
 
 PAUSE_AFTER = 3  # consecutive failed scheduled ingests before the schedule turns itself off
@@ -317,12 +352,13 @@ def alive() -> int:
 
 
 def sweep() -> None:
-    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_audit, directory.sweep_deleted, notify.relay, notify.warn_expiring):
+    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, directory.sweep_deleted, billing.reconcile_topups, notify.relay, notify.warn_expiring):
         try:
             if done := task():
                 log.info("%s: %d", task.__name__, done)
         except Exception:  # one failing task must not stop the others
             log.exception("%s failed", task.__name__)
+            metrics.sweep_errors["n"] += 1
 
 
 def main() -> None:

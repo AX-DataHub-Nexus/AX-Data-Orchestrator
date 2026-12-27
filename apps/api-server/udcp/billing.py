@@ -14,6 +14,7 @@ import base64
 import logging
 import os
 import uuid
+from contextvars import ContextVar
 from datetime import date
 
 import httpx
@@ -38,6 +39,8 @@ FREE_MESSAGES = 30  # a month, on the free model (assistant.FREE_MODEL), paid fo
 # The allowance is per workspace, so it is also capped per person (across their workspaces) and for the whole service.
 FREE_PER_USER = int(os.environ.get("UDCP_AI_FREE_PER_USER", "60"))  # per 30 days
 FREE_DAILY_CAP = int(os.environ.get("UDCP_AI_FREE_DAILY_CAP", "2000"))  # operator-key calls a day, all workspaces
+# tokens a month per workspace on the free allowance: 30 long tool-loop turns must not cost the operator without end
+FREE_TOKENS = int(os.environ.get("UDCP_AI_FREE_TOKENS", "2000000"))
 # 1 credit = 1 KRW, no bonus on any pack.
 PACKS = [{"amount": a, "credits": a} for a in (5000, 10000, 30000, 50000)]
 
@@ -66,13 +69,15 @@ def provider() -> str:
     raise UdcpError("BILLING.NOT_CONFIGURED", "TOSS_SECRET_KEY/TOSS_CLIENT_KEY not set (SKIPPED)")
 
 
-def _toss(path: str, body: dict, idem: str | None = None) -> dict:
+def _toss(path: str, body: dict | None = None, idem: str | None = None) -> dict:
+    """POST with a body, GET without one."""
     auth = base64.b64encode(f"{os.environ['TOSS_SECRET_KEY']}:".encode()).decode()
     headers = {"Authorization": f"Basic {auth}", "Content-Type": "application/json"}
     if idem:
         headers["Idempotency-Key"] = idem
     try:  # fixed host, never user input
-        r = httpx.post(TOSS_API + path, json=body, headers=headers, timeout=15)
+        r = (httpx.post(TOSS_API + path, json=body, headers=headers, timeout=15) if body is not None
+             else httpx.get(TOSS_API + path, headers=headers, timeout=15))
     except httpx.HTTPError as e:
         raise UdcpError("BILLING.PROVIDER_UNAVAILABLE", type(e).__name__) from None
     data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -97,14 +102,18 @@ def use_ai(tid, actor: str, model: str, free_model: bool, cost: int | None, cred
     -> "own_key" | "free" | "credits"; BILLING.CREDITS_REQUIRED when the balance is short."""
     m = month_start()
     with tenant_session(tid) as s:
-        # shortcut: these counters live in Valkey (lost on restart, a refused call still counts); move them to
-        # Postgres if the free tier is ever abused through that gap.
-        if free_model and cost is not None and ratelimit.take("user", f"free:{actor}", FREE_PER_USER, 30 * 86400) \
-                and ratelimit.take("service", "free", FREE_DAILY_CAP, 86400):
-            if s.execute(text("""insert into platform.ai_usage (tenant_id, month, messages) values (:t, :m, 1)
-                on conflict (tenant_id, month) do update set messages = platform.ai_usage.messages + 1, updated_at = now()
-                where platform.ai_usage.messages < :q returning messages"""), {"t": tid, "m": m, "q": FREE_MESSAGES}).first():
+        if free_model and cost is not None and s.execute(text("""insert into platform.ai_usage (tenant_id, month, messages)
+                values (:t, :m, 1) on conflict (tenant_id, month) do update set messages = platform.ai_usage.messages + 1,
+                updated_at = now() where platform.ai_usage.messages < :q
+                  and platform.ai_usage.input_tokens + platform.ai_usage.output_tokens < :tok returning messages"""),
+                {"t": tid, "m": m, "q": FREE_MESSAGES, "tok": FREE_TOKENS}).first():
+            # only a call the workspace allowance covers counts against the person and the service (else paid
+            # traffic would drain the free cap). shortcut: these counters live in Valkey (lost on restart).
+            if ratelimit.take("user", f"free:{actor}", FREE_PER_USER, 30 * 86400) \
+                    and ratelimit.take("service", "free", FREE_DAILY_CAP, 86400):
                 return "free"
+            s.execute(text("update platform.ai_usage set messages = messages - 1 where tenant_id = :t and month = :m"),
+                      {"t": tid, "m": m})  # not free after all: give the workspace its message back, pay below
         s.execute(text("insert into platform.ai_usage (tenant_id, month) values (:t, :m) on conflict do nothing"),
                   {"t": tid, "m": m})  # a row for add_tokens
         if cost is None:
@@ -125,14 +134,20 @@ def refund_ai(tid, actor: str, model: str, kind: str, cost: int | None) -> None:
     with tenant_session(tid) as s:
         if kind == "free":
             s.execute(text("update platform.ai_usage set messages = greatest(messages - 1, 0), updated_at = now() "
-                           "where month = :m"), {"m": month_start()})
+                           "where tenant_id = :t and month = :m"), {"t": tid, "m": month_start()})
         elif kind == "credits" and cost:
-            s.execute(text("update platform.credit_balances set balance = balance + :c, updated_at = now()"), {"c": cost})
+            s.execute(text("update platform.credit_balances set balance = balance + :c, updated_at = now() where tenant_id = :t"),
+                      {"c": cost, "t": tid})
             s.execute(text("insert into platform.credit_ledger (tenant_id, delta, reason, ref, actor) "
                            "values (:t, :d, 'refund', :r, :a)"), {"t": tid, "d": cost, "r": model[:120], "a": actor})
 
 
+TURNS: ContextVar[list | None] = ContextVar("ai_turns", default=None)  # assistant._refund: did any turn succeed?
+
+
 def add_tokens(tid, input_tokens: int, output_tokens: int) -> None:
+    if (turns := TURNS.get()) is not None:
+        turns.append(1)
     with tenant_session(tid) as s:
         s.execute(text("""update platform.ai_usage set input_tokens = input_tokens + :i, output_tokens = output_tokens + :o,
             updated_at = now() where tenant_id = :t and month = :m"""),
@@ -173,6 +188,26 @@ def overview(ctx: TenantCtx = Depends(tenant)):
 
 class TopupIn(BaseModel):
     amount: int
+
+
+def _settle(s, tid, t, actor: str, failed: str | None, pkey, receipt, trace) -> None:
+    """Close a PENDING top-up: FAILED with its code, or DONE with the credits added (inside the caller's row lock)."""
+    if failed:
+        s.execute(text("update platform.topups set state = 'FAILED', failure_code = :f, updated_at = now() "
+                       "where order_id = :o"), {"f": failed, "o": t.order_id})
+        record(s, tid, actor, "credits.topup_failed", "topup", t.order_id,
+               {"amount": t.amount}, trace)
+    else:
+        s.execute(text("update platform.topups set state = 'DONE', payment_key = :k, receipt_url = :r, updated_at = now() "
+                       "where order_id = :o"), {"k": pkey, "r": receipt, "o": t.order_id})
+        s.execute(text("""insert into platform.credit_balances (tenant_id, balance) values (:t, :c)
+            on conflict (tenant_id) do update set balance = platform.credit_balances.balance + :c, updated_at = now()"""),
+                  {"t": tid, "c": t.credits})
+        s.execute(text("insert into platform.credit_ledger (tenant_id, delta, reason, ref, actor) "
+                       "values (:t, :d, 'topup', :r, :a)"), {"t": tid, "d": t.credits, "r": t.order_id,
+                                                              "a": actor})
+        record(s, tid, actor, "credits.topped_up", "topup", t.order_id,
+               {"amount": t.amount, "credits": t.credits, "mock": t.provider == "mock"}, trace)
 
 
 @router.post("/billing/topups", status_code=201)
@@ -239,24 +274,49 @@ def confirm_topup(body: ConfirmIn, request: Request, ctx: TenantCtx = Depends(te
             if d.get("status") != "DONE" or d.get("totalAmount", t.amount) != t.amount:
                 failed = str(d.get("code") or d.get("status"))[:100]
             pkey = d.get("paymentKey") or body.payment_key
-            r = (d.get("receipt") or {}).get("url")
-            receipt = r if isinstance(r, str) and r.startswith("https://") and len(r) <= 500 else None
-        if failed:
-            s.execute(text("update platform.topups set state = 'FAILED', failure_code = :f, updated_at = now() "
-                           "where order_id = :o"), {"f": failed, "o": t.order_id})
-            record(s, ctx.tenant_id, ctx.principal.sub, "credits.topup_failed", "topup", t.order_id,
-                   {"amount": t.amount}, request.state.trace_id)
-        else:
-            s.execute(text("update platform.topups set state = 'DONE', payment_key = :k, receipt_url = :r, updated_at = now() "
-                           "where order_id = :o"), {"k": pkey, "r": receipt, "o": t.order_id})
-            s.execute(text("""insert into platform.credit_balances (tenant_id, balance) values (:t, :c)
-                on conflict (tenant_id) do update set balance = platform.credit_balances.balance + :c, updated_at = now()"""),
-                      {"t": ctx.tenant_id, "c": t.credits})
-            s.execute(text("insert into platform.credit_ledger (tenant_id, delta, reason, ref, actor) "
-                           "values (:t, :d, 'topup', :r, :a)"), {"t": ctx.tenant_id, "d": t.credits, "r": t.order_id,
-                                                                  "a": ctx.principal.sub})
-            record(s, ctx.tenant_id, ctx.principal.sub, "credits.topped_up", "topup", t.order_id,
-                   {"amount": t.amount, "credits": t.credits, "mock": t.provider == "mock"}, request.state.trace_id)
+            receipt = _receipt(d)
+        _settle(s, ctx.tenant_id, t, ctx.principal.sub, failed, pkey, receipt, request.state.trace_id)
     if failed:  # raised after the commit, so the FAILED row sticks
         raise UdcpError("BILLING.PAYMENT_FAILED", failed)
     return {"state": "DONE", "credits": t.credits, "balance": balance(ctx.tenant_id)}
+
+
+def _receipt(d: dict) -> str | None:
+    r = (d.get("receipt") or {}).get("url")
+    return r if isinstance(r, str) and r.startswith("https://") and len(r) <= 500 else None
+
+
+def reconcile_topups() -> int:
+    """Worker sweep: Toss top-ups left PENDING (the browser never came back, or our side failed after Toss approved).
+    Ask Toss by order id and settle: DONE adds the credits, ABORTED/EXPIRED/CANCELED fail it, a payment Toss never saw
+    fails after a day. Needs an API-individual secret key (test_sk/live_sk); a widget key (gsk) cannot look up orders."""
+    if not os.environ.get("TOSS_SECRET_KEY"):
+        return 0
+    from .provisioning import system_engine
+    with system_engine().connect() as c:
+        rows = c.execute(text("""select tenant_id, order_id, created_at < now() - interval '1 day' as stale from platform.topups
+            where state = 'PENDING' and provider = 'toss' and created_at < now() - interval '15 minutes'
+            order by created_at limit 20""")).all()
+    settled = 0
+    for r in rows:
+        try:
+            d = _toss(f"/v1/payments/orders/{r.order_id}")  # our own order id: nx-t + hex
+        except UdcpError as e:
+            if not (r.stale and e.code == "BILLING.PAYMENT_FAILED" and str(e.detail).startswith("NOT_FOUND")):
+                log.warning("top-up reconcile %s: %s", r.order_id, e.code)
+                continue
+            d = {"status": "EXPIRED"}
+        status = d.get("status")
+        if status not in ("DONE", "ABORTED", "EXPIRED", "CANCELED"):
+            continue  # still in progress at Toss
+        with tenant_session(r.tenant_id) as s:
+            t = s.execute(text("select * from platform.topups where order_id = :o for update"), {"o": r.order_id}).one()
+            if t.state != "PENDING":
+                continue  # a confirm settled it meanwhile
+            ok = status == "DONE" and d.get("totalAmount") == t.amount and d.get("orderId", t.order_id) == t.order_id
+            if status == "DONE" and not ok:
+                log.error("top-up reconcile %s: Toss amount does not match the order", r.order_id)
+            _settle(s, r.tenant_id, t, "system:reconcile", None if ok else ("AMOUNT_MISMATCH" if status == "DONE" else status),
+                    d.get("paymentKey") or t.payment_key, _receipt(d), None)
+        settled += 1
+    return settled

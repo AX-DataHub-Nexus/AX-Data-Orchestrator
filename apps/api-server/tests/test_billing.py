@@ -114,6 +114,15 @@ class FakeToss(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def do_GET(self):  # noqa: N802
+        SEEN.append({"path": self.path})
+        status, body = REPLY.pop(0)
+        out = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(out)
+
     def log_message(self, *a):
         pass
 
@@ -171,3 +180,61 @@ def test_free_allowance_is_also_capped_per_person(ws, monkeypatch):
         billing.use_ai(tid, actor, "m:x", True, 5)
     assert e.value.code == "BILLING.CREDITS_REQUIRED"
     assert billing.use_ai(tid, "zz-" + uuid.uuid4().hex, "m:x", True, 5) == "free"  # a teammate is not affected
+
+
+def test_pending_toss_topups_are_reconciled_by_order_id(ws, monkeypatch):
+    """MOCK: a local fake Toss server. The browser never came back; the worker asks Toss and settles."""
+    u, tid = ws
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeToss)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(billing, "TOSS_API", f"http://127.0.0.1:{srv.server_address[1]}")
+    monkeypatch.setenv("TOSS_SECRET_KEY", "test_sk_mock")
+    monkeypatch.setenv("TOSS_CLIENT_KEY", "test_ck_mock")
+    SEEN.clear()
+    REPLY.clear()
+    try:
+        paid, dropped, waiting = start(u, tid, 5000), start(u, tid, 5000), start(u, tid, 5000)
+        import os
+
+        from sqlalchemy import create_engine
+        e = os.environ  # superuser stands in for time passing
+        admin = create_engine(f"postgresql+psycopg://{e['PG_ADMIN_USER']}:{e['PG_ADMIN_PASSWORD']}@127.0.0.1:{e['PG_PORT']}/{e['PG_DATABASE']}")
+        with admin.begin() as c:
+            c.execute(text("update platform.topups set created_at = now() - interval '20 minutes' where tenant_id = :t"), {"t": tid})
+            c.execute(text("update platform.topups set created_at = now() - interval '2 days' where order_id = :o"), {"o": dropped["order_id"]})
+        admin.dispose()
+        replies = {paid["order_id"]: (200, {"status": "DONE", "orderId": paid["order_id"], "paymentKey": "pk_r", "totalAmount": 5000}),
+                   dropped["order_id"]: (404, {"code": "NOT_FOUND_PAYMENT", "message": "x"}),
+                   waiting["order_id"]: (200, {"status": "IN_PROGRESS", "orderId": waiting["order_id"]})}
+        monkeypatch.setattr(billing, "_toss", _fake_by_order(billing._toss, replies))
+        assert billing.reconcile_topups() >= 2
+        with system_engine().connect() as s:
+            got = dict(s.execute(text("select order_id, state from platform.topups where tenant_id = :t"), {"t": tid}).all())
+        assert got == {paid["order_id"]: "DONE", dropped["order_id"]: "FAILED", waiting["order_id"]: "PENDING"}
+        assert billing.balance(tid) == 5000
+        assert billing.reconcile_topups() == 0 or billing.balance(tid) == 5000  # a second pass never credits twice
+    finally:
+        srv.shutdown()
+
+
+def _fake_by_order(real, replies):
+    def call(path, body=None, idem=None):
+        oid = path.rsplit("/", 1)[-1]
+        if oid in replies:
+            REPLY.append(replies[oid])
+            return real(path, body, idem)
+        raise UdcpError("BILLING.PROVIDER_UNAVAILABLE", "other test's order")
+    return call
+
+
+def test_free_allowance_stops_at_the_monthly_token_budget(ws, monkeypatch):
+    import uuid
+    _, tid = ws
+    monkeypatch.setattr(billing, "FREE_TOKENS", 1000)
+    actor = "zz-" + uuid.uuid4().hex
+    assert billing.use_ai(tid, actor, "m:x", True, 5) == "free"
+    billing.add_tokens(tid, 900, 200)  # one long tool loop used the month's budget
+    with pytest.raises(UdcpError) as e:
+        billing.use_ai(tid, actor, "m:x", True, 5)
+    assert e.value.code == "BILLING.CREDITS_REQUIRED"
+    assert billing.use_ai(tid, actor, "m:x", True, None) == "own_key"  # the workspace's own key is not capped

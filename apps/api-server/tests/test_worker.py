@@ -194,3 +194,36 @@ def test_heartbeat_survives_a_transient_db_error(monkeypatch):
     with pytest.raises(SystemExit):
         worker._heartbeat(uuid.uuid4(), threading.Event())
     assert len(calls) == 2
+
+
+def test_retention_prunes_old_finished_jobs_but_keeps_referenced_ones(tenant, kind):
+    import os
+
+    from sqlalchemy import create_engine
+    worker.HANDLERS[kind] = lambda j: {}
+    old, target, fresh = (job(tenant, kind) for _ in range(3))
+    for _ in range(3):
+        assert worker.run(worker.claim()) == "COMPLETED"
+    retry = job(tenant, kind)
+    e = os.environ  # superuser stands in for time passing
+    admin = create_engine(f"postgresql+psycopg://{e['PG_ADMIN_USER']}:{e['PG_ADMIN_PASSWORD']}@127.0.0.1:{e['PG_PORT']}/{e['PG_DATABASE']}")
+    with admin.begin() as c:
+        c.execute(text("update platform.jobs set retry_of = :t where id = :r"), {"t": target, "r": retry})
+        c.execute(text("update platform.jobs set updated_at = now() - interval '91 days' where id in (:a, :b)"), {"a": old, "b": target})
+        c.execute(text("update platform.state_transitions set created_at = now() - interval '731 days' where entity_id = :a"), {"a": old})
+    admin.dispose()
+    assert worker.prune_tables() >= 4  # the job and its three transitions
+    with system_engine().connect() as s:
+        left = set(s.execute(text("select id from platform.jobs where id in (:a, :b, :c)"), {"a": old, "b": target, "c": fresh}).scalars())
+        assert left == {target, fresh}  # target: a retry points at it
+        assert history(old) == []
+        assert len(history(target)) == 3
+
+
+def test_claim_serves_the_least_recently_served_workspace_first(tenant, other_tenant, kind):
+    worker.HANDLERS[kind] = lambda j: {}
+    first, second = job(tenant, kind), job(tenant, kind)
+    theirs = job(other_tenant, kind)  # queued last
+    assert worker.claim().id == first
+    assert worker.claim().id == theirs  # not the first workspace's second job
+    assert worker.claim().id == second

@@ -7,6 +7,7 @@ inventing its own. Messages are Korean, for operators.
 import json
 import re
 
+from . import browse
 from .errors import UdcpError
 
 MAX_ROWS = 100_000
@@ -41,9 +42,33 @@ def records(doc, path: str | None) -> list:
         for v in doc.values():
             if isinstance(v, list) and v and all(isinstance(x, dict) for x in v[:20]):
                 return v
+        if doc and (err := _error_reply(doc)):
+            raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}")
         if doc:
             return [doc]  # a single object becomes one row
     raise UdcpError("DATA.NO_RECORDS", "no list of records found")
+
+
+_ERR_KEYS = ("error", "errors", "error_message", "errMsg", "returnAuthMsg", "fault")
+_CODE_KEYS = ("resultCode", "result_code", "returnReasonCode")
+_MSG_KEYS = ("message", "MESSAGE", "msg", "resultMsg")  # a bare 'code' is only an error code next to a message
+_OK_CODES = {"0", "00", "000", "200", "INFO-000", "OK", "SUCCESS", "NORMAL_SERVICE"}
+
+
+def _error_reply(doc: dict, depth: int = 0) -> str | None:
+    """An error envelope sent with HTTP 200 (data.go.kr resultCode, Seoul INFO-200, {'error': ...}): never one row."""
+    for k in _ERR_KEYS:
+        if doc.get(k):
+            return k
+    for k in _CODE_KEYS + (("code", "CODE") if any(m in doc for m in _MSG_KEYS) else ()):
+        v = doc.get(k)
+        if isinstance(v, (str, int)) and str(v).upper() not in _OK_CODES:
+            return f"{k}={str(v)[:20]}"
+    if depth < 2:
+        for v in doc.values():
+            if isinstance(v, dict) and (err := _error_reply(v, depth + 1)):
+                return err
+    return None
 
 
 def flatten(rec, prefix: str = "", depth: int = 0) -> dict:
@@ -81,6 +106,42 @@ def _type(v) -> str:
     if isinstance(v, dict):
         return "object"
     return "string"
+
+
+NUM = re.compile(r"-?(0|[1-9]\d{0,14}|[1-9]\d{0,2}(,\d{3}){1,4})(\.\d+)?")  # no leading zero: codes like 00123 stay text
+
+
+def coerce(rows: list[dict]) -> list[dict]:
+    """Numbers sent as text ("1,234", "36.5"), common in Korean open data, become numbers when every non-empty value of
+    a column is one. A column with any other text (a code, "-", "없음") keeps its text as sent; RAW is never changed."""
+    cols: dict[str, bool] = {}
+    for r in rows:
+        for k, v in r.items():
+            if v is None or v == "":
+                continue
+            cols[k] = cols.get(k, True) and isinstance(v, str) and bool(NUM.fullmatch(v.strip()))
+
+    def num(v: str):
+        t = v.strip().replace(",", "")
+        return float(t) if "." in t else int(t)
+    keep = [k for k, ok in cols.items() if ok]
+    if not keep:
+        return rows
+    return [r | {k: num(r[k]) for k in keep if isinstance(r.get(k), str) and r[k] != ""} for r in rows]
+
+
+def _shape(v: str) -> str:
+    """'kim@ex.com' -> 'k••@e•.c••', '010-1234-5678' -> '•••-••••-••••': length and separators, not the value
+    (a segment keeps its first letter, digits never show)."""
+    out, start = [], True
+    for ch in v[:40]:
+        if ch in "@.-_ /:+()":
+            out.append(ch)
+            start = True
+        else:
+            out.append(ch if start and not ch.isdigit() else "•")
+            start = False
+    return "".join(out)
 
 
 def _more_pages(doc, n: int) -> bool:
@@ -136,6 +197,12 @@ def analyze(rows: list[dict], doc=None, wanted: list[str] | None = None) -> tupl
         elif "phone" in lname or "mobile" in lname or (strs and not f.get("format")
                                                        and sum(bool(PHONE.match(s)) for s in strs) / len(strs) > 0.8):
             f["pii"] = "phone"
+        elif browse.pii_column(name, "") and not nums:
+            f["pii"] = "personal"
+        if f.get("pii"):  # sample policy: a personal-data column shows its shape, never its values (min/max too)
+            f["sample"] = [_shape(str(v)) for v in present[:3]]
+            if f.get("format") != "date":
+                f.pop("min", None), f.pop("max", None)
         fields.append(f)
     return fields, {"rows": n, "columns": len(fields)}, suggest(fields, n, doc, wanted or [])
 

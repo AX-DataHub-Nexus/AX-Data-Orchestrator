@@ -86,6 +86,7 @@ def test_storage_is_write_once():
 # ---- end to end ------------------------------------------------------------------------------------------------
 
 TICK: list = []
+ONCE: list = []
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -115,6 +116,31 @@ class Provider(BaseHTTPRequestHandler):
         elif u.path == "/feed":  # cursor: c1 -> c2 -> c2 again (a stuck API must not loop)
             c = q.get("cursor", "")
             body = json.dumps({"data": [{"id": c or "first"}], "meta": {"next": "c2" if c else "c1"}}).encode()
+        elif u.path == "/capped" and q.get("page") not in (None, "1"):  # a provider's page limit: page 2 is refused
+            self.send_response(400)
+            self.end_headers()
+            return
+        elif u.path == "/capped":
+            body = json.dumps({"data": [{"id": 1}, {"id": 2}]}).encode()
+        elif u.path.startswith("/range/"):  # ECOS style /range/{start}/{end}: five rows in all
+            lo, hi = map(int, u.path.split("/")[2:4])
+            body = json.dumps({"row": [{"id": i} for i in range(lo, min(hi, 5) + 1)]}).encode()
+        elif u.path == "/links":  # the whole next URL in the body; page 2 points at another host
+            host = self.headers["Host"]
+            body = json.dumps({"data": [{"id": q.get("p", "1")}],
+                               "next": f"http://{host}/links?p=2" if "p" not in q else "http://evil.example/links?p=3"}).encode()
+        elif u.path == "/gh":  # GitHub style: the next page is in the Link header
+            n = int(q.get("page", "1"))
+            body = json.dumps([{"id": n}]).encode()
+            self.send_response(200)
+            if n < 3:
+                self.send_header("Link", f'<http://{self.headers["Host"]}/gh?page={n + 1}>; rel="next", <http://x/gh?page=3>; rel="last"')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        elif u.path == "/once":  # rows on the first call, empty afterwards (an upstream outage that answers 200 [])
+            ONCE.append(1)
+            body = json.dumps([{"id": 1}] if len(ONCE) == 1 else []).encode()
         self.send_response(200)
         self.end_headers()
         self.wfile.write(body)
@@ -179,12 +205,21 @@ def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
     codes = {s["code"] for s in got["latest"]["suggestions"]}
     assert {"KEY", "MORE_PAGES", "PII", "BRIEF_COVERAGE"} <= codes
     assert client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2", headers=h(u, tid)).json()["total"] == 3
+    first = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2", headers=h(u, tid)).json()["rows"]
+    rest = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2&offset=2", headers=h(u, tid)).json()["rows"]
+    assert len(first) == 2 and len(rest) == 1 and rest[0] not in first  # pages do not overlap
 
     r = client.get(f"/api/v1/datasets/{d['id']}/export.csv", headers=h(u, tid))
     table = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
     assert table[0][:2] == ["id", "total"] and len(table) == 4
     assert table[3][table[0].index("customer.email")].startswith("'=")  # formula neutralised
     assert table[3][table[0].index("total")] == "-1"  # numbers are not formulas
+    x = client.get(f"/api/v1/datasets/{d['id']}/export.xlsx", headers=h(u, tid))
+    import zipfile
+    sheet = zipfile.ZipFile(io.BytesIO(x.content)).read("xl/worksheets/sheet1.xml").decode()
+    assert x.headers["content-type"].startswith("application/vnd.openxmlformats") and sheet.count("<row ") == 4
+    assert "<f>" not in sheet and 't="inlineStr"><is><t xml:space="preserve">=' in sheet  # text, never a formula
+    assert client.get(f"/api/v1/datasets/{d['id']}/export.pdf", headers=h(u, tid)).status_code == 422
 
     with system_engine().begin() as s:
         raw_key = s.execute(text("select raw_key from platform.dataset_versions where dataset_id = :d"),
@@ -472,3 +507,108 @@ def test_a_mysql_query_becomes_a_dataset_and_writes_are_refused(ws, monkeypatch)
         "connection_id": cid, "name": "w", "sql": "with t as (select 1) delete from fixture.ro_check"}).json()
     job = drain(w["job_id"])
     assert job["state"] == "FAILED" and job["result"]["error_code"] == "VAL.INVALID_INPUT"
+
+
+def test_dataset_count_and_daily_runs_are_capped(ws, base, monkeypatch):
+    import udcp.datasets as dsm
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    monkeypatch.setattr(dsm, "MAX_DATASETS", 1)
+    first = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "a", "path": "/orders"})
+    assert first.status_code == 201, first.text
+    r = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "b", "path": "/orders"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.QUOTA_EXCEEDED"
+    monkeypatch.setattr(dsm, "RUNS_PER_DAY", 1)  # the create above was this workspace's one run today
+    r = client.post(f"/api/v1/datasets/{first.json()['id']}/refresh", headers=h(u, tid))
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+    drain(first.json()["job_id"])
+
+
+def test_paging_reports_more_rows_and_keeps_pages_before_a_refused_one(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    at_max = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "m", "path": "/items", "records_path": "data", "page_param": "page", "max_pages": 2}).json()
+    job = drain(at_max["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 4 and job["result"]["truncated"] is True
+    refused = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "c", "path": "/capped", "records_path": "data", "page_param": "page", "max_pages": 5}).json()
+    job = drain(refused["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 2 and job["result"]["truncated"] is True
+
+
+def test_an_empty_reply_never_replaces_good_data(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    ONCE.clear()
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/once"}).json()
+    assert drain(d["job_id"])["state"] == "COMPLETED"
+    again = client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()
+    job = drain(again["job_id"])
+    assert job["state"] in ("FAILED", "RETRYING") and job["result"]["error_code"] == "DATA.NO_RECORDS"
+    rows = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=5", headers=h(u, tid)).json()["rows"]
+    assert rows == [{"id": 1}]  # the earlier version is still the latest
+
+
+@pytest.mark.parametrize("doc", [
+    {"response": {"header": {"resultCode": "30", "resultMsg": "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"}}},
+    {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터가 없습니다."}},
+    {"error": {"message": "invalid key"}},
+])
+def test_an_error_envelope_with_http_200_is_never_one_row(doc):
+    with pytest.raises(UdcpError) as e:
+        profile.records(doc, None)
+    assert e.value.code == "DATA.NO_RECORDS"
+
+
+def test_a_single_real_object_is_still_one_row():
+    assert profile.records({"code": "KR", "name": "Korea"}, None) == [{"code": "KR", "name": "Korea"}]
+    assert profile.records({"response": {"header": {"resultCode": "00"}, "body": {"total": 1}}}, None)
+
+
+def test_numbers_sent_as_text_become_numbers_but_codes_stay_text():
+    rows = profile.coerce([{"n": "1,234", "t": "36.5", "zip": "01234", "mix": "3", "e": ""},
+                           {"n": "-7", "t": "0.25", "zip": "12345", "mix": "-", "e": ""}])
+    assert rows == [{"n": 1234, "t": 36.5, "zip": "01234", "mix": "3", "e": ""},
+                    {"n": -7, "t": 0.25, "zip": "12345", "mix": "-", "e": ""}]
+    assert profile.coerce([{"id": "12345678901234567890"}]) == [{"id": "12345678901234567890"}]  # beyond JS safe ints
+
+
+def test_range_paging_fills_start_and_end_in_the_path(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    bad = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "r", "path": "/range/{start}/9"})
+    assert bad.status_code == 422
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "r", "path": "/range/{start}/{end}", "records_path": "row", "page_size": 2, "max_pages": 10}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 5 and job["result"]["truncated"] is False  # 1-2, 3-4, 5
+    rows = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=10", headers=h(u, tid)).json()["rows"]
+    assert [r["id"] for r in rows] == [1, 2, 3, 4, 5]
+
+
+def test_a_next_page_url_is_followed_on_the_same_host_only(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "l", "path": "/links", "records_path": "data", "page_param": "p", "next_path": "next", "max_pages": 5}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 2 and job["result"]["truncated"] is True
+
+
+def test_personal_data_columns_show_shape_not_values():
+    fields, _, _ = profile.analyze([{"email": "kim@ex.com", "phone": "010-1234-5678", "amount": 5, "name_kr": "홍길동"},
+                                    {"email": "lee@ex.com", "phone": "010-9999-0000", "amount": 7, "name_kr": "김철수"}])
+    f = {x["name"]: x for x in fields}
+    assert f["email"]["sample"] == ["k••@e•.c••", "l••@e•.c••"] and "min" not in f["email"]
+    assert f["phone"]["sample"] == ["•••-••••-••••", "•••-••••-••••"]
+    assert f["amount"]["sample"] == ["5", "7"] and f["amount"]["min"] == 5  # not personal data
+
+
+def test_the_link_header_leads_to_the_next_page(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "g", "path": "/gh", "next_path": "@link", "max_pages": 10}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 3 and job["result"]["truncated"] is False

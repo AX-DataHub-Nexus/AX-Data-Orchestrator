@@ -22,7 +22,7 @@ test('example data connects', async ({ page }) => {
 test('webhook shows its receiving address', async ({ page }) => {
   await page.goto('/app/sources')
   await page.getByRole('button', { name: '데이터 연결', exact: true }).click()
-  await page.getByRole('button', { name: /웹훅/ }).click()
+  await page.getByRole('button', { name: '웹훅 (받기)' }).click()
   await page.getByLabel(/서명 비밀값/).fill('e2e-signing-secret-0123456789')
   await page.getByRole('button', { name: '저장하고 연결 확인' }).click()
   await expect(page.getByText('받는 주소')).toBeVisible()  // the new connection opens on its own
@@ -45,6 +45,7 @@ test('API token is shown once and can be revoked', async ({ page }) => {
   await expect(page.locator('code', { hasText: /^nx_/ })).toBeVisible()
   await page.getByRole('button', { name: '다 했어요' }).click()
   await expect(page.getByText('e2e', { exact: true })).toBeVisible()
+  page.once('dialog', d => d.accept())  // revoking asks first
   await page.getByRole('button', { name: '폐기' }).click()
   await expect(page.getByText('API 토큰이 없어요')).toBeVisible()
 })
@@ -82,7 +83,7 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
   }).toPass({ timeout: 25_000 })
   await page.getByText(/SQL 조회 · \d+행/).click()
   await expect(page.getByText('실행 이력')).toBeVisible()
-  await expect(page.getByRole('listitem').filter({ hasText: /\d+행$/ }).getByText('완료')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: /\d+행$/, hasNot: page.getByRole('button') }).getByText('완료')).toBeVisible()  // a run row, not the dataset row around it
   page.once('dialog', (d) => void d.accept())
   await page.getByRole('button', { name: '데이터셋 삭제' }).click()
   await expect(page.getByText(/SQL 조회 · \d+행/)).toHaveCount(0)

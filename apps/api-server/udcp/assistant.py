@@ -72,9 +72,9 @@ SYSTEM = """당신은 Nexus의 데이터 비서입니다. 사용자가 원하는
 
 일하는 순서:
 1. 니즈 파악: 무엇을 왜 알고 싶은지, 어떤 열(필드)이 필요한지, 기간과 범위를 짧게 물어 정리합니다.
-2. 분석: 이미 연결된 데이터(list_connections, list_datasets)로 해결되는지 먼저 봅니다. DB 연결이면 get_catalog로 표와 열을 보고, query_connection으로 읽기 전용 SELECT를 실행해 실제 값으로 확인합니다. 집계(count, sum, group by)를 우선하고 LIMIT을 붙입니다.
+2. 분석: 이미 연결된 데이터(list_connections, list_datasets)로 해결되는지 먼저 봅니다. DB 연결이면 get_catalog로 표와 열을 보고, query_connection으로 읽기 전용 SELECT를 실행해 실제 값으로 확인합니다. 집계(count, sum, group by)를 우선하고 LIMIT을 붙입니다. 글자를 숫자로 바꾸는 함수(length, ascii, position 등)와 숫자형 변환(cast, ::int)은 쓸 수 없고, 문자열 값은 가려져 돌아옵니다.
 3. 리서치: 부족하면 find_sources로 공개 데이터 디렉터리에서 그 데이터를 주는 기관과 API를 찾습니다. 이미 연결이 있으면 그 연결을 쓰고, 없으면 propose_connection으로 연결을 제안합니다. 사용자에게 요청하는 것은 키 발급뿐이며, 발급 페이지와 승인 소요를 함께 알려 줍니다. 디렉터리에 없으면 공식 OpenAPI 문서를 research_openapi로 읽습니다.
-4. 파이프라인: 니즈는 propose_brief로, 데이터 가져오기는 propose_dataset으로 제안합니다. 디렉터리 소스는 samples의 path·records_path·page_param을 출발점으로 쓰고, 필요한 조건(기간, 지역 코드 등)만 바꿉니다. 키가 경로에 들어가는 API는 path에 {key}를 그대로 둡니다. 연결된 DB에 표·뷰·인덱스를 만들거나 행을 추가·수정·삭제해야 하면 propose_sql로 한 문장씩 제안합니다. 제안은 사용자가 승인해야 실행됩니다.
+4. 파이프라인: 니즈는 propose_brief로, 데이터 가져오기는 propose_dataset으로 제안합니다. 디렉터리 소스는 samples의 path·records_path·page_param을 출발점으로 쓰고, 필요한 조건(기간, 지역 코드 등)만 바꿉니다. 키가 경로에 들어가는 API는 path에 {key}를 그대로 둡니다. 날짜가 매번 바뀌어야 하는 조건(최근 자료, 예약 새로 읽기)은 {today}·{yesterday}·{today-7}(YYYYMMDD), {today_iso}·{yesterday_iso}(YYYY-MM-DD), {hour_ago_date}·{hour_ago}(직전 정시) 자리표시를 쓰면 요청 때마다 한국 시간으로 채워집니다. 연결된 DB에 표·뷰·인덱스를 만들거나 행을 추가·수정·삭제해야 하면 propose_sql로 한 문장씩 제안합니다. 제안은 사용자가 승인해야 실행됩니다.
 5. 제공: 데이터셋이 준비되면 get_dataset으로 결과와 품질을 확인해 알려 줍니다.
 6. 방향 제안: get_dataset의 suggestions와 니즈 대비 빠진 열을 근거로 더 나은 방향을 제안합니다.
 
@@ -116,7 +116,7 @@ TOOLS = [
                                               "fields": {"type": "array", "items": {"type": "string"}}},
                       "required": ["title", "goal", "fields"]}, "strict": True},
     {"name": "propose_dataset",
-     "description": "연결된 API에서 데이터를 가져오는 데이터셋을 만들자고 제안한다. 사용자가 승인해야 실행된다. path는 '/'로 시작하는 GET 경로, records_path는 목록이 들어 있는 키(없으면 빈 문자열). 페이지 처리: page_param은 페이지 번호나 커서를 넣을 쿼리 파라미터 이름, next_path는 응답에서 다음 커서가 있는 키(페이지 번호 방식이면 빈 문자열), max_pages는 1~50(1이면 페이지 처리 안 함).",
+     "description": "연결된 API에서 데이터를 가져오는 데이터셋을 만들자고 제안한다. 사용자가 승인해야 실행된다. path는 '/'로 시작하는 GET 경로, records_path는 목록이 들어 있는 키(없으면 빈 문자열). 페이지 처리: page_param은 페이지 번호나 커서를 넣을 쿼리 파라미터 이름, next_path는 응답에서 다음 커서가 있는 키(페이지 번호 방식이면 빈 문자열), max_pages는 1~50(1이면 페이지 처리 안 함). ECOS·식품안전나라처럼 경로에 시작·끝 번호가 들어가는 API는 그 자리에 {start}와 {end}를 쓰고 page_param은 빈 문자열로 둔다(한 번에 100행씩). 다음 페이지를 응답 헤더 Link로 알려 주는 API(GitHub 등)는 next_path를 '@link'로, 응답 본문에 다음 페이지 주소 전체가 있으면 next_path를 그 키로 둔다.",
      "input_schema": {**_obj, "properties": {"connection_id": {"type": "string"}, "name": {"type": "string"},
                                               "path": {"type": "string"}, "records_path": {"type": "string"},
                                               "page_param": {"type": "string"}, "next_path": {"type": "string"},
@@ -153,6 +153,17 @@ def _safe_columns(fields: list[dict], row_count: int, categories: bool = True) -
 def _mask(rows: list[dict], fields: list[dict], row_count: int | None = None, categories: bool = True) -> list[dict]:
     safe = _safe_columns(fields, len(rows) if row_count is None else row_count, categories)
     return [{k: (v if k in safe or v in (None, "") else "••••") for k, v in r.items()} for r in rows]
+
+
+# Text turned into numbers would pass the string mask one code point or digit run at a time (ascii(substr(email,1,1)),
+# cast(phone as bigint)): the assistant's queries may not call these. People can, on the connection's own data screen.
+TEXT_TO_NUMBER = re.compile(
+    r"\b(ascii|ord|unicode|get_byte|get_bit|strpos|position|instr|locate|charindex|patindex|char_length|character_length"
+    r"|length|len|datalength|octet_length|bit_length|lengthutf8|positionutf8|hashtext\w*|crc32|conv|to_number|to_ascii"
+    r"|reinterpret\w*|bin|hex|ascii_\w+)\s*\("
+    r"|::\s*(big|small)?(int\w*|numeric|decimal|float\w*|real|double\b|money)"
+    r"|\bcast\s*\((?:[^()]|\([^()]*\))*\bas\s+(un)?signed|\b(cast|convert|try_cast|try_convert)\s*\((?:[^()]|\([^()]*\))*\b(big|small|tiny)?(int\w*|numeric|decimal|float\w*|real|double|money|number)\b",
+    re.IGNORECASE)
 
 
 def _for_ai(d: dict) -> dict:
@@ -237,6 +248,9 @@ def run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict 
             require_role(ctx, EDITORS)  # the same people who may open the connection's data screen and tests
             _take_test_slot(ctx.tenant_id)
             cid, sql = uuid.UUID(str(args["connection_id"])), str(args["sql"])
+            if TEXT_TO_NUMBER.search(sql):
+                raise UdcpError("VAL.INVALID_INPUT", "the assistant's queries may not turn text into numbers (length, ascii, "
+                                "position, casts to a number type); use count, sum, avg, min, max over number columns")
             conn, secret, _ = unsealed(ctx, cid, None)
             try:
                 out = readonly_query(conn, secret, sql)
@@ -355,7 +369,9 @@ def _status_error(status: int, body: str) -> UdcpError:
         return UdcpError("AI.KEY_BILLING_INACTIVE", f"HTTP {status}")
     if status == 429:
         return UdcpError("AI.RATE_LIMITED", "provider rate limit")
-    return UdcpError("AI.PROVIDER_UNAVAILABLE", f"HTTP {status}")
+    e = UdcpError("AI.PROVIDER_UNAVAILABLE", f"HTTP {status}")
+    e.refundable = status >= 500  # a 4xx is our request (or the input) refused, not an outage: no refund
+    return e
 
 
 class Turn(BaseModel):
@@ -414,12 +430,17 @@ REFUNDABLE = {"AI.PROVIDER_UNAVAILABLE", "AI.RATE_LIMITED"}  # the provider's fa
 
 @contextmanager
 def _refund(ctx: TenantCtx, paid: tuple):
+    turns: list = []  # billing.add_tokens marks each answered model call
+    token = billing.TURNS.set(turns)
     try:
         yield
     except UdcpError as e:
-        if e.code in REFUNDABLE:
+        # only when the provider answered nothing: a failure after answered turns keeps the charge it already cost
+        if e.code in REFUNDABLE and getattr(e, "refundable", True) and not turns:
             billing.refund_ai(ctx.tenant_id, ctx.principal.sub, *paid)
         raise
+    finally:
+        billing.TURNS.reset(token)
 
 
 def complete(ctx: TenantCtx, choice: str | None, system: str, user: str) -> tuple[str, str]:
@@ -549,6 +570,8 @@ def _oa_stream(base: str, headers: dict, body: dict, emit) -> dict:
                     for tc in d.get("tool_calls") or []:
                         c = calls.setdefault(tc.get("index", 0), {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
                         c["id"] = tc.get("id") or c["id"]
+                        if tc.get("extra_content"):  # Gemini 3 thought_signature: without it the next turn is refused (400)
+                            c["extra_content"] = tc["extra_content"]
                         fn = tc.get("function") or {}
                         c["function"]["name"] += fn.get("name") or ""
                         c["function"]["arguments"] += fn.get("arguments") or ""

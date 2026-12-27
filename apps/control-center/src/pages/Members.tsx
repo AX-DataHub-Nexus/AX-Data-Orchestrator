@@ -16,6 +16,7 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
   const [error, setError] = useState<unknown>(null)
   const [sent, setSent] = useState<string | null>(null)
   const [removing, setRemoving] = useState<Member | null>(null)
+  const [busy, setBusy] = useState(false)
   const manager = role === 'owner' || role === 'admin'
 
   const load = useCallback(async () => {
@@ -29,13 +30,18 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
   }, [tenant, manager])
   useEffect(() => void load(), [load])
 
-  async function run(fn: () => Promise<unknown>) {
+  async function run(fn: () => Promise<unknown>, self = false) {
+    if (busy) return // one change at a time: a double click must not send two invitations
+    setBusy(true)
     setError(null)
     try {
       await fn()
       await load()
+      if (self) onChanged() // my own role or membership changed: refresh the workspace list and my role
     } catch (err) {
       setError(err)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -59,7 +65,7 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
               value={email} onChange={(e) => { setEmail(e.target.value); setSent(null) }} />
             <Select label="역할" size="lg" className="w-full sm:w-36" value={inviteRole} onChange={(v) => setInviteRole(v as Role)}
               options={ASSIGNABLE[role].filter((r) => r !== 'owner').map((r) => ({ value: r, label: ROLE_KO[r] }))} />
-            <button className={btn('primary', 'lg')}>초대하기</button>
+            <button className={btn('primary', 'lg')} disabled={busy} aria-busy={busy}>초대하기</button>
           </form>
           {sent && <p role="status" className="mt-3 text-[14px] font-medium text-ok">{sent}님에게 초대 메일을 보냈어요.</p>}
           {invites.length > 0 && (
@@ -93,7 +99,10 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
                 </span>
                 {editable ? (
                   <Select label={`${m.email} 역할`} size="sm" className="w-28" value={m.role}
-                    onChange={(v) => run(() => api(`/members/${m.user_sub}`, { tenant, method: 'PATCH', body: JSON.stringify({ role: v }) }))}
+                    onChange={(v) => {
+                      if (v === 'owner' && !window.confirm('소유자 권한을 주면 이 사람도 워크스페이스를 삭제할 수 있어요. 계속할까요?')) return
+                      void run(() => api(`/members/${m.user_sub}`, { tenant, method: 'PATCH', body: JSON.stringify({ role: v }) }), m.user_sub === me)
+                    }}
                     options={ASSIGNABLE[role].map((r) => ({ value: r, label: ROLE_KO[r] }))} />
                 ) : <Chip>{ROLE_KO[m.role]}</Chip>}
                 {(self || editable) && <button className={btn('grey', 'sm')} onClick={() => setRemoving(m)}>{self ? '나가기' : '내보내기'}</button>}
@@ -111,7 +120,7 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
           <button className={btn('primary', 'lg')} onClick={() => {
             const m = removing!
             setRemoving(null)
-            void run(() => api(`/members/${m.user_sub}`, { tenant, method: 'DELETE' }))
+            void run(() => api(`/members/${m.user_sub}`, { tenant, method: 'DELETE' }), m.user_sub === me)
           }}>{removing?.user_sub === me ? '나가기' : '내보내기'}</button>
         </div>
       </Dialog>

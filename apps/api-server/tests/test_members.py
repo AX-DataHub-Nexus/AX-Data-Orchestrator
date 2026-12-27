@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, text
 
 import kc
 from udcp.main import app
+from udcp.provisioning import system_engine
 
 pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
@@ -202,3 +203,16 @@ def test_parallel_creates_cannot_pass_the_workspace_cap(user, monkeypatch):
     with ThreadPoolExecutor(5) as pool:
         codes = sorted(pool.map(make, range(5)))
     assert codes == [201, 403, 403, 403, 403]
+
+
+def test_stepping_down_as_owner_does_not_free_a_workspace_slot(user, monkeypatch):
+    import udcp.tenants as tenants
+    owner, partner = user(), user()
+    monkeypatch.setattr(tenants, "MAX_OWNED_TENANTS", 1)
+    tid = client.post("/api/v1/tenants", headers=h(owner), json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "팀"}).json()["id"]
+    with system_engine().begin() as s:  # a co-owner joins, then the creator becomes an admin
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tid, "u": partner.id, "e": partner.email})
+        s.execute(text("update platform.memberships set role = 'admin' where tenant_id = :t and user_sub = :u"), {"t": tid, "u": owner.id})
+    r = client.post("/api/v1/tenants", headers=h(owner), json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "둘째"})
+    assert r.status_code == 403

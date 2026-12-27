@@ -96,6 +96,23 @@ def mark(key: str) -> None:
         print(f"backup: could not record {key} for alerting ({type(e).__name__})")
 
 
+def store(t: dict, name: str, blob: bytes, prefix: str, make_bucket: bool = False) -> bool:
+    """One copy to one target. An unreachable target fails only itself: the other copy is still written."""
+    try:
+        if make_bucket:
+            s3(t, "PUT", "")  # make the bucket if it is not there yet (an existing bucket answers 409, ignored)
+        r = s3(t, "PUT", name, blob)
+        print(f"backup: {t['name']}: {name} {len(blob):,} bytes {'OK' if r.status_code == 200 else f'FAILED {r.status_code}'}")
+        if r.status_code != 200:
+            return False
+        for old in keys(t, prefix)[:-KEEP]:
+            s3(t, "DELETE", old)
+        return True
+    except httpx.HTTPError as e:
+        print(f"backup: {t['name']}: {name} FAILED ({type(e).__name__})")
+        return False
+
+
 def backup() -> int:
     stamp, failed = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"), 0
     for db in DBS:
@@ -103,14 +120,7 @@ def backup() -> int:
         name = f"pg/{db}/{stamp}.dump.enc"
         blob = seal(name, pg(f'pg_dump -Fc -U "$POSTGRES_USER" -d {shlex.quote(db)}'))
         for t in targets():
-            s3(t, "PUT", "")  # make the bucket if it is not there yet (an existing bucket answers 409, ignored)
-            r = s3(t, "PUT", name, blob)
-            ok = r.status_code == 200
-            failed += not ok
-            print(f"backup: {t['name']}: {name} {len(blob):,} bytes {'OK' if ok else f'FAILED {r.status_code}'}")
-            if ok:
-                for old in keys(t, f"pg/{db}/")[:-KEEP]:
-                    s3(t, "DELETE", old)
+            failed += not store(t, name, blob, f"pg/{db}/", make_bucket=True)
     # OpenBao (production KMS) keeps the KEK in its own volume: without it the dumps' secrets cannot be opened.
     # Its storage is sealed by the Shamir keys, which stay with the operators, never in a backup.
     running = subprocess.run([*COMPOSE, "--profile", "prod", "ps", "-q", "openbao"], capture_output=True, cwd=ROOT).stdout.strip()
@@ -118,12 +128,7 @@ def backup() -> int:
         name = f"bao/{stamp}.tar.enc"
         blob = seal(name, pg("tar -C /openbao -cf - file", service="openbao"))
         for t in targets():
-            r = s3(t, "PUT", name, blob)
-            failed += r.status_code != 200
-            print(f"backup: {t['name']}: {name} {len(blob):,} bytes {'OK' if r.status_code == 200 else f'FAILED {r.status_code}'}")
-            if r.status_code == 200:
-                for old in keys(t, "bao/")[:-KEEP]:
-                    s3(t, "DELETE", old)
+            failed += not store(t, name, blob, "bao/")
     elif PROD:  # e.g. COMPOSE without compose.prod.yaml: without the KEK no stored secret could be opened again
         failed += 1
         print("backup: openbao: FAILED not found (pass COMPOSE with compose.prod.yaml, docs/operations/deploy.md §6)")

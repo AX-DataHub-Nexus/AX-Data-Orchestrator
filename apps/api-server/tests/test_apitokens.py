@@ -60,3 +60,23 @@ def test_token_acts_in_its_workspace_only_and_dies_with_revoke_or_its_creator(te
     assert client.get("/api/v1/connections", headers=bearer(editor["token"])).status_code == 401
     assert client.delete(f"/api/v1/members/{admin.id}", headers=h(owner, tid)).status_code == 204
     assert client.get("/api/v1/connections", headers=bearer(viewer["token"])).status_code == 401  # its creator left
+
+
+def test_each_token_has_its_own_request_rate(team, monkeypatch):
+    from udcp import auth
+    owner, _, tid = team
+    a = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "a"}).json()["token"]
+    b = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "b"}).json()["token"]
+    monkeypatch.setattr(auth, "TOKEN_RATE", 2)
+    assert [client.get("/api/v1/connections", headers=bearer(a)).status_code for _ in range(3)] == [200, 200, 429]
+    assert client.get("/api/v1/connections", headers=bearer(b)).status_code == 200  # another token is not held back
+    assert client.get("/api/v1/connections", headers=h(owner, tid)).status_code == 200  # nor the people
+
+
+def test_a_scoped_token_reaches_only_its_areas(team):
+    owner, _, tid = team
+    t = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "s", "scopes": ["datasets"]}).json()
+    assert t["scopes"] == ["datasets"]
+    assert client.get("/api/v1/datasets", headers=bearer(t["token"])).status_code == 200
+    assert client.get("/api/v1/connections", headers=bearer(t["token"])).status_code == 403
+    assert client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "x", "scopes": ["billing"]}).status_code == 422

@@ -60,7 +60,7 @@ function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; i
       setD(x)
       if (x.latest) api<{ rows: Record<string, unknown>[] }>(`/datasets/${id}/rows?limit=20`, { tenant }).then((r) => setRows(r.rows), setError)
     }, setError)
-  }, [tenant, id])
+  }, [tenant, id, jobState]) // a run that just finished brings a new version
   const refresh = async () => {
     try { await api(`/datasets/${id}/refresh`, { tenant, method: 'POST' }); onRefreshed() } catch (err) { setError(err) }
   }
@@ -85,6 +85,7 @@ function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; i
           <div className="flex flex-wrap items-center gap-2">
             <p className="flex-1 text-[15px] text-sub">{d.latest.row_count.toLocaleString()}행 · 열 {d.latest.fields.length}개 · 버전 {d.versions.length}개</p>
             <button className={btn('grey', 'sm')} onClick={() => void download(`/datasets/${id}/export.csv`, tenant, `${d.name}.csv`).catch(setError)}>CSV 받기</button>
+            <button className={btn('grey', 'sm')} onClick={() => void download(`/datasets/${id}/export.xlsx`, tenant, `${d.name}.xlsx`).catch(setError)}>Excel 받기</button>
             {edit && <button className={btn('grey', 'sm')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" />새로 가져오기</button>}
             {edit && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
               options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}
@@ -130,7 +131,7 @@ const ITEM: Record<CatalogItem['type'], [string, IconName]> = {
 }
 const GROUP: Record<Preset['kind'], string> = {
   postgres: '스키마', sqlserver: '스키마', mysql: '데이터베이스', clickhouse: '데이터베이스', mongodb: '데이터베이스',
-  redis: '키 공간', s3: '버킷', http: '기본 주소', oracle: '스키마', webhook: '이벤트', sample: '기본 주소',
+  redis: '키 공간', s3: '버킷', http: '기본 주소', oracle: '스키마', webhook: '이벤트', webhook_out: '보내는 주소', sample: '기본 주소',
 }
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`
 const unusable = (c: Connection) => c.state === 'NOT_CONFIGURED' || c.state === 'DISABLED'
@@ -317,7 +318,7 @@ function Browser({ tenant, edit, conns, presets }: { tenant: string; edit: boole
 const PATH_RE = /^(\/[^\s#]*)?$/
 const DOT_RE = /^[A-Za-z0-9_.-]*$/
 const PAGE_RE = /^[A-Za-z0-9_.[\]-]*$/
-const EMPTY_HTTP = { conn: '', name: '', path: '', records: '', page: '', next: '', pages: '1' }
+const EMPTY_HTTP = { conn: '', name: '', path: '', records: '', page: '', next: '', pages: '1', size: '100' }
 
 function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: Connection[]; onCreated: () => void }) {
   const [f, setF] = useState(EMPTY_HTTP)
@@ -329,9 +330,11 @@ function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: C
     path: !PATH_RE.test(f.path) ? '/로 시작하고 공백이나 #이 없어야 해요.' : '',
     records: !DOT_RE.test(f.records) ? '영문, 숫자, _ . - 만 쓸 수 있어요.' : '',
     page: !PAGE_RE.test(f.page) ? '영문, 숫자, _ . - [ ] 만 쓸 수 있어요.' : '',
-    next: !DOT_RE.test(f.next) ? '영문, 숫자, _ . - 만 쓸 수 있어요.' : f.next && !f.page.trim() ? '페이지 파라미터 이름을 먼저 적어 주세요.' : '',
+    next: f.next === '@link' ? '' : !DOT_RE.test(f.next) ? '영문, 숫자, _ . - 만 쓸 수 있어요.' : f.next && !f.page.trim() ? '페이지 파라미터 이름을 먼저 적어 주세요.' : '',
     pages: !Number.isInteger(pages) || pages < 1 || pages > 50 ? '1에서 50 사이 정수로 적어 주세요.' : '',
+    size: !Number.isInteger(Number(f.size)) || Number(f.size) < 1 || Number(f.size) > 1000 ? '1에서 1000 사이 정수로 적어 주세요.' : '',
   }
+  const ranged = f.path.includes('{start}') && f.path.includes('{end}')  // ECOS, 식품안전나라: row range in the path
   const conn = f.conn || conns[0]?.id || ''
   const ok = conn && f.name.trim() && f.path && !Object.values(bad).some(Boolean)
   const submit = async () => {
@@ -341,7 +344,9 @@ function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: C
       const page = f.page.trim()
       await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({
         connection_id: conn, name: f.name.trim(), path: f.path, records_path: f.records,
-        ...(page && { page_param: page, next_path: f.next, max_pages: pages }) }) })
+        ...(page && { page_param: page, next_path: f.next, max_pages: pages }),
+        ...(f.next === '@link' && { next_path: '@link', max_pages: pages }),
+        ...(ranged && { page_size: Number(f.size), max_pages: pages }) }) })
       setF(EMPTY_HTTP)
       onCreated()
     } catch (err) { setError(err) } finally { setBusy(false) }
@@ -364,6 +369,11 @@ function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: C
         <details className="rounded-2xl border border-grey-100 px-4 py-3">
           <summary className="cursor-pointer text-[15px] font-semibold text-body">페이지 처리 (선택)</summary>
           <div className="mt-4 grid gap-4">
+            <p className="text-[13px] text-sub">경로에 행 번호가 들어가는 API(예: /1/100/)는 그 자리에 <code className="font-mono">{'{start}'}</code>와 <code className="font-mono">{'{end}'}</code>를 쓰면 페이지당 행 수만큼 넘겨요. 다음 페이지 주소 전체를 돌려주는 API는 그 위치를 '다음 커서 위치'에 적어요(같은 주소만 따라가요). 응답 헤더(Link)로 알려 주는 API는 <code className="font-mono">@link</code>라고 적어요.</p>
+            {ranged && <Field label="페이지당 행 수" hint="1~1000. API가 한 번에 주는 최대 행 수에 맞춰요.">
+              <input className={input} type="number" inputMode="numeric" min={1} max={1000} step={1} value={f.size} onChange={set('size')} aria-invalid={!!bad.size} />
+              {err(bad.size)}
+            </Field>}
             <Field label="페이지 파라미터 이름" hint="다음 페이지를 요청할 때 쓰는 쿼리 이름이에요. 비우면 한 페이지만 가져와요.">
               <input className={input} maxLength={40} value={f.page} onChange={set('page')} placeholder="예: page, cursor" aria-invalid={!!bad.page} />
               {err(bad.page)}
@@ -411,9 +421,9 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
     <>
       <PageTitle title="데이터셋" sub="연결한 곳의 표, 컬렉션, 파일을 여기서 열어 봐요." />
       <ErrorBox error={error} onRetry={conns ? undefined : load} />
-      <Tabs label="데이터셋 보기" tabs={TABS} value={tab} onChange={setTab}>
+      <Tabs label="데이터셋 보기" tabs={TABS} value={tab} onChange={(t) => { setTab(t); if (t === 'sets') load() }}>
       {tab === 'browse' && (conns
-        ? <Browser tenant={tenant} edit={edit} conns={conns} presets={presets} />
+        ? <Browser tenant={tenant} edit={edit} conns={conns.filter((c) => c.preset !== 'webhook_out')} presets={presets} />
         : !error && <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]"><Skeleton className="h-64" /><Skeleton className="h-96" /></div>)}
       {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} onCreated={load} />}
       {tab === 'sets' && (
@@ -431,7 +441,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
                     onClick={() => setOpen(open === s.id ? null : s.id)}>
                     <span className="flex-1">
                       <span className="block text-[16px] font-semibold">{s.name}</span>
-                      <span className="block text-[13px] text-sub">{s.source.sql ? 'SQL 조회' : `GET ${s.source.path}`} · {s.row_count != null ? `${s.row_count.toLocaleString()}행` : '데이터 없음'}{s.version_at ? ` · ${ago(s.version_at)}` : ''}</span>
+                      <span className="block text-[13px] text-sub">{s.source.pipeline_id ? '데이터 가공 결과' : s.source.sql ? 'SQL 조회' : `GET ${s.source.path}`} · {s.row_count != null ? `${s.row_count.toLocaleString()}행` : '데이터 없음'}{s.version_at ? ` · ${ago(s.version_at)}` : ''}</span>
                     </span>
                     {s.warnings > 0 && <Chip tone="warn">확인 {s.warnings}</Chip>}
                     <Chip tone={tone}>{label}</Chip>

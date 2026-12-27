@@ -38,6 +38,22 @@ groups:
         execErrState: Error
         annotations: {summary: '3분 넘게 워커 신호가 없어요. 작업 실행, 키 만료 처리, 예약 동기화가 멈춰 있어요.'}
         labels: {severity: critical}
+      - uid: udcp-sweep-failing
+        title: 워커 정리 작업 실패
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'sum(increase(udcp_sweep_errors_total[1h]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [3]}}]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '최근 1시간 동안 워커 정리 작업(키 만료, 보존 기간 정리, 예약 동기화 등)이 여러 번 실패했어요. 워커 로그의 "failed" 줄을 확인하세요.'}
+        labels: {severity: warning}
       - uid: udcp-transit-down
         title: KMS(OpenBao) 봉인 또는 토큰 갱신 실패
         condition: C

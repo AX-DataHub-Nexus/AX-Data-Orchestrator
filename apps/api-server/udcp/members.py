@@ -62,6 +62,8 @@ def invite(body: InviteIn, request: Request, ctx: TenantCtx = Depends(tenant)):
         raise UdcpError("PERM.DENIED", f"{ctx.role} cannot invite {body.role}")
     if not ratelimit.take(ctx.tenant_id, "invite", INVITES_PER_DAY, 86400):  # each one mails a stranger
         raise UdcpError("RATE.LIMITED", f"{INVITES_PER_DAY} invitations a day per workspace")
+    if not ratelimit.take("user", f"invite:{ctx.principal.sub}", INVITES_PER_DAY * 2, 86400):  # across workspaces
+        raise UdcpError("RATE.LIMITED", "too many invitations from this account today")
     email, token = body.email.lower(), secrets.token_urlsafe(32)
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select 1 from platform.memberships where email = :e"), {"e": email}).first():

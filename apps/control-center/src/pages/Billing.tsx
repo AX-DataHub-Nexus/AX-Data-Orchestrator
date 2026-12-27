@@ -12,28 +12,34 @@ const REASON: Record<string, string> = { topup: '충전', ai_message: 'AI 사용
 const TABS = [['credits', '크레딧'], ['prices', 'AI 가격'], ['topups', '충전 내역'], ['ledger', '사용 내역'], ['tokens', 'API 토큰']] as const
 
 // Workspace API tokens for scripts and servers (owners and admins). The token itself is shown once, right after making it.
+const SCOPE_KO: Record<string, string> = { datasets: '데이터셋', pipelines: '가공', connections: '연결', briefs: '니즈', assistant: '에이전트' }
+
 function ApiTokens({ tenant }: { tenant: string }) {
   const [list, setList] = useState<ApiToken[] | null>(null)
   const [error, setError] = useState<unknown>(null)
-  const [form, setForm] = useState<{ name: string; role: string; days: string } | null>(null)
+  const [form, setForm] = useState<{ name: string; role: string; days: string; scope: string } | null>(null)
   const [made, setMade] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
   const load = useCallback(() => api<ApiToken[]>('/api-tokens', { tenant }).then(setList, setError), [tenant])
   useEffect(() => { void load() }, [load])
   const create = async () => {
+    if (busy) return // two tokens from one double click: the second secret would never be shown
+    setBusy(true); setError(null)
     try {
-      const t = await api<ApiToken & { token: string }>('/api-tokens', { tenant, method: 'POST', body: JSON.stringify({ name: form!.name, role: form!.role, days: Number(form!.days) }) })
+      const t = await api<ApiToken & { token: string }>('/api-tokens', { tenant, method: 'POST', body: JSON.stringify({ name: form!.name, role: form!.role, days: Number(form!.days), scopes: form!.scope ? form!.scope.split(',') : [] }) })
       setForm(null)
       setCopied(false)
       setMade(t.token)
       void load()
-    } catch (err) { setError(err) }
+    } catch (err) { setError(err) } finally { setBusy(false) }
   }
-  const revoke = async (id: string) => {
+  const revoke = async (id: string, name: string) => {
+    if (!window.confirm(`'${name}' 토큰을 폐기할까요? 이 토큰을 쓰는 스크립트는 바로 멈춰요.`)) return
     try { await api(`/api-tokens/${id}`, { tenant, method: 'DELETE' }); void load() } catch (err) { setError(err) }
   }
   const live = list?.filter((t) => !t.revoked_at && new Date(t.expires_at) > new Date()) ?? []
-  const newBtn = <button className={btn()} onClick={() => setForm({ name: '', role: 'viewer', days: '90' })}>토큰 만들기</button>
+  const newBtn = <button className={btn()} onClick={() => setForm({ name: '', role: 'viewer', days: '90', scope: '' })}>토큰 만들기</button>
   return (
     <>
       <ErrorBox error={error} />
@@ -47,7 +53,8 @@ function ApiTokens({ tenant }: { tenant: string }) {
                   <span className="block text-[13px] text-sub">{day(t.expires_at)}까지 · {t.last_used_at ? `마지막 사용 ${day(t.last_used_at)}` : '아직 안 씀'}</span></span>
                 <span className="flex items-center gap-2">
                   <Chip tone="grey">{t.role === 'editor' ? '편집자' : '보기 전용'}</Chip>
-                  <button className={btn('grey', 'sm')} onClick={() => void revoke(t.id)}>폐기</button>
+                  {t.scopes && <Chip tone="blue">{t.scopes.map((x) => SCOPE_KO[x] ?? x).join('·')}만</Chip>}
+                  <button className={btn('grey', 'sm')} onClick={() => void revoke(t.id, t.name)}>폐기</button>
                 </span>
               </li>
             ))}
@@ -61,12 +68,16 @@ function ApiTokens({ tenant }: { tenant: string }) {
           </Field>
           <Select label="권한" value={form.role} onChange={(v) => setForm({ ...form, role: v })}
             options={[{ value: 'viewer', label: '보기 전용', hint: '읽기만 해요' }, { value: 'editor', label: '편집자', hint: '연결·데이터셋을 만들고 바꿔요' }]} />
+          <Select label="쓸 수 있는 곳" value={form.scope} onChange={(v) => setForm({ ...form, scope: v })}
+            options={[{ value: '', label: '워크스페이스 API 전체' }, { value: 'datasets', label: '데이터셋만', hint: '목록·행·내보내기' },
+              { value: 'datasets,pipelines', label: '데이터셋과 데이터 가공' }, { value: 'connections', label: '연결만' }]} />
           <Select label="유효 기간" value={form.days} onChange={(v) => setForm({ ...form, days: v })}
             options={[['30', '30일'], ['90', '90일'], ['365', '1년']].map(([value, label]) => ({ value, label }))} />
           <div className={dialogFooter}>
             <button type="button" className={btn('grey')} onClick={() => setForm(null)}>취소</button>
-            <button className={btn()} disabled={!form.name.trim()}>만들기</button>
+            <button className={btn()} disabled={busy || !form.name.trim()}>만들기</button>
           </div>
+          <ErrorBox error={error} />
         </form>}
       </Dialog>
       <Dialog open={!!made} onClose={() => setMade(null)} title="토큰을 복사해 두세요">

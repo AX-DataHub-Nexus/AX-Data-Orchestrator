@@ -59,8 +59,9 @@
 - 흐름: `find_sources(주제)` → 이미 연결이 있으면 그 연결로 `propose_dataset`. 없으면 `propose_connection` → 대화 안 카드에 발급 페이지 링크·승인 소요·키 입력란 → 키는 브라우저에서 `POST /connections`(볼트)로만 가고 대화·AI에는 가지 않음 → 연결 시험 → 성공하면 카드가 "연결을 마쳤어요" 메시지를 보내 비서가 이어서 `samples`를 출발점으로 데이터셋을 제안.
 - 키 위치: 헤더(`key_header`, `key_prefix` 예: KakaoAK), 쿼리(`key_query` 예: serviceKey, crtfc_key), 경로(`key_in_path`, 데이터셋 path에 `{key}` 한 번 — 저장되는 source에는 자리표시자만 남음). `%`가 든 값은 한 번 디코드(공공데이터포털 인코딩/디코딩 키 둘 다 됨).
 - 200으로 오는 오류 문서(공공데이터포털 XML, ECOS·식품안전나라 INFO-100, OpenDART status 010 등)는 `error_markers`로 인증 실패·권한·한도로 분류.
+- 경로 범위 페이지: path에 `{start}`·`{end}`(ECOS·식품안전나라), page_size(기본 100)씩 max_pages까지, 짧은 페이지에서 멈춤. 숫자로 온 문자열("1,234")은 열 전체가 숫자일 때만 숫자로 저장(앞자리 0 코드는 문자열 유지, RAW는 그대로).
 - 목록 위치는 숫자로 배열 안에 들어갈 수 있음(World Bank `1`, BLS `Results.series.0.data`), 끝이 객체 하나면 한 행.
-- 수록(16): 공공데이터포털(단기예보·에어코리아·상가정보·TourAPI 예시), KOSIS, 한국은행 ECOS, OpenDART, 카카오 로컬, 도로명주소, 식품안전나라, 기상청 API허브, World Bank, Frankfurter 환율, BLS, UN Comtrade(미리보기), FRED, CoinGecko, OpenWeatherMap.
+- 수록(15): 공공데이터포털(단기예보·에어코리아·상가정보·TourAPI 예시), KOSIS, 한국은행 ECOS, OpenDART, 카카오 로컬, 도로명주소, 식품안전나라, 기상청 API허브, World Bank, Frankfurter 환율, BLS, UN Comtrade(미리보기), FRED, CoinGecko, OpenWeatherMap.
 - 실제 호출 확인(2026-12-27, egress 경유): 키 없는 World Bank 78행·Frankfurter 1,080행·BLS 120행·Comtrade 224행, 공식 공개 sample 키로 ECOS·식품안전나라(각 5행, 경로 키 확인). 나머지는 **SKIPPED**(사용자 키 필요) — 첫 연결 시험이 검증이다.
 - 뺀 것과 이유는 `sources.py` 머리 주석: 서울 열린데이터(HTTP 전용, egress가 외부 평문 거부), KRX(신규 키 중단), 한전(서비스 중단), 네이버(비밀 2개·POST), 브이월드(결과 저장 금지 약관), 고용24(XML), SGIS(토큰 교환), 법제처(IP 등록), Eurostat·OECD·IMF·Open-Meteo(SDMX·JSON-stat·열 지향 디코더 필요).
 
@@ -74,13 +75,14 @@
 
 ## 5. 정직 표기
 - (2026-12-27 정정: 실제 Gemini 스트림 호출 PASS — progress 35.)
+- (2026-12-28: 실제 Gemini 도구 루프 PASS. 스트림에서 tool_calls의 extra_content(thought_signature)를 버려 Gemini 3가 두 번째 턴을 400으로 거절하던 버그 수정 — progress 47.)
 - 실제 AI 호출은 **SKIPPED**다(키 없음). 테스트는 로컬 가짜 Messages 서버(**mock**)로 도구 루프, 폴백 파라미터, 거절, 감사를 확인한다.
 - 적재와 방향 제안은 실제 워커·Postgres·S3로 끝까지 확인했다. 외부 API는 테스트용 로컬 서버다.
 
 ## 6. 남은 것
 (2026-12-27: 페이지 처리 ✅ progress 41, DB 소스 적재 ✅ Postgres 계열 progress 40, GraphQL·MCP·웹훅 ✅, 브라우저 E2E ✅. 파이프라인 예약·저장 출력은 `pipeline.run` 작업으로 3단계 후반 — docs/reviews/2026-12-27-role-review.md F1.)
 - OAuth2
-- AI 실패 시 크레딧 자동 환불
+- ~~AI 실패 시 크레딧 자동 환불~~ ✅ (progress 45·46: 제공자 쪽 실패만, 토큰을 쓴 턴 제외)
 - 토큰 기준 예산
 - 열별 표본 노출 정책
 - STAGING→STANDARD 변환과 품질 규칙

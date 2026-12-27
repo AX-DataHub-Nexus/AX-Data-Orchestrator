@@ -6,6 +6,8 @@ failures nobody is watching:
 One mail per subject per DEDUPE seconds (Valkey), so an hourly refresh that keeps failing mails once a day. Events
 older than FRESH are only marked published: turning the relay on never mails about old history. Delivery is at most
 once per event: events are marked before mailing; a mail that fails is logged and its dedupe key released.
+A finished dataset refresh is also POSTed, signed, to the workspace's webhook_out connections: at least once while
+FRESH (a failed delivery reopens the event, so receivers dedupe by id).
 """
 import json
 import logging
@@ -86,26 +88,65 @@ def _expired_mail(s, r) -> dict | None:
                     f"예약 새로고침이 멈춰요.\n\n데이터 연결 화면에서 새 키를 넣어 주세요.\n{CONSOLE_URL}/app/sources\n"}
 
 
+def _ingest_event(s, r) -> dict | None:
+    """The event a webhook_out receiver gets: ids and counts only, never row data."""
+    job = s.execute(text("select kind, payload, result from platform.jobs where id = :j"), {"j": r.aggregate_id}).one_or_none()
+    if job is None or job.kind != "dataset.ingest":
+        return None
+    res = job.result or {}
+    return {"id": str(r.id), "event": "dataset.refreshed", "dataset_id": (job.payload or {}).get("dataset_id"),
+            "version_id": res.get("version_id"), "rows": res.get("rows"), "unchanged": bool(res.get("unchanged")),
+            "at": r.created_at.isoformat()}
+
+
+def _deliver(tid, event: dict) -> bool:
+    """POST the event to each CONNECTED webhook_out connection of the workspace. False if any failed: the outbox row
+    is reopened and every receiver gets it again (they dedupe by id)."""
+    from .auth import Principal, TenantCtx
+    from .connections import post_event, unsealed
+    from .db import tenant_session
+    ctx = TenantCtx(tid, "system", Principal("notify", None))
+    with tenant_session(tid) as s:
+        cids = s.execute(text("select id from platform.connections where preset = 'webhook_out' and state = 'CONNECTED' "
+                              "order by created_at limit 5")).scalars().all()  # shortcut: 5 receivers per workspace
+    ok = True
+    for cid in cids:
+        try:
+            conn, secret, _ = unsealed(ctx, cid, None)
+            ok &= 200 <= post_event(conn, secret, event).status < 300
+            del secret
+        except Exception as e:  # one bad receiver never stops the others; the message may hold a host name
+            log.warning("webhook_out delivery failed: %s", type(e).__name__)
+            ok = False
+    return ok
+
+
 def relay() -> int:
     """-> events marked published in this pass."""
     with system_engine().begin() as s:
-        rows = s.execute(text("""select id, tenant_id, aggregate_type, aggregate_id, payload, created_at > now() - :fresh as fresh
+        rows = s.execute(text("""select id, tenant_id, aggregate_type, aggregate_id, payload, created_at, created_at > now() - :fresh as fresh
             from platform.outbox where published_at is null order by id for update skip locked limit :n"""),
                          {"fresh": FRESH, "n": BATCH}).all()
         if not rows:
             return 0
         s.execute(text("update platform.outbox set published_at = now() where id = any(:ids)"), {"ids": [r.id for r in rows]})
-        mails = []
+        mails, hooks = [], []
         for r in rows:
             p = r.payload if isinstance(r.payload, dict) else json.loads(r.payload)
             if not r.fresh:
                 continue
             if r.aggregate_type == "job" and p.get("to") == "FAILED":
-                mails.append(_job_mail(s, r))
+                mails.append((r.id, _job_mail(s, r)))
+            elif r.aggregate_type == "job" and p.get("to") == "COMPLETED" and (e := _ingest_event(s, r)):
+                hooks.append((r.id, r.tenant_id, e))
             elif r.aggregate_type == "connection" and p.get("to") == "NOT_CONFIGURED" and p.get("reason_code") == "secret.expired":
-                mails.append(_expired_mail(s, r))
-    for m in filter(None, mails):  # after the commit: a slow mail server never holds the outbox lock
-        _mail(m["to"], m["subject"], m["body"], m["key"])
+                mails.append((r.id, _expired_mail(s, r)))
+    # after the commit: a slow mail server never holds the outbox lock
+    failed = [i for i, m in mails if m and not _mail(m["to"], m["subject"], m["body"], m["key"])]
+    failed += [i for i, tid, e in hooks if not _deliver(tid, e)]
+    if failed:  # retried next sweep while the event is still FRESH; older ones are only marked
+        with system_engine().begin() as s:
+            s.execute(text("update platform.outbox set published_at = null where id = any(:ids)"), {"ids": failed})
     return len(rows)
 
 

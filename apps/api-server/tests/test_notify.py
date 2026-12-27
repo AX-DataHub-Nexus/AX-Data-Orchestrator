@@ -84,3 +84,26 @@ def test_smtp_login_is_refused_without_tls(monkeypatch):
     monkeypatch.setattr(mail, "SMTP_STARTTLS", False)
     with pytest.raises(smtplib.SMTPException):
         mail.send(["x@example.com"], "s", "b")
+
+
+def test_a_mail_that_fails_to_send_is_retried_on_the_next_relay(tenant, monkeypatch):
+    owner = f"zz-own-{uuid.uuid4().hex[:8]}@example.com"
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tenant, "u": owner, "e": owner})
+        jid = s.execute(text("insert into platform.jobs (tenant_id, kind, state, payload) values (:t, 'dataset.ingest', 'FAILED', "
+                             "cast(:p as jsonb)) returning id"), {"t": tenant, "p": json.dumps({"dataset_id": str(uuid.uuid4())})}).scalar_one()
+        oid = s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+            values (:t, 'job', :j, 'udcp.state.changed', '{"to": "FAILED"}') returning id"""), {"t": tenant, "j": jid}).scalar_one()
+    inbox(owner)  # skips early without Mailpit
+
+    def down(*_):
+        raise OSError("smtp down")
+    monkeypatch.setattr(notify, "send", down)
+    notify.relay()
+    with system_engine().connect() as s:
+        assert s.execute(text("select published_at from platform.outbox where id = :o"), {"o": oid}).scalar() is None
+    monkeypatch.undo()
+    drain()
+    time.sleep(0.5)
+    assert len(inbox(owner)) == 1

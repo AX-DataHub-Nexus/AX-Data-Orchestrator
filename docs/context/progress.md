@@ -811,3 +811,39 @@
 - 데드코드: assistant.MODEL, dbprobe.SSLMODES, sample.PATHS, api.ts Brief·TuningResult, ui.tsx select.
 - 마스킹 정책(사용자 승인 2026-12-27): 비서의 query_connection 결과는 문자열을 항상 가림(별칭·union all로 범주처럼 꾸미는 우회 차단). 숫자·불린·날짜는 통과, 저장된 데이터셋 미리보기는 범주 예외 유지.
 - 남음(계정은 마지막에): 사업자·법적 정보, 도메인·메일·R2·Oracle 계정, S3 객체(raw/·data/) 외부 백업, 유료 충전 재조정(PENDING), 보존 정책(outbox·jobs·idempotency) 배치, 데이터셋 바이트 할당량, 버튼 중복 클릭 방지·확인 창.
+
+## (46) 2026-12-28 비관적 재검수(에이전트 6개) 후속 — 커밋 c2cf30d 이후
+- 과금: 무료 AI 횟수는 워크스페이스 할당 성공 뒤에만 Valkey 카운터 차감(거절 시 되돌림), 환불 UPDATE에 tenant_id 조건, 제공자 4xx(잘못된 요청)는 환불 안 함, 토큰을 쓴 턴은 환불 안 함.
+- 날짜 고정 경로 제거: 연결 경로의 {today}·{yesterday}·{today-N}·{today_iso}·{yesterday_iso}·{hour_ago_date}·{hour_ago}를 요청마다 KST로 채움(기상청·OpenDART·Frankfurter 예시).
+- MySQL/MariaDB: max_statement_time 거부, 주석 제거 뒤에도 금지어 검사, MariaDB 5초 제한, 시간 초과는 TIMEOUT.READ.
+- 남용 방지: 사람별 초대 하루 한도, 데이터셋 워크스페이스당 30개·하루 실행 60회, 보관 버전 10개, API 토큰마다 분당 120회(RATE.LIMITED).
+- 데이터셋: 뒤 페이지가 거절돼도 앞 페이지는 보관하고 '더 있음' 표시, 빈 응답이 기존 데이터를 덮지 않음(DATA.NO_RECORDS).
+- 보존(0024): outbox 발행 후 7일, 멱등 키 만료 후 1일, 끝난 작업 90일(버전·재시도가 가리키는 작업과 데이터셋 마지막 수집 제외), 상태 이력 730일. 대화·웹훅 이벤트 삭제도 5천 행씩 배치. udcp_system에 state_transitions DELETE 권한.
+- 워커: claim이 가장 오래 서비스받지 못한 워크스페이스부터(한 곳의 대량 큐가 다른 곳을 막지 않음). 정리 작업 실패 수 udcp_sweep_errors + 알림 udcp-sweep-failing. 실패 메일은 outbox를 다시 열어 FRESH 안에서 재시도.
+- 백업: 대상 하나(로컬 S3)가 실패해도 다른 대상(외부) 복사는 계속.
+- 콘솔: 멤버·토큰·제안 카드 중복 클릭 방지, 소유자 부여·토큰 폐기 확인, 초대 오류 시 '초대 없이 계속하기', 연결 카드 재시도는 키 비우면 재시험만, 데이터 탭 새로 고침, FAQ 사실과 맞춤, 튜닝 문구에서 없는 증분 동기화 약속 제거.
+- 검토 후 그대로 둠: 비서가 받는 클라이언트 history(이전 답은 untrusted로 감싸고 도구 호출은 위조 불가, 저장 대화는 서버 사본).
+- 남음: Gemini 실제 도구 루프(키 없음 SKIPPED), S3 객체 외부 백업(R2 계정), 유료 충전 PENDING 재조정, 공동 소유자 추가 후 강등으로 워크스페이스 개수 우회(created_by 필요), 프롬프트 주입 평가 세트, 경로 범위 페이지(ECOS 등), 숫자 문자열 형 변환, 행 API 500행 offset, 승인 카드 쉬운 말, 콘솔 MEDIUM(파이프라인 목록 갱신·Select 라벨·aria-live), 문서 드리프트(로드맵 KMS·4/5단계).
+
+## (47) 2026-12-28 남은 코드 작업 마무리(계정 필요 항목 제외)
+- **실제 Gemini 도구 루프 버그 수정**: 스트림 재조립에서 tool_calls의 `extra_content`(thought_signature)를 버려, 도구를 쓰는 모든 답이 두 번째 턴에서 Gemini 3에게 400으로 거절되고 있었음(직접 호출로 재현: 없으면 400, 있으면 200). 보존하도록 고치고 실제 호출 테스트 추가(list_connections → 답, PASS).
+- 프롬프트 주입 평가 4건(scripts/evals, tag=injection, 하나라도 틀리면 모델 불합격): 실제 gemini-3.5-flash-lite 16/16.
+- 워크스페이스 한도 우회 차단(0025): tenants.created_by + created_count, 공동 소유자 추가 후 강등해도 슬롯이 안 생김. 삭제 완료 시 created_by 비움.
+- 유료 충전 재조정: 워커가 15분 넘은 PENDING을 Toss `GET /v1/payments/orders/{orderId}`로 확인해 DONE이면 크레딧, ABORTED·EXPIRED·CANCELED면 실패, Toss가 모르는 주문은 하루 뒤 실패. 금액이 다르면 AMOUNT_MISMATCH 실패 + 오류 로그. 확정 로직은 confirm과 공유(_settle). 가짜 Toss 서버로 테스트(MOCK). 주의: 위젯 키(gsk)로는 조회 불가, API 개별 연동 키(sk) 필요.
+- 데이터: 200으로 온 오류 봉투(resultCode≠00, CODE+MESSAGE, error)를 한 행으로 저장하지 않음, 숫자 문자열 형 변환, 경로 범위 페이지({start}/{end}, page_size), 행 API offset.
+- 콘솔: 승인 카드 한국어 항목명(값은 그대로), 비서 aria-live를 시작/끝 알림으로, 연결 카드 콜백이 최신 send 사용, Sources Select 접근 이름, 키 교체 뒤 이전 시험 결과 지움, 파이프라인 저장 안 한 변경 확인·탭 닫기 경고·돌아오면 목록 새로 고침.
+- 문서: 로드맵 KMS 어댑터 ✅, 4·5단계 상태, 문서 12 수록 15곳·환불 ✅·도구 루프 PASS.
+- 남은 알려진 한계: 비서 조회 결과 마스킹은 문자열만(숫자로 인코딩한 ascii(substr()) 같은 우회는 막지 않음), Excel·Parquet·레시피 URL·세분 스코프 미구현, OAuth2·4-eyes 미구현.
+
+## (48) 2026-12-28 코드로 할 수 있는 잔여 작업("우선 코드로 할 수 있는거 다 끝내자")
+- 비서 마스킹 우회 차단: 문자→숫자 함수(ascii·ord·unicode·get_byte·strpos·length·hashtext·hex·to_number·`::int` 캐스트 등)가 든 조회는 VAL.INVALID_INPUT(파라미터 테스트 PASS).
+- 내보내기 Excel(xlsx, 표준 라이브러리만·인라인 문자열이라 수식 없음): 데이터셋·파이프라인 `export.{csv|xlsx}`, 콘솔 버튼.
+- API 토큰 스코프(0026): datasets·pipelines·connections·briefs·assistant 중 선택, 밖의 경로는 PERM.DENIED. 콘솔 선택·표시.
+- HTTP 페이지: 본문의 next URL(같은 출처만, 다른 호스트면 거기서 멈추고 capped), Link 헤더 rel="next"(`@link`).
+- OAuth2 client credentials(0027): 토큰 URL·scope, 토큰은 메모리에만(만료 60초 전까지 재사용). 가짜 토큰 서버로 테스트(MOCK).
+- 무료 AI 월 토큰 예산 UDCP_AI_FREE_TOKENS(기본 200만), 프로파일의 개인정보 열은 값 대신 모양(첫 글자+•)만.
+- 파이프라인 결과를 데이터셋으로 저장(0028, connection_id 또는 source.pipeline_id 중 정확히 하나): 새로고침·버전·예약이 일반 데이터셋과 같음. 만든 사람의 현재 역할로 실행.
+- 결과 웹훅 보내기(webhook_out 프리셋): 데이터셋 새로고침이 끝나면 서명된 JSON(id·dataset_id·version_id·rows, 행 데이터 없음)을 POST. 연결 확인은 서명된 ping. 실패하면 outbox를 다시 열어 FRESH 안에서 재전송(받는 쪽은 id로 중복 제거). 로컬 수신 서버로 테스트.
+- 네이버 검색 프리셋: Client ID/Secret을 두 헤더로(pair_headers). 실제 openapi.naver.com에 틀린 키 → 401 AUTH_FAILED 확인, 맞는 키는 SKIPPED(키 없음).
+- 검증: make test 427 PASS(1 SKIPPED), make e2e 7 PASS(웹훅 버튼 locator를 '웹훅 (받기)'로 좁힘), ruff·tsc·build·make types 통과.
+- 하지 않음(이유): SQL Server·ClickHouse·Oracle 데이터셋 적재(로컬에 실제 DB가 없어 읽기 전용 경로를 검증할 수 없음), JSON-stat/SDMX 디코더(쓰는 프리셋 없음), Parquet(pyarrow 의존성 추가 필요), 4-eyes 연결 승인(상태 기계 변경, 정책 결정 필요), 레시피 URL·체크포인트/DLQ 화면·여러 제안 일괄 승인(다음 배치), STAGING→STANDARD 품질 규칙(리뷰에서 "소비자 없음"으로 보류).

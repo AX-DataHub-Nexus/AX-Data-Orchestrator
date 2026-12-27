@@ -47,7 +47,7 @@ def _table_advice(it: dict, target: str) -> list[dict]:
             "행을 하나로 특정할 수 없어 복제·수정·중복 제거가 어려워요. 고유한 열에 기본키를 정해 주세요.", target))
     if (it.get("rows") or 0) >= 1000 and not any(STAMP.search(col["name"]) for col in it["columns"]):
         out.append(_rec(None, "advance", "low", "변경 시각 열 없음",
-            "어느 행이 언제 바뀌었는지 알 수 없어 바뀐 행만 가져오는 증분 동기화를 할 수 없어요. updated_at 열을 두면 동기화가 빨라져요.", target))
+            "어느 행이 언제 바뀌었는지 알 수 없어요. updated_at 열을 두면 바뀐 행만 찾아 확인하기 쉬워져요. (지금 Nexus는 새로 고칠 때마다 전체를 다시 가져와요.)", target))
     if (it.get("rows") or 0) >= 10_000_000:
         out.append(_rec(None, "advance", "medium", "큰 표 파티셔닝 검토",
             f"행이 약 {it['rows']:,}개예요. 날짜 기준 파티션으로 나누면 오래된 데이터 정리와 기간 조회가 빨라져요.", target))

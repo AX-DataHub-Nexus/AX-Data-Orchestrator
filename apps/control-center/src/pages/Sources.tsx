@@ -7,7 +7,7 @@ import { ago, RESULT_TEXT, STATE } from '../lib/labels'
 import { Avatar, btn, Card, Chip, EgressNote, Empty, ErrorBox, Field, input, PageTitle, Skeleton } from '../lib/ui'
 import { Select } from '../lib/select'
 
-const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', none: '인증 없음' }
+const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', oauth2: 'OAuth 2.0 (클라이언트 자격 증명)', none: '인증 없음' }
 
 export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [list, setList] = useState<Connection[] | null>(null)
@@ -111,7 +111,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
         onDone={(id, r) => { setAdding(false); setOpen(id); setResults((m) => ({ ...m, [id]: r })); void load() }}
         />
       <RotateDialog conn={rotating} tenant={tenant} onClose={() => setRotating(null)}
-        onDone={() => { setRotating(null); void load() }} />
+        onDone={() => { const id = rotating?.id; setRotating(null); setResults((m) => { const { [id ?? '']: _, ...rest } = m; return rest }); void load() }} />
       <Dialog open={!!deleting} onClose={() => setDeleting(null)} title={`${deleting?.name ?? ''} 연결을 삭제할까요?`}>
         <p className="text-[16px] leading-relaxed text-body">저장된 키를 바로 파기해요. 되돌릴 수 없어요.</p>
         <div className={dialogFooter}>
@@ -151,6 +151,15 @@ function SecretFields({ auth, label, placeholder, value, onChange, userLabel, us
   { auth: AuthType; label: string; placeholder: string; value: Secret; onChange: (s: Secret) => void; userLabel?: string | null; userHint?: string }) {
   const common = { className: input, autoComplete: 'off', spellCheck: false, required: true }
   if (auth === 'none') return null
+  if (auth === 'oauth2') {  // sent as username/password: the server stores them as client_id/client_secret
+    return (
+      <>
+        <Field label="클라이언트 ID"><input {...common} value={value.username ?? ''} onChange={(e) => onChange({ ...value, username: e.target.value })} /></Field>
+        <Field label="클라이언트 시크릿" hint="토큰 발급에만 쓰고, 저장한 뒤에는 다시 보여 드리지 않아요."><input {...common} type="password" autoComplete="new-password" value={value.password ?? ''} onChange={(e) => onChange({ ...value, password: e.target.value })} /></Field>
+        <ExpiryField value={value} onChange={onChange} />
+      </>
+    )
+  }
   if (auth === 'basic') {
     return (
       <>
@@ -178,7 +187,7 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
   const [name, setName] = useState('')
   const [auth, setAuth] = useState<AuthType>('bearer')
   const [secret, setSecret] = useState<Secret>({})
-  const [cfg, setCfg] = useState({ endpoint: '', test_path: '/', header_name: 'X-API-Key' })
+  const [cfg, setCfg] = useState({ endpoint: '', test_path: '/', header_name: 'X-API-Key', token_url: '', scope: '' })
   const [db, setDb] = useState({ host: '', port: '5432', database: '', sslmode: 'verify-full', ca_pem: '', srv: false })
   const [ssh, setSsh] = useState({ host: '', port: '22', user: '' })
   const [s3, setS3] = useState({ endpoint: '', bucket: '', region: 'ap-northeast-2' })
@@ -206,7 +215,7 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
         : preset.kind !== 'http'
         ? { host: db.host, ...(db.srv ? {} : { port: Number(db.port) }), sslmode: db.sslmode, ...(preset.kind === 'mongodb' ? { srv: db.srv } : {}), ...(preset.kind !== 'redis' && db.database ? { database: db.database } : {}), ...(db.ca_pem.trim() ? { ca_pem: db.ca_pem } : {}), ...(preset.kind === 'postgres' && ssh.host ? { ssh: { host: ssh.host, port: Number(ssh.port), user: ssh.user } } : {}) }
         : preset.custom
-          ? { endpoint: cfg.endpoint, test_path: cfg.test_path, ...(auth === 'api_key' ? { header_name: cfg.header_name } : {}) }
+          ? { endpoint: cfg.endpoint, test_path: cfg.test_path, ...(auth === 'api_key' ? { header_name: cfg.header_name } : {}), ...(auth === 'oauth2' ? { token_url: cfg.token_url, scope: cfg.scope } : {}) }
           : preset.endpoint_only ? { endpoint: cfg.endpoint } : {}
       const c = await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({
         preset: preset.key, name, auth_type: auth, config, ...(auth !== 'none' ? { secret: wire(secret) } : {}) }) })
@@ -261,7 +270,7 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
                 const c = d.config as { endpoint: string; test_path: string; header_name?: string }
                 setName(d.name)
                 if (preset.auth.includes(d.auth_type)) setAuth(d.auth_type)
-                setCfg({ endpoint: c.endpoint, test_path: c.test_path, header_name: c.header_name ?? cfg.header_name })
+                setCfg({ ...cfg, endpoint: c.endpoint, test_path: c.test_path, header_name: c.header_name ?? cfg.header_name })
               }} />
               <Field label="API 주소" hint="https로 시작하는 기본 주소예요.">
                 <input className={input} type="url" placeholder="https://api.example.com" value={cfg.endpoint}
@@ -271,9 +280,19 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
                 <input className={input} value={cfg.test_path} onChange={(e) => setCfg({ ...cfg, test_path: e.target.value })} required pattern="^/.*" />
               </Field>
               <Field label="인증 방식">
-                <Select size="lg" value={auth} onChange={(v) => { setAuth(v as AuthType); setSecret({}) }}
+                <Select size="lg" label="인증 방식" value={auth} onChange={(v) => { setAuth(v as AuthType); setSecret({}) }}
                   options={preset.auth.map((a) => ({ value: a, label: AUTH_KO[a] }))} />
               </Field>
+              {auth === 'oauth2' && (
+                <>
+                  <Field label="토큰 발급 주소" hint="https로 시작하는 토큰 엔드포인트예요. 발급받은 토큰은 메모리에만 두고 만료 전에 다시 받아요.">
+                    <input className={input} type="url" placeholder="https://auth.example.com/oauth/token" value={cfg.token_url} onChange={(e) => setCfg({ ...cfg, token_url: e.target.value })} required />
+                  </Field>
+                  <Field label="범위 (선택)" hint="공백으로 구분해요. 비우면 보내지 않아요.">
+                    <input className={input} value={cfg.scope} onChange={(e) => setCfg({ ...cfg, scope: e.target.value })} pattern="^[A-Za-z0-9_.:/ -]*$" />
+                  </Field>
+                </>
+              )}
               {auth === 'api_key' && (
                 <Field label="키를 넣을 헤더 이름">
                   <input className={input} value={cfg.header_name} onChange={(e) => setCfg({ ...cfg, header_name: e.target.value })} required pattern="^[A-Za-z0-9-]+$" />
@@ -289,7 +308,7 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
               </Field>
               {preset.auth.length > 1 && (
                 <Field label="인증 방식">
-                  <Select size="lg" value={auth} onChange={(v) => { setAuth(v as AuthType); setSecret({}) }}
+                  <Select size="lg" label="인증 방식" value={auth} onChange={(v) => { setAuth(v as AuthType); setSecret({}) }}
                     options={preset.auth.map((a) => ({ value: a, label: AUTH_KO[a] }))} />
                 </Field>
               )}
@@ -344,7 +363,7 @@ function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
                 </Field>
               )}
               <Field label="보안 연결" hint={preset.kind === 'redis' || preset.kind === 'mongodb' ? '로그인과 ping만 보내고, 데이터는 읽거나 바꾸지 않아요.' : preset.kind === 'clickhouse' ? 'SELECT 1만 보내고, 데이터는 읽거나 바꾸지 않아요.' : '읽기 전용으로 로그인만 확인하고, 데이터는 바꾸지 않아요.'}>
-                <Select size="lg" value={db.sslmode} onChange={(v) => setDb({ ...db, sslmode: v })} options={[
+                <Select size="lg" label="보안 연결" value={db.sslmode} onChange={(v) => setDb({ ...db, sslmode: v })} options={[
                   { value: 'verify-full', label: '인증서까지 확인 (권장)' },
                   ...(preset.kind === 'postgres' ? [{ value: 'require', label: '암호화만' }] : []),
                   { value: 'disable', label: '암호화 안 함', hint: '허용된 내부 주소만' }]} />

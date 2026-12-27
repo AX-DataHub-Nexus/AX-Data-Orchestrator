@@ -32,7 +32,7 @@ from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1")
 EDITORS = {"owner", "admin", "editor"}
-AuthType = Literal["api_key", "bearer", "basic", "none"]
+AuthType = Literal["api_key", "bearer", "basic", "oauth2", "none"]  # oauth2: client credentials grant
 SENSITIVE = ("authorization", "cookie", "proxy-authorization", "x-api-key", "api-key", "apikey", "token", "secret",
              "password", "key", "auth")
 # Transport headers a user must never set: they would let a request reach another virtual host or smuggle data.
@@ -53,6 +53,8 @@ class Config(BaseModel):
     endpoint: str | None = Field(default=None, max_length=500)
     test_path: str | None = Field(default=None, max_length=300, pattern=r"^/[^\s#]*$")
     header_name: str | None = Field(default=None, max_length=60, pattern=r"^[A-Za-z0-9-]+$")
+    token_url: str | None = Field(default=None, max_length=300)  # oauth2: the provider's token endpoint (https)
+    scope: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9_.:/ -]*$")
     headers: dict[str, str] = Field(default_factory=dict, max_length=10)
     host: str | None = Field(default=None, max_length=253, pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
     port: int | None = Field(default=None, ge=1, le=65535)
@@ -94,6 +96,10 @@ def _secret_dict(auth_type: str, s: SecretIn) -> dict:
         if not (s.username and s.password):
             raise UdcpError("VAL.INVALID_INPUT", "basic auth needs username and password")
         return {"username": s.username, "password": s.password}
+    if auth_type == "oauth2":  # the form's username/password fields carry the client id and secret
+        if not (s.username and s.password):
+            raise UdcpError("VAL.INVALID_INPUT", "oauth2 needs a client id and client secret")
+        return {"client_id": s.username, "client_secret": s.password}
     if auth_type in ("api_key", "bearer"):
         if not s.value:
             raise UdcpError("VAL.INVALID_INPUT", "secret value required")
@@ -102,7 +108,7 @@ def _secret_dict(auth_type: str, s: SecretIn) -> dict:
 
 
 def _check_hook_secret(preset: dict, secret: dict | None) -> None:
-    if preset.get("kind") == "webhook" and (not secret or len(secret.get("value", "")) < 24):
+    if preset.get("kind") in ("webhook", "webhook_out") and (not secret or len(secret.get("value", "")) < 24):
         raise UdcpError("VAL.INVALID_INPUT", "a webhook signing secret needs at least 24 characters")
 
 
@@ -196,6 +202,14 @@ def _config(preset: dict, auth_type: str, c: Config) -> dict:
         if u.scheme not in ("https", "http") or not u.hostname or u.username or u.password or u.query or u.fragment:
             raise UdcpError("VAL.INVALID_INPUT", "endpoint must be an http(s) URL without credentials or query")
         out |= {"endpoint": c.endpoint.rstrip("/"), "test_path": c.test_path}
+        if auth_type == "oauth2":
+            t = urlsplit(c.token_url or "")
+            # plain http is refused by the egress guard except for allowlisted local test servers, as for endpoints
+            if t.scheme not in ("https", "http") or not t.hostname or t.username or t.password or t.fragment:
+                raise UdcpError("VAL.INVALID_INPUT", "oauth2 needs an http(s) token_url without credentials")
+            out |= {"token_url": c.token_url, "scope": (c.scope or "").strip()}
+        elif c.token_url or c.scope:
+            raise UdcpError("VAL.INVALID_INPUT", "token_url is for oauth2 only")
         if auth_type == "api_key":
             out["header_name"] = c.header_name or "X-API-Key"
             if out["header_name"].lower() in FORBIDDEN:
@@ -390,11 +404,29 @@ def _take_test_slot(tenant_id) -> None:
     if not ratelimit.take(tenant_id, "test", TEST_LIMIT, TEST_WINDOW):
         raise UdcpError("RATE.TEST_LIMITED", f"{TEST_LIMIT} tests per {TEST_WINDOW}s per workspace")
 
+KST = timezone(timedelta(hours=9))
+
+
+def fill_dates(path: str, now: datetime | None = None) -> str:
+    """Date placeholders in a path, filled at each request so tests and scheduled refreshes keep moving (Korean
+    open APIs reject old base dates): {today} {yesterday} {today-N} as YYYYMMDD, {today_iso} {yesterday_iso} as
+    YYYY-MM-DD, {hour_ago_date}+{hour_ago} for the last full hour (date, HH00). Korean time."""
+    now = (now or datetime.now(timezone.utc)).astimezone(KST)
+    h = now - timedelta(hours=1)
+    path = re.sub(r"\{today-(\d{1,3})\}", lambda m: (now - timedelta(days=int(m.group(1)))).strftime("%Y%m%d"), path)
+    for k, v in (("{today}", now.strftime("%Y%m%d")), ("{yesterday}", (now - timedelta(days=1)).strftime("%Y%m%d")),
+                 ("{today_iso}", now.strftime("%Y-%m-%d")), ("{yesterday_iso}", (now - timedelta(days=1)).strftime("%Y-%m-%d")),
+                 ("{hour_ago_date}", h.strftime("%Y%m%d")), ("{hour_ago}", h.strftime("%H00"))):
+        path = path.replace(k, v)
+    return path
+
+
 def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, dict[str, str]]:
     """URL and headers for a GET on an HTTP connection: the test path, or `path` (dataset ingest)."""
     p = PRESETS[conn["preset"]]
     cfg = conn["config"]
-    url = (p["endpoint"] or cfg["endpoint"]) + (path or (p["test_path"] if p["test_path"] is not None else cfg["test_path"]))
+    url = (p["endpoint"] or cfg["endpoint"]) + fill_dates(
+        path or (p["test_path"] if p["test_path"] is not None else cfg["test_path"]))
     headers = {"Accept": "application/json", "User-Agent": "UDCP-connection-test/1"} | p.get("headers", {}) \
         | cfg.get("headers", {})
     a = conn["auth_type"]
@@ -409,10 +441,56 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
         headers[p.get("key_header") or cfg["header_name"]] = p.get("key_prefix", "") + secret["value"]
     elif a == "bearer":
         headers["Authorization"] = "Bearer " + secret["value"]
+    elif a == "basic" and p.get("pair_headers"):  # e.g. Naver: the ID and the secret in two headers of their own
+        headers[p["pair_headers"][0]], headers[p["pair_headers"][1]] = secret["username"], secret["password"]
     elif a == "basic":
         headers["Authorization"] = "Basic " + base64.b64encode(
             f"{secret['username']}:{secret['password']}".encode()).decode()
+    elif a == "oauth2":
+        headers["Authorization"] = "Bearer " + oauth_token(cfg, secret)
     return url, headers
+
+
+def post_event(conn, secret: dict, event: dict) -> egress.Reply:
+    """One signed delivery to a webhook_out connection (same signature format as inbound hooks: GitHub's)."""
+    import hashlib
+    import hmac
+    body = json.dumps(event, ensure_ascii=False, default=str).encode()
+    sig = "sha256=" + hmac.new(secret["value"].encode(), body, hashlib.sha256).hexdigest()
+    return egress.get(conn["config"]["endpoint"], {"Content-Type": "application/json", "User-Agent": "UDCP-webhook/1",
+                                                   "X-Hub-Signature-256": sig, "X-Nexus-Event": event["event"]},
+                      max_body=4096, method="POST", content=body)
+
+
+_TOKENS: dict[bytes, tuple[str, float]] = {}  # access tokens by (token url, client, secret) hash, until 60 s before expiry
+
+
+def oauth_token(cfg: dict, secret: dict) -> str:
+    """OAuth 2.0 client credentials (RFC 6749 §4.4): the client id and secret go to the token endpoint through the
+    egress guard (HTTP Basic, form body); the access token is kept in memory only, never stored or logged."""
+    import hashlib
+    k = hashlib.sha256(json.dumps([cfg["token_url"], cfg.get("scope"), secret["client_id"], secret["client_secret"]]).encode()).digest()
+    if (hit := _TOKENS.get(k)) and hit[1] > time.time():
+        return hit[0]
+    form = {"grant_type": "client_credentials"} | ({"scope": cfg["scope"]} if cfg.get("scope") else {})
+    basic = base64.b64encode(f"{quote(secret['client_id'], safe='')}:{quote(secret['client_secret'], safe='')}".encode()).decode()
+    try:
+        r = egress.get(cfg["token_url"], {"Authorization": "Basic " + basic, "Accept": "application/json",
+                                          "Content-Type": "application/x-www-form-urlencoded"},
+                       max_body=65536, method="POST", content=urlencode(form).encode())
+    except egress.Blocked:
+        raise UdcpError("NET.EGRESS_BLOCKED", "token_url") from None
+    if r.status in (400, 401, 403):
+        raise UdcpError("AUTH.INVALID_CREDENTIALS", f"token endpoint {r.status}")
+    try:
+        d = json.loads(r.body)
+        token, ttl = str(d["access_token"]), int(d.get("expires_in") or 3600)
+    except (ValueError, KeyError, TypeError):
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", f"token endpoint {r.status}") from None
+    if len(_TOKENS) > 1000:
+        _TOKENS.clear()
+    _TOKENS[k] = (token, time.time() + max(ttl - 60, 30))
+    return token
 
 
 _STATE_CODE = {"AUTH_FAILED": "AUTH.INVALID_CREDENTIALS", "PERMISSION_DENIED": "PERM.DENIED",
@@ -526,6 +604,17 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
         with tenant_session(ctx.tenant_id) as s:
             got = s.execute(text("select 1 from platform.webhook_events where connection_id = :c limit 1"), {"c": cid}).first()
         state, code = ("CONNECTED", None) if got else ("CONNECTION_FAILED", "NET.NO_EVENTS")
+    elif kind == "webhook_out":  # a signed ping; the receiver answers 2xx
+        try:
+            reply = post_event(conn, secret, {"id": f"ping-{uuid.uuid4()}", "event": "ping",
+                                              "at": datetime.now(timezone.utc).isoformat()})
+            status, body = reply.status, reply.body
+        except Exception as e:  # classified below; message never returned (may contain hostnames/IPs)
+            exc = e
+        del secret
+        state, code = classify(preset, status, b"", exc)
+        if state == "CONNECTED" and not 200 <= status < 300:
+            state, code = "CONNECTION_FAILED", "NET.UNEXPECTED_RESPONSE"
     elif kind in ("s3", "clickhouse"):
         try:
             reply = (s3probe.probe if kind == "s3" else dbprobe.probe_clickhouse)(conn["config"], secret)
@@ -542,16 +631,22 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
         else:
             state, code = dbprobe.classify_clickhouse(status, body, reply.headers)
     else:
-        url, headers = _request(conn, secret)
-        del secret
+        headers, token_err = {}, None
         try:
+            url, headers = _request(conn, secret)  # oauth2: fetches the access token first
             reply = egress.get(url, headers, method=preset.get("method", "GET"), content=preset.get("body"))
             status, body = reply.status, reply.body
+        except UdcpError as e:  # the oauth2 token endpoint refused or failed
+            token_err = e
         except Exception as e:  # classified below; message never returned (may contain hostnames/IPs)
             exc = e
         finally:
             headers.clear()
-        state, code = classify(preset, status, body, exc)
+            del secret
+        if token_err:
+            state, code = ("AUTH_FAILED" if token_err.code == "AUTH.INVALID_CREDENTIALS" else "CONNECTION_FAILED"), token_err.code
+        else:
+            state, code = classify(preset, status, body, exc)
     result = {"result": state, "error_code": code, "http_status": status,
               "latency_ms": round((time.monotonic() - started) * 1000), "at": datetime.now(timezone.utc).isoformat()}
     if isinstance(exc, sshtunnel.HostKeyUnknown):  # public, and what the operator compares on the bastion

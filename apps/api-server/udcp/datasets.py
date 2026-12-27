@@ -8,20 +8,22 @@
   guard the agent uses (browse.readonly_query: read-only session, one statement, 5 s timeout), up to DB_ROWS rows.
 """
 import csv
-from collections.abc import Sequence
 import hashlib
 import io
 import json
 import logging
+import re
 import uuid
+from collections.abc import Sequence
+from typing import Literal
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import egress, profile, sample, storage, vault
+from . import egress, profile, ratelimit, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
@@ -35,7 +37,8 @@ router = APIRouter(prefix="/api/v1")
 MAX_RAW = 20 * 1024 * 1024
 log = logging.getLogger("udcp.datasets")
 PREVIEW_ROWS = 50
-KEEP_VERSIONS = 20  # per dataset; older versions and their objects are deleted after each new one
+MAX_DATASETS, RUNS_PER_DAY = 30, 60  # per workspace: disk on one VM (shortcut: count caps; add a byte quota if needed)
+KEEP_VERSIONS = 10  # per dataset; older versions and their objects are deleted after each new one
 DB_ROWS = 10_000  # rows one database ingest reads; more is reported as truncated
 
 
@@ -46,14 +49,16 @@ class BriefIn(BaseModel):
 
 
 class DatasetIn(BaseModel):
-    connection_id: uuid.UUID
+    connection_id: uuid.UUID | None = None
+    pipeline_id: uuid.UUID | None = None  # instead of a connection: the saved pipeline's result (0028)
     name: str = Field(min_length=1, max_length=100)
     path: str = Field(default="", max_length=300, pattern=r"^(/[^\s#]*)?$")  # HTTP connections
     sql: str | None = Field(default=None, max_length=5000)  # database connections: one read-only query
     records_path: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9_.-]*$")
     page_param: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_.\[\]-]*$")  # query parameter for paging
-    next_path: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9_.-]*$")  # where the next cursor is
+    next_path: str = Field(default="", max_length=100, pattern=r"^(@link|[A-Za-z0-9_.-]*)$")  # where the next cursor is; @link: Link header
     max_pages: int = Field(default=1, ge=1, le=50)
+    page_size: int = Field(default=100, ge=1, le=1000)  # rows per page when the path pages by range: /{start}/{end}/
     brief_id: uuid.UUID | None = None
 
 
@@ -113,13 +118,20 @@ def queue_once(s, tenant_id, actor: str, dataset_id, trace: str | None) -> tuple
 
 
 def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
+    if (body.connection_id is None) == (body.pipeline_id is None):
+        raise UdcpError("VAL.INVALID_INPUT", "a dataset reads one connection or one pipeline")
     with tenant_session(ctx.tenant_id) as s:
         conn = s.execute(text("select preset from platform.connections where id = :c"),
-                         {"c": body.connection_id}).one_or_none()
-        if conn is None:
+                         {"c": body.connection_id}).one_or_none() if body.connection_id else None
+        if body.pipeline_id:
+            if s.execute(text("select 1 from platform.pipelines where id = :p"), {"p": body.pipeline_id}).first() is None:
+                raise UdcpError("VAL.NOT_FOUND", "pipeline not found")
+        elif conn is None:
             raise UdcpError("VAL.NOT_FOUND", "connection not found")
-        preset = PRESETS[conn.preset]
-        if preset.get("kind") in QUERY_KINDS:
+        preset = PRESETS[conn.preset] if conn else {"kind": "pipeline"}
+        if body.pipeline_id:
+            source = {"pipeline_id": str(body.pipeline_id)}
+        elif preset.get("kind") in QUERY_KINDS:
             if not (body.sql or "").strip():
                 raise UdcpError("VAL.INVALID_INPUT", "a database dataset needs one read-only query")
             source = {"sql": body.sql.strip()}
@@ -128,14 +140,24 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
                 raise UdcpError("VAL.INVALID_INPUT", "an API dataset needs a GET path")
             if preset.get("key_in_path") and (body.path.count("{key}") != 1 or "/{key}/" not in body.path.split("?")[0] + "/"):
                 raise UdcpError("VAL.INVALID_INPUT", "this API takes its key in the path: put {key} where it goes")
-            if body.next_path and not body.page_param:
+            if body.next_path and body.next_path != LINK and not body.page_param:
                 raise UdcpError("VAL.INVALID_INPUT", "a cursor needs the query parameter it goes back in")
             source = {"path": body.path, "records_path": body.records_path}
+            if body.next_path == LINK and body.max_pages > 1:
+                source |= {"next_path": LINK, "max_pages": body.max_pages}
+            if ("{start}" in body.path) != ("{end}" in body.path) or (_ranged(body.path) and body.page_param):
+                raise UdcpError("VAL.INVALID_INPUT", "range paging needs both {start} and {end} in the path, and no page_param")
+            if _ranged(body.path):  # ECOS, 식품안전나라: /{start}/{end}/ in the path, filled per page
+                source |= {"page_size": body.page_size, "max_pages": body.max_pages}
             if body.page_param and body.max_pages > 1:
                 source |= {"page_param": body.page_param, "next_path": body.next_path, "max_pages": body.max_pages}
         else:
             raise UdcpError("VAL.INVALID_INPUT", "this connection kind cannot be ingested yet")
         brief_fields(s, body.brief_id)  # must exist in this tenant
+        if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
+            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
+        if not ratelimit.take(ctx.tenant_id, "dataset_run", RUNS_PER_DAY, 86400):
+            raise UdcpError("RATE.LIMITED", f"{RUNS_PER_DAY} dataset runs a day per workspace")
         did = s.execute(text("""insert into platform.datasets (tenant_id, connection_id, brief_id, name, source, created_by)
             values (:t, :c, :b, :n, cast(:src as jsonb), :by) returning id"""),
             {"t": ctx.tenant_id, "c": body.connection_id, "b": body.brief_id, "n": body.name,
@@ -157,6 +179,8 @@ def refresh(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select 1 from platform.datasets where id = :d"), {"d": did}).first() is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
+        if not ratelimit.take(ctx.tenant_id, "dataset_run", RUNS_PER_DAY, 86400):
+            raise UdcpError("RATE.LIMITED", f"{RUNS_PER_DAY} dataset runs a day per workspace")
         jid, already = queue_once(s, ctx.tenant_id, ctx.principal.sub, did, request.state.trace_id)
         return {"job_id": jid, "already_queued": already}
 
@@ -222,7 +246,7 @@ def dataset(did: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
     return get_dataset(ctx, did)
 
 
-def _latest(ctx: TenantCtx, did, limit: int | None = None) -> tuple[list[dict], int]:
+def _latest(ctx: TenantCtx, did, limit: int | None = None, offset: int = 0) -> tuple[list[dict], int]:
     """(rows, total) of the latest version. With limit only that many lines are parsed (a 50-row preview of a large
     version does not decode all of it)."""
     with tenant_session(ctx.tenant_id) as s:
@@ -233,7 +257,7 @@ def _latest(ctx: TenantCtx, did, limit: int | None = None) -> tuple[list[dict], 
     if not v.data_key.startswith(f"data/{ctx.tenant_id}/"):  # belt and braces: keys are tenant-prefixed by construction
         raise UdcpError("PERM.DENIED", "object outside tenant")
     out = []
-    for line in storage.get(v.data_key).splitlines():
+    for line in storage.get(v.data_key).splitlines()[offset:]:  # one JSON line per row, no blank lines
         if limit is not None and len(out) >= limit:
             break
         if line:
@@ -246,9 +270,11 @@ def _latest_rows(ctx: TenantCtx, did, limit: int | None = None) -> list[dict]:
 
 
 @router.get("/datasets/{did}/rows")
-def rows(did: uuid.UUID, limit: int = Query(PREVIEW_ROWS, ge=1, le=500), ctx: TenantCtx = Depends(tenant)):
-    data, total = _latest(ctx, did, limit)
-    return {"rows": data, "total": total}
+def rows(did: uuid.UUID, limit: int = Query(PREVIEW_ROWS, ge=1, le=500), offset: int = Query(0, ge=0, le=10_000_000),
+         ctx: TenantCtx = Depends(tenant)):
+    """A page of the latest version: rows offset..offset+limit, and total to page through it (API tokens, scripts)."""
+    data, total = _latest(ctx, did, limit, offset)
+    return {"rows": data, "total": total, "offset": offset}
 
 
 RUNS = 20
@@ -329,30 +355,57 @@ def _cell(v) -> str:
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s  # spreadsheet formula injection (CSV export)
 
 
-@router.get("/datasets/{did}/export.csv")
-def export_csv(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
-    data = _latest_rows(ctx, did)
-    cols: list[str] = []
-    for r in data:
-        cols += [k for k in r if k not in cols]
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def table_file(cols: list[str], data: list[dict], fmt: str, name: str) -> Response:
+    """CSV (UTF-8 BOM, formula-safe cells) or a one-sheet xlsx."""
+    if fmt == "xlsx":
+        return Response(xlsx.build(cols, data), media_type=XLSX,
+                        headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow([_cell(c) for c in cols])
     for r in data:
         w.writerow([_cell(r.get(c)) for c in cols])
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+
+
+@router.get("/datasets/{did}/export.{fmt}")
+def export(did: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
+    data = _latest_rows(ctx, did)
+    cols: list[str] = []
+    for r in data:
+        cols += [k for k in r if k not in cols]
     with tenant_session(ctx.tenant_id) as s:
-        record(s, ctx.tenant_id, ctx.principal.sub, "dataset.exported", "dataset", str(did), {"rows": len(data)},
+        record(s, ctx.tenant_id, ctx.principal.sub, "dataset.exported", "dataset", str(did), {"rows": len(data), "format": fmt},
                request.state.trace_id)
-    return StreamingResponse(iter(["\ufeff" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="dataset-{did}.csv"'})
+    return table_file(cols, data, fmt, f"dataset-{did}")
 
 
 # ---- ingest (worker) ---------------------------------------------------------------------------------------------
+
+def _ranged(path: str) -> bool:
+    return "{start}" in path and "{end}" in path
+
 
 def _with_param(url: str, name: str, value) -> str:
     u = urlsplit(url)
     q = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k != name] + [(name, str(value))]
     return urlunsplit(u._replace(query=urlencode(q)))
+
+
+def _next_url(url: str, nxt: str) -> str:
+    """A next-page URL from the response. Only on the connection's own origin (scheme, host, port): another host would
+    be a request the egress allowlist and the user never agreed to. Query values it leaves out (a key) are carried over."""
+    a, b = urlsplit(url), urlsplit(nxt)
+    if (a.scheme, a.hostname, a.port) != (b.scheme, b.hostname, b.port):
+        raise UdcpError("NET.EGRESS_BLOCKED", "next page URL on another host")
+    q = parse_qsl(b.query, keep_blank_values=True)
+    have = {k for k, _ in q}
+    q += [(k, v) for k, v in parse_qsl(a.query, keep_blank_values=True) if k not in have]
+    return urlunsplit(b._replace(query=urlencode(q)))
 
 
 def _dig(doc, path: str):
@@ -361,7 +414,12 @@ def _dig(doc, path: str):
     return doc if isinstance(doc, (str, int)) and not isinstance(doc, bool) else None
 
 
-def _get(preset: dict, url: str, headers: dict, budget: int) -> bytes:
+LINK = "@link"
+_LINK_NEXT = re.compile(r'<([^>]+)>\s*;[^,]*\brel="?next"?', re.IGNORECASE)
+
+
+def _get(preset: dict, url: str, headers: dict, budget: int) -> tuple[bytes, str | None]:
+    """(body, the Link header's rel="next" URL if any)."""
     try:
         reply = egress.get(url, headers, max_body=budget)
     except Exception as e:  # classified to a catalog code; the message may carry hosts or IPs
@@ -371,7 +429,8 @@ def _get(preset: dict, url: str, headers: dict, budget: int) -> bytes:
         raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", f"HTTP {reply.status}")
     if len(reply.body) >= budget:
         raise UdcpError("VAL.INVALID_INPUT", "response larger than 20 MB; narrow the request")
-    return reply.body
+    m = _LINK_NEXT.search(reply.headers.get("link", ""))
+    return reply.body, m.group(1) if m else None
 
 
 def _scrub(secret: dict | None) -> list[bytes]:
@@ -379,12 +438,14 @@ def _scrub(secret: dict | None) -> list[bytes]:
     anything is stored or shown: open-data APIs carry it in the URL, and some echo the request URL."""
     v = (secret or {}).get("value") or ""
     v = unquote(v) if "%" in v else v
-    forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"))  # JSON may escape / as \/
+    forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"),
+             re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), quote(v, safe="")))  # %2b as well as %2B  # JSON may escape / as \/
     return sorted({x.encode() for x in forms if len(x) >= 8}, key=len, reverse=True)
 
 
 def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[bytes] = ()) -> tuple[list[dict], object, bytes, bool]:
     """req is (url, headers) built by the caller, which drops the secret before any network call; None for sample.
+    Range paging: {start} and {end} in the path become 1..page_size, then the next range, up to max_pages.
     Paging (source.page_param, max_pages > 1): with next_path, the cursor found there goes back as page_param;
     without, page_param counts 1, 2, 3... It stops at an empty page, a missing or repeated cursor, max_pages, or
     20 MB over all pages. RAW is then a JSON array of the page bodies as read."""
@@ -397,34 +458,77 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
         rows_, doc = profile.rows_from(raw, rp)
         return rows_, doc, raw, False
     url, headers = req
-    param, nxt, pages = src.get("page_param"), src.get("next_path"), src.get("max_pages", 1) if src.get("page_param") else 1
+    ranged, size = _ranged(url), src.get("page_size", 100)
+    param, nxt = src.get("page_param"), src.get("next_path")
+    link = nxt == LINK  # the next page's URL is in the Link header (RFC 8288 rel="next"), e.g. GitHub
+    pages = src.get("max_pages", 1) if param or ranged or link else 1
     bodies, rows_, seen, doc, token, used = [], [], set(), None, None, 2  # used: RAW bytes so far, with [ , ]
+    capped = False  # more rows may exist than were read: reported as truncated
     try:
         for n in range(1, pages + 1):
-            if not param or (nxt and n == 1):
+            if ranged:  # 1-based inclusive ranges: 1..size, size+1..2*size
+                page_url = url.replace("{start}", str((n - 1) * size + 1)).replace("{end}", str(n * size))
+            elif n > 1 and nxt and isinstance(token, str) and token.startswith(("http://", "https://")):
+                try:  # the API hands back the whole next URL (same origin only)
+                    page_url = _next_url(url, token)
+                except UdcpError:
+                    capped = True
+                    break
+            elif not param or (nxt and n == 1):
                 page_url = url
             else:
                 page_url = _with_param(url, param, token if nxt else n)
-            body = _get(preset, page_url, headers, MAX_RAW - used)
+            try:
+                body, link_next = _get(preset, page_url, headers, MAX_RAW - used)
+            except UdcpError:
+                if not bodies:
+                    raise
+                capped = True  # a later page failed (e.g. a provider's page limit): keep the pages already read
+                break
             for k in scrub:
                 body = body.replace(k, b"[REDACTED]")
             got, doc = profile.rows_from(body, rp)
             bodies.append(body)
             used += len(body) + 1
             rows_ += got
-            if not got or len(rows_) >= profile.MAX_ROWS:
+            if not got or len(rows_) >= profile.MAX_ROWS or (ranged and len(got) < size):  # a short page is the last
                 break
             if nxt:
-                token = _dig(doc, nxt)
+                token = link_next if link else _dig(doc, nxt)
                 if token in (None, "", False) or str(token) in seen:
                     break
                 seen.add(str(token))
+        else:
+            capped = pages > 1  # stopped at max_pages with rows still coming
     finally:
         headers.clear()
-    full = len(rows_) >= profile.MAX_ROWS  # rows_from also stops at MAX_ROWS: more may have been there
+    full = capped or len(rows_) >= profile.MAX_ROWS  # rows_from also stops at MAX_ROWS: more may have been there
     if len(bodies) == 1:
         return rows_, doc, bodies[0], full
     return rows_[:profile.MAX_ROWS], doc, b"[" + b",".join(bodies) + b"]", full
+
+
+def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool]:
+    """Run the dataset's pipeline as the person who made the dataset, with their current role (one who left the
+    workspace stops it). AI steps reuse their saved plan and never call the AI here, like the CSV export."""
+    from .auth import Principal
+    from .pipelines import NODE_ROWS, Graph, _get, run_graph
+    with tenant_session(tid) as s:
+        role = s.execute(text("select role from platform.memberships where user_sub = :u"), {"u": ds["created_by"]}).scalar()
+    if role is None:
+        raise UdcpError("PERM.DENIED", "the dataset's creator is no longer in the workspace")
+    ctx = TenantCtx(tid, role, Principal(ds["created_by"], None))
+    p = _get(ctx, uuid.UUID(ds["source"]["pipeline_id"]))
+    out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
+    if out["result"] is None:
+        bad = next((v for v in out["nodes"].values() if v["state"] == "error"), None)
+        raise UdcpError(bad["code"] if bad else "VAL.INVALID_INPUT", "pipeline did not produce a result")
+    rows_ = out["result"]["rows"]
+    truncated = out["result"].get("total", len(rows_)) > len(rows_)
+    body = json.dumps({"pipeline_id": str(p["id"]), "graph": p["graph"], "rows": rows_}, ensure_ascii=False, default=str).encode()
+    if len(body) >= MAX_RAW:
+        raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; add a limit or select step")
+    return rows_, body, truncated
 
 
 def ingest(job) -> dict:
@@ -435,6 +539,17 @@ def ingest(job) -> dict:
         ds = s.execute(text("select * from platform.datasets where id = :d"), {"d": did}).mappings().one_or_none()
         if ds is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
+        wanted = brief_fields(s, ds["brief_id"])
+    if "pipeline_id" in ds["source"]:
+        rows_, body, truncated = _from_pipeline(tid, ds)
+        doc = None
+    else:
+        rows_, doc, body, truncated = _from_source(tid, ds)
+    return _store(job, tid, did, rows_, doc, body, truncated, wanted)
+
+
+def _from_source(tid, ds) -> tuple[list[dict], object, bytes, bool]:
+    with tenant_session(tid) as s:
         conn = s.execute(text("select * from platform.connections where id = :c"), {"c": ds["connection_id"]}).mappings().one()
         if conn["state"] in ("NOT_CONFIGURED", "DISABLED"):
             raise UdcpError("VAL.SECRET_REQUIRED", f"connection is {conn['state']}")
@@ -449,7 +564,6 @@ def ingest(job) -> dict:
                 raise UdcpError("AUTH.EXPIRED", "secret expired")
             secret = vault.unseal(vault.Sealed(v.kek_id, bytes(v.wrapped_dek), bytes(v.ciphertext)),
                                   vault.aad(tid, conn["id"], v.version))
-        wanted = brief_fields(s, ds["brief_id"])
     preset = PRESETS[conn["preset"]]
     truncated = False
     if "sql" in ds["source"]:  # database: rows come back already shaped; RAW keeps the query and the rows as read
@@ -467,11 +581,19 @@ def ingest(job) -> dict:
         scrub = _scrub(secret)
         del secret
         rows_, doc, body, truncated = _fetch_http(preset, req, ds, scrub)
+        rows_ = profile.coerce(rows_)
+    return rows_, doc, body, truncated
+
+
+def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool, wanted) -> dict:
+    """Profile the rows and land a version (RAW + JSONL), fenced by the job's lease; prune old versions."""
     data = "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode()
     digest = hashlib.sha256(data).digest()
     with tenant_session(tid) as s:
-        last = s.execute(text("select id, content_sha256, fields from platform.dataset_versions where dataset_id = :d "
-                              "order by created_at desc limit 1"), {"d": did}).one_or_none()
+        last = s.execute(text("select id, content_sha256, fields, row_count from platform.dataset_versions "
+                              "where dataset_id = :d order by created_at desc limit 1"), {"d": did}).one_or_none()
+    if not rows_ and last is not None and last.row_count:  # an empty reply must not replace good data (and prune it)
+        raise UdcpError("DATA.NO_RECORDS", "the source returned no rows; the previous version is kept")
     if last is not None and last.content_sha256 == digest:  # same rows as the latest version: nothing new to keep
         return {"version_id": str(last.id), "rows": len(rows_), "truncated": truncated, "unchanged": True}
     fields, prof, suggestions = profile.analyze(rows_, doc, wanted)

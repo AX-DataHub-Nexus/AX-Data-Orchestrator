@@ -38,7 +38,7 @@ _ECOS_ERRORS = [(b'"CODE":"INFO-100"', "AUTH_FAILED"), (b'"CODE":"ERROR-', "CONN
 SOURCES: dict[str, dict] = {
     "data_go_kr": _src(
         "공공데이터포털", KR, "https://apis.data.go.kr",
-        "/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1&numOfRows=1&dataType=JSON&base_date=20261227&base_time=0600&nx=55&ny=127",
+        "/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1&numOfRows=1&dataType=JSON&base_date={hour_ago_date}&base_time={hour_ago}&nx=55&ny=127",
         "정부·공공기관 OpenAPI(부동산, 날씨, 대기질, 관광, 상권 등)를 apis.data.go.kr 하나로 제공하는 국가 포털.",
         ["공공데이터", "open data", "정부", "날씨", "weather", "기상", "예보", "대기질", "미세먼지", "air quality",
          "부동산", "관광", "여행", "축제", "상권", "상가", "소상공인", "업종"],
@@ -47,8 +47,8 @@ SOURCES: dict[str, dict] = {
         error_markers=_DATA_GO_KR_ERRORS,
         note="키 하나로 여러 API를 쓰지만 API마다 '활용신청'을 해야 해요. 연결 시험에는 기상청 단기예보를 쓰니 그 API도 신청해 주세요. 마이페이지의 일반 인증키(Decoding)를 붙여넣으면 돼요.",
         samples=[
-            _s("기상청 단기예보", "/1360000/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date=20261227&base_time=0500&nx=55&ny=127",
-               "response.body.items.item", "pageNo", "base_date는 최근 1일 이내 YYYYMMDD, base_time은 0200·0500 등 발표시각, nx·ny는 예보 격자. 항목: category, fcstDate, fcstTime, fcstValue"),
+            _s("기상청 단기예보", "/1360000/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date={yesterday}&base_time=2300&nx=55&ny=127",
+               "response.body.items.item", "pageNo", "base_date는 최근 1일 이내({yesterday}·{today} 자리표시가 요청 때 채워짐), base_time은 0200·0500·…·2300 발표시각, nx·ny는 예보 격자. 항목: category, fcstDate, fcstTime, fcstValue"),
             _s("에어코리아 시도별 실시간 대기오염", "/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?returnType=json&numOfRows=100&pageNo=1&sidoName=%EC%84%9C%EC%9A%B8&ver=1.0",
                "response.body.items", "pageNo", "sidoName은 전국·서울·부산 등(URL 인코딩). 에어코리아도 따로 활용신청(심의승인일 수 있음). 항목: stationName, dataTime, pm10Value, pm25Value"),
             _s("소상공인 상가(상권)정보 행정동별 업소", "/B553077/api/open/sdsc2/storeListInDong?divId=adongCd&key=1168064000&pageNo=1&numOfRows=1000&type=json",
@@ -94,7 +94,7 @@ SOURCES: dict[str, dict] = {
                        (b'"status":"012"', "PERMISSION_DENIED"), (b'"status":"020"', "RATE_LIMITED")],
         note="회사 코드(corp_code 8자리)가 필요해요. 금액은 쉼표가 든 문자열로 와요.",
         samples=[
-            _s("공시 검색", "/list.json?corp_code=00126380&bgn_de=20260101&end_de=20261227&page_no=1&page_count=100",
+            _s("공시 검색", "/list.json?corp_code=00126380&bgn_de={today-30}&end_de={today}&page_no=1&page_count=100",
                "list", "page_no", "corp_code가 없으면 기간은 3개월까지. page_count 최대 100"),
             _s("단일회사 주요계정", "/fnlttSinglAcnt.json?corp_code=00126380&bsns_year=2025&reprt_code=11011", "list",
                None, "reprt_code: 11013 1분기, 11012 반기, 11014 3분기, 11011 사업보고서"),
@@ -150,7 +150,7 @@ SOURCES: dict[str, dict] = {
         "유럽중앙은행 등 중앙은행 공시 환율. 키 없이 써요.",
         ["환율", "exchange rate", "currency", "FX", "외환", "달러", "유로", "엔화", "ECB"],
         "https://frankfurter.dev/", approval="즉시",
-        samples=[_s("기간별 환율", "/rates?from=2026-01-01&to=2026-12-26&base=USD&quotes=KRW,JPY,EUR", "", None,
+        samples=[_s("기간별 환율", "/rates?from=2026-01-01&to={yesterday_iso}&base=USD&quotes=KRW,JPY,EUR", "", None,
                     "행: date, base, quote, rate")]),
     "bls": _src(
         "미국 노동통계국 (BLS)", GLOBAL, "https://api.bls.gov/publicAPI/v2/timeseries/data", "/CUUR0000SA0",
@@ -193,7 +193,7 @@ SOURCES: dict[str, dict] = {
         samples=[_s("5일·3시간 예보", "/forecast?lat=37.57&lon=126.98&units=metric&lang=kr", "list")]),
     "kma_apihub": _src(
         "기상청 API허브", KR, "https://apihub.kma.go.kr/api",
-        "/typ02/openApi/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1&numOfRows=1&dataType=JSON&base_date=20261227&base_time=0600&nx=55&ny=127",
+        "/typ02/openApi/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1&numOfRows=1&dataType=JSON&base_date={hour_ago_date}&base_time={hour_ago}&nx=55&ny=127",
         "기상청 관측·예보·레이더·지진 자료를 인증키 하나로 제공하는 공식 허브(공식 OpenAPI 명세 있음).",
         ["날씨", "weather", "기상", "관측", "예보", "forecast", "ASOS", "기온", "강수", "태풍", "지진"],
         "https://apihub.kma.go.kr/", "https://apihub.kma.go.kr/", key_query="authKey",
@@ -201,7 +201,7 @@ SOURCES: dict[str, dict] = {
         error_markers=[(b'"status":401', "AUTH_FAILED"), (b'"status":403', "PERMISSION_DENIED")],
         note="회원 가입 후 휴대전화 인증을 해야 키를 쓸 수 있고, API마다 활용신청을 해요.",
         samples=[
-            _s("단기예보(typ02)", "/typ02/openApi/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date=20261227&base_time=0500&nx=55&ny=127",
+            _s("단기예보(typ02)", "/typ02/openApi/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date={yesterday}&base_time=2300&nx=55&ny=127",
                "response.body.items.item", "pageNo", "공공데이터포털 단기예보와 같은 인자"),
         ]),
 }

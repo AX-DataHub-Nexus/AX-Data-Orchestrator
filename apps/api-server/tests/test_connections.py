@@ -22,6 +22,8 @@ pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak no
 client = TestClient(app, raise_server_exceptions=False)
 GOOD = "good-key-" + "x" * 30
 seen: list[dict] = []
+TOKEN_CALLS: list[dict] = []
+HOOKS: list[dict] = []
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -52,6 +54,24 @@ class Provider(BaseHTTPRequestHandler):
         self.send_response(status)
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):  # noqa: N802 - an OAuth2 token endpoint (client credentials), or a webhook receiver
+        import base64
+        from urllib.parse import parse_qs
+        if self.path.startswith("/hook"):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            HOOKS.append({"body": raw, "sig": self.headers.get("X-Hub-Signature-256")})
+            self.send_response(500 if self.path == "/hook-down" else 204)
+            self.end_headers()
+            return
+        form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        cid, _, sec = base64.b64decode(self.headers.get("Authorization", "Basic ")[6:]).decode().partition(":")
+        TOKEN_CALLS.append(form)
+        ok = self.path == "/token" and form.get("grant_type") == ["client_credentials"] and (cid, sec) == ("app", "s3cret")
+        body = json.dumps({"access_token": GOOD, "token_type": "Bearer", "expires_in": 3600} if ok else {"error": "invalid_client"})
+        self.send_response(200 if ok else 401)
+        self.end_headers()
+        self.wfile.write(body.encode())
 
     def log_message(self, *a):
         pass
@@ -430,3 +450,76 @@ def test_concurrent_tests_of_an_expired_key_do_not_deadlock(ws):
     [t.join() for t in ts]
     # one shreds and reports the expiry; the other then finds the connection NOT_CONFIGURED
     assert sorted(codes) == ["AUTH.EXPIRED", "VAL.SECRET_REQUIRED"]
+
+
+def test_oauth2_client_credentials_fetches_a_token_and_reuses_it(ws):
+    owner, tid, base = ws
+    body = {"preset": "custom_rest", "name": "o-" + uuid.uuid4().hex[:6], "auth_type": "oauth2",
+            "config": {"endpoint": base, "test_path": "/ok", "token_url": base + "/token", "scope": "read"},
+            "secret": {"username": "app", "password": "s3cret"}}
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json=body).json()
+    TOKEN_CALLS.clear()
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    assert len(TOKEN_CALLS) == 1 and TOKEN_CALLS[0]["scope"] == ["read"]  # the token is reused until it expires
+    bad = client.post("/api/v1/connections", headers=h(owner, tid), json=body | {
+        "name": "o2-" + uuid.uuid4().hex[:6], "secret": {"username": "app", "password": "wrong"}}).json()
+    r = run_test(owner, tid, bad["id"])
+    assert r["result"] == "AUTH_FAILED" and r["error_code"] == "AUTH.INVALID_CREDENTIALS"
+    assert client.post("/api/v1/connections", headers=h(owner, tid), json=body | {
+        "config": {"endpoint": base, "test_path": "/ok"}}).status_code == 422  # oauth2 without a token_url
+
+
+def test_an_outgoing_webhook_is_signed_and_tells_about_finished_refreshes(ws):
+    from udcp import notify
+    from udcp.provisioning import system_engine
+    from udcp.webhooks import signature
+    owner, tid, base = ws
+    key = "hook-secret-" + "y" * 20
+    body = {"preset": "webhook_out", "name": "w-" + uuid.uuid4().hex[:6], "auth_type": "api_key",
+            "config": {"endpoint": base + "/hook"}, "secret": {"value": key}}
+    assert client.post("/api/v1/connections", headers=h(owner, tid), json=body | {"secret": {"value": "short"}}).status_code == 422
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json=body).json()
+    HOOKS.clear()
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    assert HOOKS[0]["sig"] == signature(key, HOOKS[0]["body"]) and json.loads(HOOKS[0]["body"])["event"] == "ping"
+    assert client.post(f"/api/v1/connections/{c['id']}/catalog", headers=h(owner, tid)).status_code == 422
+
+    def finish(done):
+        did = str(uuid.uuid4())
+        with system_engine().begin() as s:
+            jid = s.execute(text("""insert into platform.jobs (tenant_id, kind, state, payload, result) values (:t, 'dataset.ingest',
+                'COMPLETED', cast(:p as jsonb), '{"version_id": "v1", "rows": 3}') returning id"""),
+                            {"t": tid, "p": json.dumps({"dataset_id": did})}).scalar_one()
+            oid = s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                values (:t, 'job', :j, 'udcp.state.changed', '{"to": "COMPLETED"}') returning id"""), {"t": tid, "j": jid}).scalar_one()
+        for _ in range(20):  # other workspaces' events may be queued ahead
+            notify.relay()
+            if done():
+                break
+        return did, oid
+
+    HOOKS.clear()
+    did, _ = finish(lambda: HOOKS)
+    got = [json.loads(x["body"]) for x in HOOKS]
+    assert got == [{"id": got[0]["id"], "event": "dataset.refreshed", "dataset_id": did, "version_id": "v1", "rows": 3,
+                    "unchanged": False, "at": got[0]["at"]}] and HOOKS[0]["sig"] == signature(key, HOOKS[0]["body"])
+
+    with system_engine().begin() as s:  # the receiver is down: the event is reopened for the next sweep
+        s.execute(text("update platform.connections set config = cast(:c as jsonb) where id = :id"),
+                  {"c": json.dumps({"endpoint": base + "/hook-down"}), "id": c["id"]})
+    HOOKS.clear()
+    _, oid = finish(lambda: HOOKS)
+    with system_engine().connect() as s:
+        assert HOOKS and s.execute(text("select published_at from platform.outbox where id = :o"), {"o": oid}).scalar() is None
+        s.execute(text("update platform.outbox set published_at = now() where id = :o"), {"o": oid})
+        s.commit()
+
+
+def test_a_paired_key_goes_in_two_headers_and_not_basic_auth():
+    from udcp.connections import _request
+    url, headers = _request({"preset": "naver_search", "config": {}, "auth_type": "basic"},
+                            {"username": "cid", "password": "csecret"})
+    assert url.startswith("https://openapi.naver.com/v1/search/news.json?")
+    assert headers["X-Naver-Client-Id"] == "cid" and headers["X-Naver-Client-Secret"] == "csecret"
+    assert "Authorization" not in headers

@@ -42,6 +42,7 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
 API_TOKEN = "nx_"
+TOKEN_RATE = 120  # requests a minute per API token: a leaked or looping script cannot flood the workspace
 
 
 def caller(request: Request, authorization: str | None = Header(default=None)) -> Principal:
@@ -54,6 +55,11 @@ def caller(request: Request, authorization: str | None = Header(default=None)) -
                         {"h": hashlib.sha256(raw.encode()).digest()}).one_or_none()
     if row is None:  # unknown, revoked, expired, or its creator left the workspace
         raise UdcpError("AUTH.UNAUTHENTICATED", "api token not valid")
+    if row.scopes and not any(request.url.path.startswith(f"/api/v1/{sc}") for sc in row.scopes):
+        raise UdcpError("PERM.DENIED", "outside this api token's scopes")
+    from . import ratelimit
+    if not ratelimit.take(row.tenant_id, f"token:{row.id}", TOKEN_RATE, 60):
+        raise UdcpError("RATE.LIMITED", f"{TOKEN_RATE} requests a minute per api token")
     return Principal(f"token:{row.id}", None, grant=(row.tenant_id, row.role, row.state))
 
 

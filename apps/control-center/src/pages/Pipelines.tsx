@@ -112,14 +112,25 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
   const [models, setModels] = useState<AiModels | null>(null)
 
   const load = useCallback(() => api<{ items: Pipeline[] }>('/pipelines', { tenant }).then((r) => setItems(r.items), setError), [tenant])
+  const sources = useCallback(() => Promise.all([api<Connection[]>('/connections', { tenant }), api<DatasetSummary[]>('/datasets', { tenant }), api<Preset[]>('/connection-presets')])
+    .then(([c, d, p]) => { setConns(c.map((x) => ({ ...x, kind: p.find((q) => q.key === x.preset)?.kind }))); setDatasets(d) }, setError), [tenant])
   useEffect(() => {
-    void load()
-    Promise.all([api<Connection[]>('/connections', { tenant }), api<DatasetSummary[]>('/datasets', { tenant }), api<Preset[]>('/connection-presets')])
-      .then(([c, d, p]) => { setConns(c.map((x) => ({ ...x, kind: p.find((q) => q.key === x.preset)?.kind }))); setDatasets(d) }, setError)
+    void load(); void sources()
     api<AiModels>('/assistant/models', { tenant }).then(setModels, () => setModels(null))  // no AI configured: the AI step says so on run
-  }, [tenant, load])
+    // a connection or dataset made in another tab shows up when the user comes back
+    const back = () => { if (document.visibilityState === 'visible') { void load(); void sources() } }
+    document.addEventListener('visibilitychange', back)
+    return () => document.removeEventListener('visibilitychange', back)
+  }, [tenant, load, sources])
+  useEffect(() => {  // closing the tab with unsaved blocks asks first
+    if (saved) return
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [saved])
 
-  const open = (p: Pipeline | null) => {
+  const open = (p: Pipeline | null, force = false) => {
+    if (!force && !saved && nodes.length > 0 && !window.confirm('저장하지 않은 변경이 있어요. 버리고 열까요?')) return
     const [n, e] = p ? fromGraph(p.graph) : [[], []]
     setNodes(n); setEdges(e); setCurrent(p?.id ?? null); setName(p?.name ?? '새 파이프라인')
     setPicked(null); setResult(null); setSaved(true)
@@ -177,14 +188,24 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
       return p.id
     } catch (err) { setError(err); return null } finally { setBusy(false) }
   }
-  const exportCsv = async () => {
+  const exportAs = async (fmt: 'csv' | 'xlsx') => {
     const id = saved && current ? current : canEdit ? await save() : null
     if (!id) return
-    try { await download(`/pipelines/${id}/export.csv`, tenant, `${name.trim() || 'pipeline'}.csv`) } catch (err) { setError(err) }
+    try { await download(`/pipelines/${id}/export.${fmt}`, tenant, `${name.trim() || 'pipeline'}.${fmt}`) } catch (err) { setError(err) }
+  }
+  const [stored, setStored] = useState<string | null>(null)
+  const saveAsDataset = async () => {  // the worker runs it and keeps the result: refresh, schedule, API like any dataset
+    const id = saved && current ? current : await save()
+    if (!id) return
+    setBusy(true); setError(null)
+    try {
+      await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({ pipeline_id: id, name: `${name.trim() || '파이프라인'} 결과`.slice(0, 100) }) })
+      setStored(id)
+    } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const remove = async () => {
     if (!current || !window.confirm(`'${name}' 파이프라인을 지울까요? 원본 데이터는 그대로예요.`)) return
-    try { await api(`/pipelines/${current}`, { tenant, method: 'DELETE' }); open(null); void load() } catch (err) { setError(err) }
+    try { await api(`/pipelines/${current}`, { tenant, method: 'DELETE' }); open(null, true); void load() } catch (err) { setError(err) }
   }
 
   const sel = nodes.find((n) => n.id === picked) ?? null
@@ -192,7 +213,7 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
   // only data that is connected right now: a failed or unconfigured connection would only fail on run
   const live = new Set(conns.filter((c) => c.state === 'CONNECTED').map((c) => c.id))
   const pgConns = conns.filter((c) => c.kind === 'postgres' && live.has(c.id))
-  const liveSets = datasets.filter((d) => d.version_id && live.has(d.connection_id))
+  const liveSets = datasets.filter((d) => d.version_id && (d.connection_id === null || live.has(d.connection_id)))  // a pipeline's stored result has no connection
   const rowBtn = 'flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-grey-100 disabled:opacity-50'
 
   return (
@@ -216,7 +237,9 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
         <div className="ml-auto flex flex-wrap gap-2">
           {current && canEdit && <button className={btn('danger', 'sm')} onClick={() => void remove()}><Icon name="trash" />삭제</button>}
           {canEdit && <button className={btn('grey', 'sm')} disabled={busy || (saved && !!current)} onClick={() => void save()}>{saved && current ? '저장됨' : '저장'}</button>}
-          <button className={btn('weak', 'sm')} disabled={busy || !hasOutput} onClick={() => void exportCsv()}><Icon name="download" />CSV</button>
+          <button className={btn('weak', 'sm')} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV</button>
+          <button className={btn('weak', 'sm')} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel</button>
+          {canEdit && <button className={btn('weak', 'sm')} disabled={busy || !hasOutput || stored === current} onClick={() => void saveAsDataset()}><Icon name="table" />{stored === current && current ? '데이터셋에 저장함' : '데이터셋으로 저장'}</button>}
           <button className={btn('primary', 'sm')} disabled={busy || !hasOutput} onClick={() => void run()}>{busy ? '실행 중…' : '실행'}</button>
         </div>
       </div>

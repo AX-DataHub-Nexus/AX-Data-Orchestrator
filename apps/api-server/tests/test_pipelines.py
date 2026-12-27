@@ -168,3 +168,30 @@ def test_ai_step_plans_in_words_and_runs_the_plan_here(monkeypatch):
     finally:
         srv.shutdown()
         u.delete()
+
+
+def test_a_pipeline_result_is_stored_as_a_dataset_and_refreshes_like_one(base, monkeypatch):  # noqa: F811
+    """The worker runs the saved pipeline (no AI) and lands its result as a dataset version."""
+    if not kc.reachable():
+        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", base.split("//")[1])
+    u = kc.User()
+    try:
+        tid = workspace(u)
+        cid = connection(u, tid, base)
+        src = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "orders", "path": "/orders"}).json()
+        assert drain(src["job_id"])["state"] == "COMPLETED"
+        graph = {"nodes": [{"id": "d", "type": "source.dataset", "config": {"dataset_id": src["id"]}},
+                           {"id": "l", "type": "limit", "config": {"n": 2}}, {"id": "o", "type": "output"}],
+                 "edges": [{"source": "d", "target": "l"}, {"source": "l", "target": "o"}]}
+        p = client.post("/api/v1/pipelines", headers=h(u, tid), json={"name": "top 2", "graph": graph}).json()
+        both = {"name": "x", "pipeline_id": p["id"], "connection_id": cid}
+        assert client.post("/api/v1/datasets", headers=h(u, tid), json=both).status_code == 422
+        d = client.post("/api/v1/datasets", headers=h(u, tid), json={"name": "가공 결과", "pipeline_id": p["id"]}).json()
+        job = drain(d["job_id"])
+        assert job["state"] == "COMPLETED" and job["result"]["rows"] == 2, job
+        got = client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()
+        assert got["source"] == {"pipeline_id": p["id"]} and got["row_count"] == 2
+        assert len(client.get(f"/api/v1/datasets/{d['id']}/rows", headers=h(u, tid)).json()["rows"]) == 2
+    finally:
+        u.delete()

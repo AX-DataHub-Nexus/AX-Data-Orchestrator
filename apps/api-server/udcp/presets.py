@@ -37,6 +37,15 @@ PRESETS: dict[str, dict] = {
     "brightdata": dict(name="Bright Data", category="수집", endpoint="https://api.brightdata.com",
                        test_path="/zone/get_active_zones", auth=["bearer"], key_label="API 키", key_placeholder="",
                        docs_url="https://docs.brightdata.com/api-reference/account-management-api/Get_active_Zones"),
+    # two keys sent as two headers (pair_headers): the ID goes in user_label's field, the secret in key_label's
+    "naver_search": dict(name="네이버 검색", category="수집", endpoint="https://openapi.naver.com",
+                         test_path="/v1/search/news.json?query=%EB%89%B4%EC%8A%A4&display=1", auth=["basic"],
+                         pair_headers=("X-Naver-Client-Id", "X-Naver-Client-Secret"),
+                         user_label="Client ID", key_label="Client Secret", key_placeholder="",
+                         signup_url="https://developers.naver.com/apps/#/register",
+                         docs_url="https://developers.naver.com/docs/serviceapi/search/news/news.md",
+                         note="애플리케이션 등록 때 사용 API에 '검색'을 고르세요. 하루 25,000회까지 무료예요. 데이터셋 경로는 "
+                              "/v1/search/news.json?query=검색어&display=100, 레코드 위치는 items예요."),
     # endpoint_only: the user gives the service's address; how it is tested stays fixed here (method, body, ok_field)
     "graphql": dict(name="GraphQL", category="REST API", endpoint=None, test_path="", endpoint_only=True,
                     method="POST", body=b'{"query":"{ __typename }"}', ok_field="data",
@@ -63,8 +72,15 @@ PRESETS: dict[str, dict] = {
     "webhook": dict(name="웹훅 (받기)", category="REST API", kind="webhook", endpoint=None, test_path=None, auth=["api_key"],
                     key_label="서명 비밀값 (24자 이상)", key_placeholder="", docs_url="https://docs.github.com/webhooks/using-webhooks/validating-webhook-deliveries",
                     note="만든 뒤 보이는 받는 주소와 이 비밀값을 보내는 서비스에 넣어 주세요. 본문의 HMAC-SHA256을 X-Hub-Signature-256: sha256=… 으로 보내야 받아요."),
+    # outbound: a signed JSON POST to the given URL when a dataset refresh finishes (udcp/notify.py); the test sends a ping
+    "webhook_out": dict(name="웹훅 (보내기)", category="REST API", kind="webhook_out", endpoint=None, test_path=None,
+                        endpoint_only=True, auth=["api_key"], key_label="서명 비밀값 (24자 이상)", key_placeholder="",
+                        hints={"endpoint": "https://hooks.example.com/nexus"},
+                        docs_url="https://docs.github.com/webhooks/using-webhooks/validating-webhook-deliveries",
+                        note="데이터셋 새로고침이 끝나면 이 주소로 JSON을 POST해요. 본문의 HMAC-SHA256이 X-Hub-Signature-256: sha256=… 으로 "
+                             "가요. 같은 알림이 두 번 갈 수 있으니 받는 쪽은 id로 중복을 걸러 주세요."),
     "custom_rest": dict(name="REST API", category="REST API", endpoint=None, test_path=None,
-                        auth=["api_key", "bearer", "basic", "none"], key_label="키", key_placeholder="", docs_url=None),
+                        auth=["api_key", "bearer", "basic", "oauth2", "none"], key_label="키", key_placeholder="", docs_url=None),
 }
 
 

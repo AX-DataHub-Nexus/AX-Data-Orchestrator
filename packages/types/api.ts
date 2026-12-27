@@ -553,7 +553,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Rows */
+        /**
+         * Rows
+         * @description A page of the latest version: rows offset..offset+limit, and total to page through it (API tokens, scripts).
+         */
         get: operations["rows_api_v1_datasets__did__rows_get"];
         put?: never;
         post?: never;
@@ -600,15 +603,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/datasets/{did}/export.csv": {
+    "/api/v1/datasets/{did}/export.{fmt}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Export Csv */
-        get: operations["export_csv_api_v1_datasets__did__export_csv_get"];
+        /** Export */
+        get: operations["export_api_v1_datasets__did__export__fmt__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -917,15 +920,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/pipelines/{pid}/export.csv": {
+    "/api/v1/pipelines/{pid}/export.{fmt}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Export Csv */
-        get: operations["export_csv_api_v1_pipelines__pid__export_csv_get"];
+        /** Export */
+        get: operations["export_api_v1_pipelines__pid__export__fmt__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1102,6 +1105,10 @@ export interface components {
             test_path?: string | null;
             /** Header Name */
             header_name?: string | null;
+            /** Token Url */
+            token_url?: string | null;
+            /** Scope */
+            scope?: string | null;
             /** Headers */
             headers?: {
                 [key: string]: string;
@@ -1140,7 +1147,7 @@ export interface components {
             /** Name */
             name: string;
             /** Auth Type */
-            auth_type?: ("api_key" | "bearer" | "basic" | "none") | null;
+            auth_type?: ("api_key" | "bearer" | "basic" | "oauth2" | "none") | null;
             config?: components["schemas"]["Config"];
             secret?: components["schemas"]["SecretIn"] | null;
         };
@@ -1152,11 +1159,10 @@ export interface components {
         };
         /** DatasetIn */
         DatasetIn: {
-            /**
-             * Connection Id
-             * Format: uuid
-             */
-            connection_id: string;
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Pipeline Id */
+            pipeline_id?: string | null;
             /** Name */
             name: string;
             /**
@@ -1186,6 +1192,11 @@ export interface components {
              * @default 1
              */
             max_pages: number;
+            /**
+             * Page Size
+             * @default 100
+             */
+            page_size: number;
             /** Brief Id */
             brief_id?: string | null;
         };
@@ -1360,6 +1371,11 @@ export interface components {
              * @default 90
              */
             days: number;
+            /**
+             * Scopes
+             * @default []
+             */
+            scopes: ("datasets" | "pipelines" | "connections" | "briefs" | "assistant")[];
         };
         /** TopupIn */
         TopupIn: {
@@ -2643,6 +2659,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
             };
             header?: {
                 "x-tenant-id"?: string | null;
@@ -2744,7 +2761,7 @@ export interface operations {
             };
         };
     };
-    export_csv_api_v1_datasets__did__export_csv_get: {
+    export_api_v1_datasets__did__export__fmt__get: {
         parameters: {
             query?: never;
             header?: {
@@ -2753,6 +2770,7 @@ export interface operations {
             };
             path: {
                 did: string;
+                fmt: "csv" | "xlsx";
             };
             cookie?: never;
         };
@@ -3534,7 +3552,7 @@ export interface operations {
             };
         };
     };
-    export_csv_api_v1_pipelines__pid__export_csv_get: {
+    export_api_v1_pipelines__pid__export__fmt__get: {
         parameters: {
             query?: never;
             header?: {
@@ -3543,6 +3561,7 @@ export interface operations {
             };
             path: {
                 pid: string;
+                fmt: "csv" | "xlsx";
             };
             cookie?: never;
         };

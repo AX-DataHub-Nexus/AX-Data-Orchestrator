@@ -26,10 +26,10 @@ export type Connection = {
   id: string; preset: string; name: string; auth_type: AuthType; config: Record<string, unknown>; state: ConnState
   last_test: TestResult | null; secret_hint: string | null; secret_version: number | null; secret_expires_at: string | null; created_at: string
 }
-export type AuthType = 'api_key' | 'bearer' | 'basic' | 'none'
+export type AuthType = 'api_key' | 'bearer' | 'basic' | 'oauth2' | 'none'
 export type Preset = {
   key: string; name: string; category: string; auth: AuthType[]; key_label: string; key_placeholder: string
-  docs_url: string | null; custom: boolean; endpoint_only?: boolean; kind: 'http' | 'postgres' | 'mysql' | 's3' | 'redis' | 'clickhouse' | 'mongodb' | 'sqlserver' | 'oracle' | 'webhook' | 'sample'; user_label?: string | null
+  docs_url: string | null; custom: boolean; endpoint_only?: boolean; kind: 'http' | 'postgres' | 'mysql' | 's3' | 'redis' | 'clickhouse' | 'mongodb' | 'sqlserver' | 'oracle' | 'webhook' | 'webhook_out' | 'sample'; user_label?: string | null
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
   signup_url?: string | null; approval?: string | null; description?: string | null
@@ -100,7 +100,7 @@ export type DatasetRun = {
   rows: number | null; unchanged: boolean; truncated: boolean; error_code: string | null; error_message: string | null; cancellable: boolean
 }
 export type DatasetSummary = {
-  id: string; name: string; connection_id: string; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string }
+  id: string; name: string; connection_id: string | null; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string; pipeline_id?: string }
   created_at: string; version_id: string | null; row_count: number | null; version_at: string | null
   job_state: string | null; job_error: string | null; job_error_message: string | null; warnings: number
   sync_every_hours: 1 | 6 | 24 | null; next_sync_at: string | null
@@ -114,7 +114,7 @@ export type SqlResult = { ok: boolean; status?: string; rowcount?: number; colum
 export type ChatTurn = { role: 'user' | 'assistant'; text: string }
 export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }
 export type Conversation = { id: string; title: string; updated_at: string }
-export type ApiToken = { id: string; name: string; role: 'editor' | 'viewer'; prefix: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null }
+export type ApiToken = { id: string; name: string; role: 'editor' | 'viewer'; scopes: string[] | null; prefix: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null }
 export type ConversationDetail = Conversation & { messages: (ChatTurn & { proposals: Proposal[] | null })[] }
 export type AiModels = {
   default: string; free: { model: string; left: number; quota: number }; credits: number

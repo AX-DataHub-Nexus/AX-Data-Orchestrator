@@ -128,6 +128,7 @@ export function Console({ path }: { path: string }) {
   }, [])
   useEffect(() => { if (!inviting) void refresh() }, [inviting, refresh])
 
+  const stopInviting = useCallback(() => setInviting(false), [])
   const joined = useCallback((tid: string) => { setInviting(false); void refresh(tid); navigate('/app') }, [refresh])
   const membership = me?.memberships.find((m) => m.tenant_id === current)
   const manager = membership?.role === 'owner' || membership?.role === 'admin'
@@ -183,7 +184,7 @@ export function Console({ path }: { path: string }) {
         </header>
         <main className={`mx-auto grid ${path === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-5 py-8 md:px-8 md:py-12`}>
           {me && <ErrorBox error={error} />}
-          {inviting ? <AcceptInvite onJoined={joined} />
+          {inviting ? <AcceptInvite onJoined={joined} onCancel={stopInviting} />
             : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>)
             : me.memberships.length === 0 ? <CreateWorkspace onCreated={(id) => void refresh(id)} />
             : membership?.state === 'DELETION_SCHEDULED' ? <Scheduled m={membership} onRestored={() => void refresh()} />

@@ -18,6 +18,7 @@ log = logging.getLogger("udcp.metrics")
 PUSH_EVERY = 30
 _start, _lock, _http = time.time_ns(), threading.Lock(), {"requests": 0, "errors": 0}
 beat = {"t": 0.0}  # set by the worker's sweeper after each round: a stuck sweeper stops the heartbeat
+sweep_errors = {"n": 0}  # sweep tasks that raised (worker.sweep, prune_tables): retention or expiry silently stopping
 
 
 def count(status: int) -> None:
@@ -54,6 +55,7 @@ def worker() -> list[dict]:
     from .ratelimit import _client  # the same Valkey the API uses
     from .vault import transit_ok
     out = [_gauge("udcp_worker_last_seen", beat["t"])] if time.time() - beat["t"] < 120 else []
+    out.append(_sum("udcp_sweep_errors", sweep_errors["n"]))
     if (ok := transit_ok()) is not None:
         out.append(_gauge("udcp_transit_ok", ok))
     disk = shutil.disk_usage("/")

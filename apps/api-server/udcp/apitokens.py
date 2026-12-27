@@ -19,13 +19,15 @@ from .errors import UdcpError
 from .members import _token_hash
 
 router = APIRouter(prefix="/api/v1")
-COLUMNS = "id, name, role, prefix, created_by, created_at, expires_at, last_used_at, revoked_at"
+COLUMNS = "id, name, role, scopes, prefix, created_by, created_at, expires_at, last_used_at, revoked_at"
 
 
 class TokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")
     role: Literal["editor", "viewer"] = "viewer"
     days: int = Field(default=90, ge=1, le=365)
+    # empty: every workspace API the role allows; otherwise only these areas (/api/v1/<scope>...)
+    scopes: list[Literal["datasets", "pipelines", "connections", "briefs", "assistant"]] = Field(default=[], max_length=5)
 
 
 @router.get("/api-tokens")
@@ -42,12 +44,12 @@ def create_token(body: TokenIn, request: Request, ctx: TenantCtx = Depends(tenan
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select count(*) from platform.api_tokens where revoked_at is null and expires_at > now()")).scalar_one() >= 20:
             raise UdcpError("RATE.QUOTA_EXCEEDED", "20 live api tokens per workspace")
-        row = s.execute(text(f"""insert into platform.api_tokens (tenant_id, name, role, token_hash, prefix, created_by, expires_at)
-            values (:t, :n, :r, :h, :p, :by, now() + make_interval(days => :d)) returning {COLUMNS}"""),
-            {"t": ctx.tenant_id, "n": body.name, "r": body.role, "h": _token_hash(raw), "p": raw[:10],
+        row = s.execute(text(f"""insert into platform.api_tokens (tenant_id, name, role, scopes, token_hash, prefix, created_by, expires_at)
+            values (:t, :n, :r, :sc, :h, :p, :by, now() + make_interval(days => :d)) returning {COLUMNS}"""),
+            {"t": ctx.tenant_id, "n": body.name, "r": body.role, "sc": sorted(set(body.scopes)) or None, "h": _token_hash(raw), "p": raw[:10],
              "by": ctx.principal.sub, "d": body.days}).mappings().one()
         record(s, ctx.tenant_id, ctx.principal.sub, "api_token.created", "api_token", str(row["id"]),
-               {"name": body.name, "role": body.role, "days": body.days}, request.state.trace_id)
+               {"name": body.name, "role": body.role, "days": body.days, "scopes": sorted(set(body.scopes))}, request.state.trace_id)
     return {**dict(row), "token": raw}
 
 

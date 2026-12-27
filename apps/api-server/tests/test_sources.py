@@ -65,3 +65,14 @@ def test_scrub_covers_every_echoed_form_of_the_key():
     for echoed in (b"ab/cd+ef==", b"ab%2Fcd%2Bef%3D%3D", b"ab%2Fcd%2Bef%3D%3D", b"ab\\/cd+ef=="):
         assert any(f == echoed for f in forms), echoed
     assert _scrub({"value": "short"}) == [] and _scrub(None) == []  # a short value would blank ordinary text
+
+
+def test_date_placeholders_fill_in_korean_time_at_each_request():
+    from datetime import datetime, timezone
+
+    from udcp.connections import fill_dates
+    now = datetime(2027, 1, 1, 15, 30, tzinfo=timezone.utc)  # 2027-01-02 00:30 KST
+    assert fill_dates("/a?d={today}&y={yesterday}&w={today-7}", now) == "/a?d=20270102&y=20270101&w=20261226"
+    assert fill_dates("/r?to={yesterday_iso}&t={today_iso}", now) == "/r?to=2027-01-01&t=2027-01-02"
+    assert fill_dates("/n?base_date={hour_ago_date}&base_time={hour_ago}", now) == "/n?base_date=20270101&base_time=2300"
+    assert fill_dates("/x/{key}/y", now) == "/x/{key}/y"  # the key placeholder is not a date

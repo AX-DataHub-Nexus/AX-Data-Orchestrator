@@ -523,6 +523,21 @@ def test_real_gemini_streams_an_answer(ws, monkeypatch):
     assert client.get(f"/api/v1/assistant/conversations/{ev[-1][1]['conversation_id']}", headers=h(u, tid)).status_code == 200
 
 
+def test_real_gemini_calls_a_tool_and_answers_from_its_result(ws, monkeypatch):
+    """REAL call to Google Gemini (free tier): the full tool loop, model -> list_connections -> model. SKIPPED without a key."""
+    import os
+    if not os.environ.get("GEMINI_API_KEY"):
+        pytest.skip("SKIPPED: GEMINI_API_KEY not set")
+    monkeypatch.setattr(assistant, "FREE_MODEL", os.environ.get("UDCP_AI_FREE_MODEL", "gemini:gemini-3.5-flash-lite"))
+    monkeypatch.setattr(assistant, "MODEL_CHOICE", False)
+    u, tid = ws
+    r = client.post("/api/v1/assistant/messages/stream", headers=h(u, tid), json={"message": "지금 연결된 데이터 소스 목록을 확인해서 알려 줘"})
+    ev = _events(r.text)
+    assert ev[-1][0] == "done", ev[-1]
+    assert any(e == "status" for e, _ in ev), "the model answered without calling a tool"
+    assert ev[-1][1]["reply"]  # a new workspace has no connections: the answer says so in its own words
+
+
 def test_saved_conversations_are_redacted_capped_and_expire(ws, monkeypatch):
     from udcp import worker
     from udcp.auth import Principal, TenantCtx
@@ -604,3 +619,22 @@ def test_query_results_mask_every_string_even_when_shaped_like_a_category():
     assert [r["n"] for r in _mask(rows, fields, categories=False)][:2] == [3, 4]  # numbers and dates still pass
     assert _mask(rows, fields, categories=False)[0]["day"] == "2026-01-01"
     assert _mask(rows, fields)[0]["a"] == "010-1234-5678"  # the dataset path keeps the category exemption
+
+
+def test_only_provider_side_failures_are_refundable():
+    assert getattr(assistant._status_error(503, ""), "refundable", True) is True
+    assert assistant._status_error(400, "bad request").refundable is False  # our request refused: the call stays paid
+
+
+@pytest.mark.parametrize("sql,blocked", [
+    ("select ascii(substr(email, 1, 1)) from users", True),
+    ("select length(name) from users", True),
+    ("select phone::bigint from users", True),
+    ("select cast(phone as bigint) from users", True),
+    ("SELECT CAST(ssn AS UNSIGNED) FROM t", True),
+    ("select position('a' in name) from users", True),
+    ("select count(*), sum(amount), avg(price) from orders group by status", False),
+    ("select date_trunc('month', ordered_at) m, count(*) from orders group by 1", False),
+])
+def test_assistant_queries_cannot_turn_text_into_numbers(sql, blocked):
+    assert bool(assistant.TEXT_TO_NUMBER.search(sql)) is blocked
