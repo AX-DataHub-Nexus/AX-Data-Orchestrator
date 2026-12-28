@@ -28,6 +28,8 @@ class TokenIn(BaseModel):
     days: int = Field(default=90, ge=1, le=365)
     # empty: every workspace API the role allows; otherwise only these areas (/api/v1/<scope>...)
     scopes: list[Literal["datasets", "pipelines", "connections", "briefs", "assistant"]] = Field(default=[], max_length=5)
+    # only these datasets (/api/v1/datasets/<id>...): stored as 'datasets/<id>' scopes (0033); not the dataset list
+    dataset_ids: list[uuid.UUID] = Field(default=[], max_length=20)
 
 
 @router.get("/api-tokens")
@@ -40,16 +42,22 @@ def list_tokens(ctx: TenantCtx = Depends(tenant)):
 @router.post("/api-tokens", status_code=201)
 def create_token(body: TokenIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, MANAGERS)  # a token is never a manager, so tokens cannot make tokens
+    if body.dataset_ids and "datasets" in body.scopes:
+        raise UdcpError("VAL.INVALID_INPUT", "'datasets' already covers every dataset; give dataset_ids or that scope")
+    scopes = sorted(set(body.scopes) | {f"datasets/{d}" for d in body.dataset_ids})
     raw = API_TOKEN + secrets.token_urlsafe(32)
     with tenant_session(ctx.tenant_id) as s:
+        if body.dataset_ids and s.execute(text("select count(*) from platform.datasets where id = any(:d)"),
+                                          {"d": list(set(body.dataset_ids))}).scalar_one() != len(set(body.dataset_ids)):
+            raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         if s.execute(text("select count(*) from platform.api_tokens where revoked_at is null and expires_at > now()")).scalar_one() >= 20:
             raise UdcpError("RATE.QUOTA_EXCEEDED", "20 live api tokens per workspace")
         row = s.execute(text(f"""insert into platform.api_tokens (tenant_id, name, role, scopes, token_hash, prefix, created_by, expires_at)
             values (:t, :n, :r, :sc, :h, :p, :by, now() + make_interval(days => :d)) returning {COLUMNS}"""),
-            {"t": ctx.tenant_id, "n": body.name, "r": body.role, "sc": sorted(set(body.scopes)) or None, "h": _token_hash(raw), "p": raw[:10],
+            {"t": ctx.tenant_id, "n": body.name, "r": body.role, "sc": scopes or None, "h": _token_hash(raw), "p": raw[:10],
              "by": ctx.principal.sub, "d": body.days}).mappings().one()
         record(s, ctx.tenant_id, ctx.principal.sub, "api_token.created", "api_token", str(row["id"]),
-               {"name": body.name, "role": body.role, "days": body.days, "scopes": sorted(set(body.scopes))}, request.state.trace_id)
+               {"name": body.name, "role": body.role, "days": body.days, "scopes": scopes}, request.state.trace_id)
     return {**dict(row), "token": raw}
 
 

@@ -7,8 +7,18 @@ inventing its own. Messages are Korean, for operators.
 import json
 import re
 
-from . import browse
 from .errors import UdcpError
+
+PII = re.compile(r"(^|_)(e?mail|phone|mobile|tel|(first|last|full|real|given|family|person|customer|member|user|"
+                 r"employee|contact|patient|student|recipient|holder)_?name|address|birth|birthday|ssn|rrn|resident|passport|"
+                 r"ip(_?addr)?)($|_)", re.I)
+PEOPLE = re.compile(r"(^|_)(users?|customers?|members?|employees?|people|persons?|contacts?|patients?|students?|staff)($|_)", re.I)
+
+
+def pii_column(col: str, table: str = "") -> bool:
+    """A bare `name` is a person's name only in a table of people (a product or workspace name is not personal data)."""
+    return bool(PII.search(col)) or (col.lower() == "name" and bool(PEOPLE.search(table)))
+
 
 MAX_ROWS = 100_000
 MAX_FIELDS = 200
@@ -205,7 +215,7 @@ def analyze(rows: list[dict], doc=None, wanted: list[str] | None = None) -> tupl
         elif "phone" in lname or "mobile" in lname or (strs and not f.get("format")
                                                        and sum(bool(PHONE.match(s)) for s in strs) / len(strs) > 0.8):
             f["pii"] = "phone"
-        elif browse.pii_column(name, "") and not nums:
+        elif pii_column(name, "") and not nums:
             f["pii"] = "personal"
         if f.get("pii"):  # sample policy: a personal-data column shows its shape, never its values (min/max too)
             f["sample"] = [_shape(str(v)) for v in present[:3]]

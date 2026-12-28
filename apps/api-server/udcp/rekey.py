@@ -1,7 +1,7 @@
 """KEK rotation job (P0, ADR-0012 §6): re-wrap every stored DEK under the current KEK, tenant by tenant.
 
-Rotate: put the new key first in UDCP_VAULT_KEYS_<ENV> (keep the old one after it), or set UDCP_TRANSIT_*, then
-run `make rewrap`. Only the DEK is re-sealed (vault.rewrap); ciphertext and AAD stay. When it reports 0 left on
+Rotate: put the new key first in the keyring (UDCP_VAULT_KEYS_<ENV>; production: a new udcp-kek version, see
+docs/security/security-architecture.md §3), keep the old one after it, restart, then run `make rewrap` (production: `python -m udcp.rekey` inside the worker container). Only the DEK is re-sealed (vault.rewrap); ciphertext and AAD stay. When it reports 0 left on
 the old key, the old key can leave the keyring. Per tenant: secret_versions as udcp_system, ai_keys as udcp_app under RLS.
 """
 from sqlalchemy import text
@@ -14,14 +14,10 @@ from .provisioning import system_engine
 
 
 def current_kek_id() -> str:
-    t = vault._transit()
-    return f"transit:{t['key']}" if t else vault.keyring(APP_ENV)[0][0]
+    return vault.keyring(APP_ENV)[0][0]
 
 
-# A Transit key rotated in place keeps its name (kek_id "transit:<key>") but gets a new version, so Transit rows are
-# always re-wrapped: Transit decrypts with whatever version wrapped them and re-encrypts with the latest. After a run
-# with 0 failures, raise the key's min_decryption_version to retire the old versions.
-_STALE = "(kek_id <> :k or kek_id like 'transit:%')"
+_STALE = "kek_id <> :k"
 
 
 def rewrap_tenant(tid) -> tuple[int, int]:

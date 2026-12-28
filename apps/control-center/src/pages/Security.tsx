@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Device, type Me } from '../lib/api'
-import { accountUrl, deleteAccount, logout } from '../lib/auth'
+import { deleteAccount, logout } from '../lib/auth'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Icon } from '../lib/icons'
 import { btn, Card, Chip, ErrorBox, input, PageTitle, Skeleton } from '../lib/ui'
@@ -62,7 +62,6 @@ export function Security() {
           <p className="flex items-start gap-2"><Icon name="lock" className="mt-0.5 size-4 shrink-0 text-primary" /><span className="min-w-0">로그인 상태는 스크립트가 읽을 수 없는 보안 쿠키(HttpOnly)로만 유지되고, 30분 동안 쓰지 않거나 10시간이 지나면 끝나요.</span></p>
           <div className="flex flex-wrap gap-2 pt-1">
             <a className={btn('grey', 'sm')} href="https://myaccount.google.com/security" target="_blank" rel="noreferrer">구글 보안 설정</a>
-            <a className={btn('grey', 'sm')} href={accountUrl} target="_blank" rel="noreferrer">계정 상세 설정</a>
           </div>
         </div>
       </Card>
@@ -78,7 +77,7 @@ export function Security() {
   )
 }
 
-// Removes the user's memberships (DELETE /me), then Keycloak deletes the identity. Sole owners must act first.
+// Removes the user's memberships and sessions (DELETE /me). The Google account stays the user's. Sole owners act first.
 function DeleteAccount() {
   const [open, setOpen] = useState(false)
   const [me, setMe] = useState<Me | null>(null)
@@ -101,7 +100,7 @@ function DeleteAccount() {
         <div className="flex flex-wrap items-center gap-4">
           <div className="min-w-0 flex-1">
             <p className="text-[16px] font-bold text-ink">계정 삭제</p>
-            <p className="mt-1 text-[14px] leading-relaxed text-sub">모든 워크스페이스에서 나가고 로그인 계정을 지워요. 되돌릴 수 없어요.</p>
+            <p className="mt-1 text-[14px] leading-relaxed text-sub">모든 워크스페이스에서 나가고 이 서비스의 계정 정보를 지워요. 되돌릴 수 없어요.</p>
           </div>
           <button className={btn('danger')} onClick={() => void start()}>계정 삭제</button>
         </div>
@@ -117,7 +116,7 @@ function DeleteAccount() {
           <ul className="grid gap-1.5 rounded-2xl bg-err-weak px-4 py-3 text-[14px] leading-relaxed text-body">
             <li>· 속한 모든 워크스페이스에서 나가요.</li>
             {scheduled.length > 0 && <li>· 삭제 예정인 {scheduled.map((m) => m.name).join(', ')}은(는) 더 이상 복구할 수 없게 돼요.</li>}
-            <li>· 다음 화면에서 한 번 더 확인하면 로그인 계정이 지워져요.</li>
+            <li>· 모든 기기에서 로그아웃돼요. 구글 계정은 지워지지 않아요.</li>
             <li>· 결제 기록과 활동 기록은 법에 따라 보관하고, 이름 대신 식별 번호로만 남아요.</li>
           </ul>
           <label className="grid gap-2">

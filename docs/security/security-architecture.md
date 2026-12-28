@@ -25,13 +25,21 @@
 ## 3. Secrets Vault (봉투 암호화)
 - **암호화 구조**: secret 버전마다 DEK(AES-256-GCM, 96비트 랜덤 nonce)를 새로 만든다. DEK는 KEK로 wrap한다.
   - KEK는 개발 환경에서 `.env` 키링을 쓴다.
-  - 운영 환경에서는 클라우드 KMS나 OpenBao(MPL-2.0)의 Transit을 쓴다.
+  - 운영 환경은 GCP Secret Manager의 비밀 `udcp-kek` 하나에 키링(`kid:base64,kid:base64`, 첫 키가 현재 키)을 둔다(ADR-0015 §4). 호스트의 `udcp-secrets.service`(infrastructure/gcp/secrets/)가 부팅 때 한 번 받아 tmpfs `/run/udcp/kek`(0400, uid 10001)에 쓰고, api·worker에는 이 파일만 읽기 전용으로 마운트한다. 앱은 `UDCP_KEK_FILE`만 읽는다. 파일이 없거나, 그룹·기타 읽기 권한이 있거나, `dev-` 키가 있거나, `UDCP_VAULT_KEYS_PRODUCTION`이 보이면 시작을 거부한다. 컨테이너는 메타데이터 서버에 닿지 못한다(`block-metadata.sh`, 검토 C1).
+  - 평문 KEK는 api·worker 메모리에 있다. api 침해는 DB 접근 범위 안의 모든 비밀 복호화와 같다. KEK의 오프라인 사본(GCP 밖)을 반드시 둔다(검토 C2).
   - **KEK는 DB와 DB 백업 어디에도 두지 않는다.**
 - **AAD**: `tenant:connection:environment:version`. 행을 복사하거나 다른 환경으로 옮기면 복호화가 실패한다.
 - **환경 분리**: 각 서버 프로세스는 자기 `APP_ENV`의 키링만 로드한다. 개발 서버는 운영 secret을 복호화할 수 없다.
 - **회전**: 새 버전을 만들면 이전 버전은 superseded가 된다.
 - **폐기**: ciphertext와 wrapped DEK를 파기하고(crypto-shred), 연결 상태를 NOT_CONFIGURED로 바꾼다.
 - **rekey**: KEK 교체 시 DEK만 다시 wrap한다.
+- **운영 KEK 회전 절차**
+  1. Secret Manager에 새 버전 `k2:새키,k1:옛키`를 추가하고, 오프라인 사본도 갱신한다.
+  2. `systemctl restart udcp-secrets`로 파일을 다시 받고 api·worker를 재시작한다(바인드 마운트는 재시작해야 새 파일을 본다).
+  3. VM에서 `docker compose -f infrastructure/docker/compose.prod.yaml run --rm worker python -m udcp.rekey`를 돌려 "0 could not be opened"를 확인한다. 호스트의 `make rewrap`이 아니다(KEK 파일은 worker 안에만 있다).
+  4. 새 버전 `k2:새키`를 추가하고 1·2단계처럼 다시 받아 재시작한다.
+  5. 옛 버전은 비활성화만 한다. 남은 백업이 모두 rekey 이후에 만들어졌을 때 옛 kid를 파기한다(가장 오래 남는 사본 기준, 검토 H6). 먼저 파기하면 그 백업의 비밀을 열 수 없다.
+  - 오프라인 사본도 같은 규칙이다: 새 키링으로 바꿀 때 옛 kid를 지우지 않고, 남은 백업이 모두 rekey 이후 것이 될 때까지 함께 보관한다.
 - **동시성**: secret 쓰기는 연결 단위 `SELECT … FOR UPDATE` 아래에서 한다. 회전형 refresh_token이 유실되는 것을 막기 위해서다(리뷰 M5).
 - **마스킹**: 기본은 `••••••••`이고, 끝 4자리는 길이가 32자 이상일 때만 표시한다(리뷰 L1).
 

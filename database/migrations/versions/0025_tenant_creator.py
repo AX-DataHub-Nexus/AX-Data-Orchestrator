@@ -14,9 +14,15 @@ depends_on = None
 def upgrade() -> None:
     op.execute("""
     alter table platform.tenants add column created_by text;
+    -- the backfill reads every tenant: lift FORCE inside this transaction only (we are the owner), else current_tenant()
+    -- raises "tenant context missing" on a fresh DB (P0 finding 2026-12-28)
+    alter table platform.tenants no force row level security;
+    alter table platform.memberships no force row level security;
     update platform.tenants t set created_by = m.user_sub from platform.memberships m
       where m.tenant_id = t.id and m.role = 'owner' and t.state <> 'DELETED'
         and m.created_at = (select min(created_at) from platform.memberships x where x.tenant_id = t.id and x.role = 'owner');
+    alter table platform.tenants force row level security;
+    alter table platform.memberships force row level security;
     create index tenants_created_by on platform.tenants (created_by) where created_by is not null;
 
     create or replace function platform.provision_tenant(p_slug text, p_name text, p_sub text, p_email text) returns uuid

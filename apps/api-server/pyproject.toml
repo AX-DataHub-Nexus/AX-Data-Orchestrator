@@ -62,7 +62,7 @@ source_modules = ["udcp.config", "udcp.errors", "udcp.redact", "udcp.db", "udcp.
   "udcp.mongoprobe", "udcp.mssqlprobe", "udcp.metrics", "udcp.tracing"]
 forbidden_modules = ["udcp.main", "udcp.worker", "udcp.rekey", "udcp.assistant", "udcp.pipelines", "udcp.tuning",
   "udcp.research", "udcp.browse", "udcp.connections", "udcp.datasets", "udcp.billing", "udcp.members",
-  "udcp.apitokens", "udcp.webhooks", "udcp.tenants", "udcp.directory", "udcp.notify", "udcp.audit", "udcp.auth",
+  "udcp.apitokens", "udcp.webhooks", "udcp.tenants", "udcp.notify", "udcp.audit", "udcp.auth",
   "udcp.session"]
 
 # Bug-finding rules only (pyflakes + syntax); style is left to review. `make ci` runs it.

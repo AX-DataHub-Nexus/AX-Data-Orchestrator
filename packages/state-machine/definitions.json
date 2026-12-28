@@ -390,7 +390,11 @@
   ],
   "transitions": {
    "ACTIVE": [
+    "SUSPENDED",
     "DELETION_SCHEDULED"
+   ],
+   "SUSPENDED": [
+    "ACTIVE"
    ],
    "DELETION_SCHEDULED": [
     "ACTIVE",

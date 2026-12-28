@@ -19,14 +19,15 @@ if APP_ENV not in ENVIRONMENTS:  # no default: a process that forgot APP_ENV mus
     raise RuntimeError(f"APP_ENV must be set to one of {ENVIRONMENTS}")
 DATABASE_URL = db_url("app")
 
-# OIDC (Keycloak realm "udcp"). The API only accepts access tokens issued for this audience.
-OIDC_ISSUER = os.environ.get("OIDC_ISSUER") or f"http://127.0.0.1:{os.environ.get('KEYCLOAK_PORT', '18080')}/realms/udcp"
-OIDC_AUDIENCE = os.environ.get("OIDC_AUDIENCE", "udcp-api")
-
 # Outbound mail (dev: Mailpit sink on loopback; production: a real provider with SPF/DKIM).
 SMTP_HOST = os.environ.get("SMTP_HOST", "127.0.0.1")
 SMTP_PORT = int(os.environ.get("SMTP_PORT") or os.environ.get("MAILPIT_SMTP_PORT", "11025"))
-MAIL_FROM = os.environ.get("MAIL_FROM", "UDCP <no-reply@udcp.local>")
+MAIL_FROM = os.environ.get("MAIL_FROM", "Nexus <no-reply@udcp.local>")
+# smtp, or brevo (HTTPS API) where outbound SMTP is blocked (Render free, ADR-0016). A typo fails at start-up.
+MAIL_TRANSPORT = os.environ.get("MAIL_TRANSPORT", "smtp")
+if MAIL_TRANSPORT not in ("smtp", "brevo"):
+    raise RuntimeError("MAIL_TRANSPORT must be smtp or brevo")
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 # Outside development mail goes over STARTTLS with a verified certificate; a login never travels in plain text.
 SMTP_STARTTLS = os.environ.get("SMTP_STARTTLS", "1" if APP_ENV == "production" else "0") == "1"
 SMTP_USER = os.environ.get("SMTP_USER", "")

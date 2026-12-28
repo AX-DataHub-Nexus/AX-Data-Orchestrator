@@ -2,7 +2,8 @@ import { Component, useCallback, useEffect, useState, type ReactNode } from 'rea
 import { api, type Me, type Membership } from '../lib/api'
 import { logout } from '../lib/auth'
 import { Icon, Wordmark, type IconName } from '../lib/icons'
-import { navigate } from '../lib/nav'
+import { appUrl, navigate } from '../lib/nav'
+import { CONTACT_HREF, STATUS_HREF } from '../lib/operator'
 import { btn, Empty, ErrorBox, ROLE_KO, Skeleton } from '../lib/ui'
 import { AcceptInvite, INVITE_KEY } from './AcceptInvite'
 import { Assistant } from './Assistant'
@@ -70,7 +71,7 @@ function NavLink({ item, path, compact = false }: { item: Item; path: string; co
     )
   }
   return (
-    <a href={item.to} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
+    <a href={appUrl(item.to)} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
       className={`relative flex shrink-0 items-center gap-3 rounded-lg px-3 transition-colors duration-150 ${compact ? 'h-11' : 'min-h-11 py-1.5'} ${
         active ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink active:bg-grey-100'}`}>
       {active && <span aria-hidden="true" className={`absolute rounded-full bg-primary ${compact ? 'inset-x-3 bottom-0 h-0.5' : 'inset-y-2.5 left-0 w-[3px]'}`} />}
@@ -103,13 +104,36 @@ function Scheduled({ m, onRestored }: { m: Membership; onRestored: () => void })
   )
 }
 
+// A suspended workspace is closed server-side (TENANT.SUSPENDED, 403) until the operator lifts it.
+function Suspended({ m }: { m: Membership }) {
+  return (
+    <Empty icon="lock" title={`${m.name} 워크스페이스는 이용이 정지됐어요`}
+      body="정지된 동안에는 데이터 연결, 데이터셋, 에이전트를 쓸 수 없어요. 데이터는 지워지지 않고 그대로 있어요. 정지 사유나 해제는 운영자에게 문의해 주세요."
+      action={<a className={btn()} href={CONTACT_HREF}>운영자에게 문의</a>} />
+  )
+}
+const wsOptions = (ms: Membership[]) => ms.map((m) => m.state === 'SUSPENDED'
+  ? { value: m.tenant_id, label: m.name, hint: '정지됨', disabled: true }
+  : { value: m.tenant_id, label: m.name, hint: ROLE_KO[m.role] })
+
+// The address names a workspace the user is not a member of (or that does not exist). The API would refuse it too.
+function NoWorkspace({ ms, onPick }: { ms: Membership[]; onPick: (tid: string) => void }) {
+  return (
+    <Empty icon="lock" title="워크스페이스를 찾을 수 없거나 접근 권한이 없어요"
+      body="주소가 잘못됐거나 이 워크스페이스의 구성원이 아니에요. 초대를 받았다면 초대 메일의 링크로 다시 들어와 주세요."
+      action={<Select label="내 워크스페이스로 가기" className="w-[min(320px,80vw)] text-left" value="" placeholder="워크스페이스 고르기" onChange={onPick} options={wsOptions(ms)} />} />
+  )
+}
+
 export function Console({ path }: { path: string }) {
   const [me, setMe] = useState<Me | null>(null)
-  const [current, setCurrent] = useState<string | null>(localStorage.getItem(TENANT_KEY))
   const [error, setError] = useState<unknown>(null)
   const [inviting, setInviting] = useState(() => Boolean(sessionStorage.getItem(INVITE_KEY)))
   const [guide, setGuide] = useState(() => !localStorage.getItem(TUTORIAL_KEY))
-  const here = path.replace(/\/+$/, '')
+  // /app/w/<slug>/<page>: the workspace is in the address. here is the page as /app/<page>, the same for every workspace.
+  const ws = /^\/app\/w(?:\/([^/]*))?(\/.*)?$/.exec(path)
+  const slug = ws ? ws[1] ?? '' : null
+  const here = ('/app' + (ws ? ws[2] ?? '' : path.slice(4))).replace(/\/+$/, '') || '/app'
   const [kept, setKept] = useState<string[]>([])
   if (KEEP.includes(here) && !kept.includes(here)) setKept([...kept, here])  // first visit mounts it for good
 
@@ -118,12 +142,8 @@ export function Console({ path }: { path: string }) {
     try {
       const m = await api<Me>('/me')
       setMe(m)
-      setCurrent((prev) => {
-        const ids = m.memberships.map((x) => x.tenant_id)
-        const next = select ?? (prev && ids.includes(prev) ? prev : ids[0] ?? null)
-        if (next) localStorage.setItem(TENANT_KEY, next) // workspace id only, not a secret
-        return next
-      })
+      const to = select && m.memberships.find((x) => x.tenant_id === select)
+      if (to) navigate(`/app/w/${to.slug}`)
     } catch (err) {
       setError(err)
     }
@@ -131,8 +151,22 @@ export function Console({ path }: { path: string }) {
   useEffect(() => { if (!inviting) void refresh() }, [inviting, refresh])
 
   const stopInviting = useCallback(() => setInviting(false), [])
-  const joined = useCallback((tid: string) => { setInviting(false); void refresh(tid); navigate('/app') }, [refresh])
-  const membership = me?.memberships.find((m) => m.tenant_id === current)
+  const joined = useCallback((tid: string) => { setInviting(false); void refresh(tid) }, [refresh])
+  // A path without a workspace (/app, old /app/<page> links): open the last used workspace, keeping page, query and hash.
+  useEffect(() => {
+    if (slug !== null || !me || inviting) return
+    const live = me.memberships.filter((x) => x.state !== 'SUSPENDED')
+    const last = localStorage.getItem(TENANT_KEY)
+    const m = live.find((x) => x.tenant_id === last) ?? live[0] ?? me.memberships[0]
+    if (m) navigate(`/app/w/${m.slug}${path.slice(4)}${window.location.search}${window.location.hash}`, true)
+  }, [slug, me, inviting, path])
+  // An unknown slug never falls back to another workspace: it shows NoWorkspace instead.
+  const membership = slug ? me?.memberships.find((m) => m.slug === slug) : undefined
+  useEffect(() => { if (membership) localStorage.setItem(TENANT_KEY, membership.tenant_id) }, [membership]) // id only, not a secret
+  const switchTo = (tid: string) => {
+    const m = me?.memberships.find((x) => x.tenant_id === tid)
+    if (m) navigate(`/app/w/${m.slug}${membership ? here.slice(4) : ''}`) // the query held the old workspace's ids
+  }
   const manager = membership?.role === 'owner' || membership?.role === 'admin'
   const menu = MENU.map((g) => ({ ...g, items: g.items.filter((n) => !n.managers || manager) })).filter((g) => g.items.length > 0)
 
@@ -142,8 +176,8 @@ export function Console({ path }: { path: string }) {
         <a href="/" className="flex h-16 items-center border-b border-grey-100 px-6" aria-label="Nexus 홈"><Wordmark /></a>
         {me && me.memberships.length > 0 && (
           <div className="px-4 pb-2 pt-4">
-            <Select label="워크스페이스" tone="filled" value={current ?? ''} onChange={(v) => { localStorage.setItem(TENANT_KEY, v); setCurrent(v) }}
-              options={me.memberships.map((m) => ({ value: m.tenant_id, label: m.name, hint: ROLE_KO[m.role] }))} />
+            <Select label="워크스페이스" tone="filled" value={membership?.tenant_id ?? ''} onChange={switchTo}
+              options={wsOptions(me.memberships)} />
             {membership && <p className="mt-2 px-1 text-[12px] text-sub">내 역할 · <span className="font-semibold text-body">{ROLE_KO[membership.role]}</span></p>}
           </div>
         )}
@@ -151,21 +185,25 @@ export function Console({ path }: { path: string }) {
           {menu.map((g) => (
             <div key={g.title}>
               <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-wide text-sub">{g.title}</p>
-              <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={path} /></li>)}</ul>
+              <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={here} /></li>)}</ul>
             </div>
           ))}
         </nav>
         <div className="border-t border-grey-100 p-3">
           <p className="truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
           {ACCOUNT.map((n) => (
-            <a key={n.to} href={n.to} aria-current={path === n.to ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(n.to!) }}
-              className={`flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors ${path === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
-              <Icon name={n.icon} className={`size-[18px] ${path === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
+            <a key={n.to} href={appUrl(n.to!)} aria-current={here === n.to ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(n.to!) }}
+              className={`flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors ${here === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
+              <Icon name={n.icon} className={`size-[18px] ${here === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
             </a>
           ))}
           <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
             <Icon name="logout" className="size-[18px] text-sub" />로그아웃
           </button>
+          <p className="flex gap-3 px-3 pt-2 text-[12px] text-sub">
+            <a href={CONTACT_HREF} className="hover:text-ink">문의</a>
+            <a href={STATUS_HREF} target="_blank" rel="noopener" className="hover:text-ink">서비스 상태</a>
+          </p>
         </div>
       </aside>
 
@@ -174,38 +212,41 @@ export function Console({ path }: { path: string }) {
           <div className="flex h-14 items-center justify-between gap-3 px-4">
             <Wordmark />
             {me && me.memberships.length > 1 && (  // the sidebar switcher is desktop-only
-              <Select label="워크스페이스" size="sm" tone="filled" className="min-w-0 max-w-[200px] flex-1" value={current ?? ''}
-                onChange={(v) => { localStorage.setItem(TENANT_KEY, v); setCurrent(v) }}
-                options={me.memberships.map((m) => ({ value: m.tenant_id, label: m.name, hint: ROLE_KO[m.role] }))} />
+              <Select label="워크스페이스" size="sm" tone="filled" className="min-w-0 max-w-[200px] flex-1" value={membership?.tenant_id ?? ''}
+                onChange={switchTo}
+                options={wsOptions(me.memberships)} />
             )}
             <button className="-mr-2 h-11 shrink-0 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" onClick={() => void logout()}>로그아웃</button>
           </div>
           <nav aria-label="콘솔 메뉴 (모바일)" className="no-scrollbar flex gap-1 overflow-x-auto px-3">
-            {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={path} compact />)}
+            {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={here} compact />)}
           </nav>
         </header>
-        <main className={`mx-auto grid ${path === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
+        <main className={`mx-auto grid ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
           {me && <ErrorBox error={error} />}
           {inviting ? <AcceptInvite onJoined={joined} onCancel={stopInviting} />
             : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>)
             : me.memberships.length === 0 ? <CreateWorkspace onCreated={(id) => void refresh(id)} />
+            : slug === null ? <div role="status" aria-label="워크스페이스를 여는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
+            : !membership ? <NoWorkspace ms={me.memberships} onPick={switchTo} />
             : membership?.state === 'DELETION_SCHEDULED' ? <Scheduled m={membership} onRestored={() => void refresh()} />
-            : membership && <>{!KEEP.includes(here) && <PageGuard key={`${membership.tenant_id}:${path}`}>{(
-              !PATHS.includes(path.replace(/\/+$/, '') || '/app') ? <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/app')}>홈으로</button>} />
-              : path === '/app/audit' && !manager ? <Empty icon="lock" title="관리자만 볼 수 있어요" body="활동 기록은 소유자와 관리자에게만 보여요. 필요하면 워크스페이스 소유자에게 역할 변경을 요청하세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button>} />
-              : path === '/app/sources' ? <Sources tenant={membership.tenant_id} role={membership.role} />
-              : path === '/app/data' ? <Data tenant={membership.tenant_id} role={membership.role} />
-              : path === '/app/api-docs' ? <ApiDocs key={window.location.search} tenant={membership.tenant_id} />
-              : path === '/app/members' ? <Members tenant={membership.tenant_id} role={membership.role} me={me.sub} slug={membership.slug} onChanged={() => void refresh()} />
-              : path === '/app/audit' && manager ? <Audit tenant={membership.tenant_id} />
-              : path === '/app/billing' ? <Billing tenant={membership.tenant_id} role={membership.role} />
-              : path === '/app/security' ? <Security />
-              : <Overview tenant={membership.tenant_id} name={membership.name} manager={manager} />
+            : membership?.state === 'SUSPENDED' ? <Suspended m={membership} />
+            : membership && <>{!KEEP.includes(here) && <PageGuard key={`${membership.tenant_id}:${here}`}>{(
+              !PATHS.includes(here) ? <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/app')}>홈으로</button>} />
+              : here === '/app/audit' && !manager ? <Empty icon="lock" title="관리자만 볼 수 있어요" body="활동 기록은 소유자와 관리자에게만 보여요. 필요하면 워크스페이스 소유자에게 역할 변경을 요청하세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button>} />
+              : here === '/app/sources' ? <Sources tenant={membership.tenant_id} role={membership.role} />
+              : here === '/app/data' ? <Data tenant={membership.tenant_id} role={membership.role} />
+              : here === '/app/api-docs' ? <ApiDocs key={window.location.search} tenant={membership.tenant_id} />
+              : here === '/app/members' ? <Members tenant={membership.tenant_id} role={membership.role} me={me.sub} slug={membership.slug} onChanged={() => void refresh()} />
+              : here === '/app/audit' && manager ? <Audit tenant={membership.tenant_id} />
+              : here === '/app/billing' ? <Billing tenant={membership.tenant_id} role={membership.role} />
+              : here === '/app/security' ? <Security />
+              : <Overview tenant={membership.tenant_id} name={membership.name} manager={manager} canEdit={membership.role !== 'viewer'} />
             )}</PageGuard>}
               {kept.map((p) => (
                 <div key={membership.tenant_id + p} hidden={p !== here}>
-                  <PageGuard>{p === '/app/assistant' ? <Assistant tenant={membership.tenant_id} role={membership.role} />
-                    : <Pipelines tenant={membership.tenant_id} role={membership.role} />}</PageGuard>
+                  <PageGuard>{p === '/app/assistant' ? <Assistant tenant={membership.tenant_id} role={membership.role} active={p === here} />
+                    : <Pipelines tenant={membership.tenant_id} role={membership.role} active={p === here} />}</PageGuard>
                 </div>
               ))}</>}
         </main>

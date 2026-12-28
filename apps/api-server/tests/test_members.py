@@ -1,4 +1,4 @@
-"""Invitations, roles and the audit chain end to end: real Keycloak tokens, real Postgres, real SMTP (Mailpit)."""
+"""Invitations, roles and the audit chain end to end: real BFF sessions, real Postgres, real SMTP (Mailpit)."""
 import os
 import re
 import time
@@ -9,11 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-import kc
+import idp
+from udcp import session
 from udcp.main import app
 from udcp.provisioning import system_engine
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
 MAILPIT = f"http://127.0.0.1:{os.environ.get('MAILPIT_PORT', '18025')}"
 
@@ -23,7 +24,7 @@ def user():
     made = []
 
     def make():
-        u = kc.User()
+        u = idp.User()
         made.append(u)
         return u
     yield make
@@ -32,7 +33,8 @@ def user():
 
 
 def h(u, tid=None):
-    return {"Authorization": "Bearer " + u.token()} | ({"X-Tenant-Id": str(tid)} if tid else {})
+    """A person's request: the BFF session cookie plus the CSRF header the console sends (ADR-0015 §3)."""
+    return {"Cookie": f"{session.SID_COOKIE}={u.token()}", "X-CSRF": "1"} | ({"X-Tenant-Id": str(tid)} if tid else {})
 
 
 def workspace(owner) -> str:
@@ -149,14 +151,24 @@ def test_audit_chain_records_and_detects_tampering(user):
 
 
 def test_my_devices_lists_and_ends_only_my_sessions():
-    u, other = kc.User(), kc.User()
+    u, other = idp.User(), idp.User()
     try:
         devices = client.get("/api/v1/me/devices", headers=h(u)).json()
-        sid = devices[0]["sessions"][0]["id"]
-        assert devices[0]["current"] is True
+        sid, first = devices[0]["sessions"][0]["id"], u.token()  # public id is sha256(sid); the raw sid stays private
+        assert devices[0]["current"] is True and sid == session._h(first)
         assert client.delete("/api/v1/me/sessions/../x", headers=h(u)).status_code in (404, 422)
-        client.delete(f"/api/v1/me/sessions/{sid}", headers=h(other))  # someone else's id: Keycloak scopes it to the caller
+        r = client.delete(f"/api/v1/me/sessions/{sid}", headers=h(other))  # someone else's id: only your own index
+        assert r.status_code == 404
         assert any(s["id"] == sid for d in client.get("/api/v1/me/devices", headers=h(u)).json() for s in d["sessions"])
+        second = idp.User()
+        second.id, second.email = u.id, u.email  # the same person on a second device
+        h2 = h(second)
+        assert len(client.get("/api/v1/me/devices", headers=h(u)).json()) == 2
+        assert client.delete(f"/api/v1/me/sessions/{sid}", headers=h2).status_code == 204  # end the first device
+        assert client.get("/api/v1/me", headers={"Cookie": f"{session.SID_COOKIE}={first}"}).status_code == 401
+        assert client.get("/api/v1/me", headers=h2).status_code == 200
+        assert client.delete("/api/v1/me/sessions", headers=h2).status_code == 204  # sign out everywhere
+        assert client.get("/api/v1/me", headers=h2).status_code == 401
     finally:
         u.delete()
         other.delete()
@@ -216,3 +228,48 @@ def test_stepping_down_as_owner_does_not_free_a_workspace_slot(user, monkeypatch
         s.execute(text("update platform.memberships set role = 'admin' where tenant_id = :t and user_sub = :u"), {"t": tid, "u": owner.id})
     r = client.post("/api/v1/tenants", headers=h(owner), json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "둘째"})
     assert r.status_code == 403
+
+
+def test_invitation_mail_failure_is_a_clear_error_and_rolls_back(user, monkeypatch):
+    from udcp import mail
+    owner = user()
+    tid = workspace(owner)
+    monkeypatch.setattr(mail, "SMTP_PORT", 1)  # nothing listens: the mail server is down
+    r = client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-down@example.com", "role": "viewer"})
+    assert r.status_code == 502 and r.json()["error_code"] == "NET.MAIL_FAILED" and r.json()["retryable"]
+    assert r.json()["error_message"] == "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요."
+    assert client.get("/api/v1/invitations", headers=h(owner, tid)).json() == []  # no dangling invitation
+
+
+def _bcc(addr: str, subject_part: str) -> list[dict]:
+    for _ in range(20):
+        msgs = httpx.get(f"{MAILPIT}/api/v1/search", params={"query": f'bcc:"{addr}"'}).json()["messages"]
+        if got := [m for m in msgs if subject_part in m["Subject"]]:
+            return got
+        time.sleep(0.25)
+    return []
+
+
+def test_membership_mails_are_best_effort(user, monkeypatch):
+    """Accepted -> the inviter, removed -> the removed person, deletion scheduled -> the owners. A failing mail never
+    fails the action; the relay keeps going and sends it on a later sweep."""
+    from udcp import mail, notify
+    owner, guest = user(), user()
+    tid = workspace(owner)
+    join(owner, tid, guest, "viewer")
+    notify.relay()
+    assert _bcc(owner.email, "초대를 수락했어요")
+
+    monkeypatch.setattr(mail, "SMTP_PORT", 1)  # mail down for the next two actions
+    assert client.delete(f"/api/v1/members/{_sub(guest)}", headers=h(owner, tid)).status_code == 204
+    slug = client.get("/api/v1/tenants/current", headers=h(owner, tid)).json()["slug"]
+    r = client.post("/api/v1/tenants/current/delete", headers=h(owner, tid), json={"confirm": slug})
+    assert r.status_code == 200
+    notify.relay()  # failures are logged and the events reopened, never raised
+    monkeypatch.undo()
+    notify.relay()
+    assert _bcc(guest.email, "제외됐어요")
+    got = _bcc(owner.email, "삭제가 예약됐어요")
+    assert got
+    text_body = httpx.get(f"{MAILPIT}/api/v1/message/{got[0]['ID']}").json()["Text"]
+    assert r.json()["delete_after"][:10] in text_body

@@ -22,7 +22,7 @@ def test_definition_is_closed(name):
             assert to in m["terminal"] or m["transitions"].get(to), f"{name}: dead-end {frm}->{to}"
 
 
-# Hand-copied from docs/architecture/04 §2.4 (job) and the tenant deletion flow (progress 16), not from
+# Hand-copied from docs/architecture/04 §2.4 (job) and §2.7 (tenant), not from
 # definitions.json: comparing allowed() with the json would re-implement it and could never fail (review §7).
 GOLDEN = {
     "job": {
@@ -34,7 +34,8 @@ GOLDEN = {
         "RETRYING": {"QUEUED", "CANCELLED", "FAILED"},
         "COMPLETED": set(), "FAILED": set(), "CANCELLED": set(),
     },
-    "tenant": {"ACTIVE": {"DELETION_SCHEDULED"}, "DELETION_SCHEDULED": {"ACTIVE", "DELETED"}, "DELETED": set()},
+    "tenant": {"ACTIVE": {"SUSPENDED", "DELETION_SCHEDULED"}, "SUSPENDED": {"ACTIVE"},
+               "DELETION_SCHEDULED": {"ACTIVE", "DELETED"}, "DELETED": set()},
 }
 
 

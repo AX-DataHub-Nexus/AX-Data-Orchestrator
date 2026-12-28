@@ -21,9 +21,10 @@ export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[
   const numeric = fields.filter((f) => f.type === 'integer' || f.type === 'number').map((f) => f.name)
   const firstX = fields.find((f) => f.format === 'date')?.name ?? fields.find((f) => f.type === 'string')?.name ?? fields[0]?.name ?? ''
   const [x, setX] = useState(firstX)
-  const [y, setY] = useState(numeric.find((n) => n !== firstX) ?? '')
+  const firstY = numeric.find((n) => n !== firstX) ?? ''
+  const [y, setY] = useState(firstY)
   const [group, setGroup] = useState('')
-  const [agg, setAgg] = useState<Agg>(numeric.length ? 'sum' : 'count')
+  const [agg, setAgg] = useState<Agg>(firstY ? 'sum' : 'count')  // only numeric column is the x axis: count rows
   const [hover, setHover] = useState<number | null>(null)
 
   const chart = useMemo(() => {
@@ -104,8 +105,10 @@ export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[
                 ))}
               </g>
             ))}
-            {xs.map((k, i) => (  // hit targets: the whole column, wider than the mark
-              <rect key={k} x={PAD.l + step * i} y={PAD.t} width={step} height={ih} fill="transparent" onMouseEnter={() => setHover(i)} />
+            {xs.map((k, i) => (  // hit targets: the whole column, wider than the mark; focusable for keyboard users
+              <rect key={k} x={PAD.l + step * i} y={PAD.t} width={step} height={ih} fill="transparent" tabIndex={0} className="outline-none focus-visible:fill-grey-100/60"
+                aria-label={`${k}: ${series.map((s, si) => `${s || measure} ${points[i][si] == null ? '없음' : fmt(points[i][si]!)}`).join(', ')}`}
+                onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} />
             ))}
           </svg>
           {hover != null && (
@@ -118,6 +121,19 @@ export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[
             </div>
           )}
         </div>
+      )}
+      {xs.length > 0 && (
+        <details className="text-[13px]">
+          <summary className="cursor-pointer text-sub hover:text-ink">데이터 표로 보기</summary>
+          <div className="mt-2 max-h-72 overflow-auto">
+            <table className="w-full text-left tabular-nums">
+              <thead><tr className="text-sub"><th className="py-1 pr-4 font-medium">{x}</th>{series.map((s) => <th key={s} className="py-1 pr-4 font-medium">{s || measure}</th>)}</tr></thead>
+              <tbody>{xs.map((k, i) => (
+                <tr key={k} className="border-t border-grey-100"><td className="py-1 pr-4 text-ink">{k}</td>{series.map((s, si) => <td key={s} className="py-1 pr-4 text-body">{points[i][si] == null ? '없음' : fmt(points[i][si]!)}</td>)}</tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </details>
       )}
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-sub">
         {series.length > 1 && series.map((s, si) => <span key={s} className="flex items-center gap-1.5 text-body"><span className="size-2.5 rounded-sm" style={{ background: SERIES[si] }} />{s}</span>)}

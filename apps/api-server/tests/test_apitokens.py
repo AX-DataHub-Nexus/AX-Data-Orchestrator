@@ -1,9 +1,9 @@
-"""Workspace API tokens (0020) against real Postgres and real Keycloak users."""
+"""Workspace API tokens (0020) against real Postgres and test identities (tests/idp.py)."""
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-import kc
+import idp
 from test_members import h, workspace
 from udcp.main import app
 from udcp.provisioning import system_engine
@@ -13,9 +13,9 @@ client = TestClient(app)
 
 @pytest.fixture
 def team():
-    if not kc.reachable():
-        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
-    owner, admin = kc.User(), kc.User()
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
+    owner, admin = idp.User(), idp.User()
     tid = workspace(owner)
     with system_engine().begin() as s:
         s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'admin')"),
@@ -80,3 +80,19 @@ def test_a_scoped_token_reaches_only_its_areas(team):
     assert client.get("/api/v1/datasets", headers=bearer(t["token"])).status_code == 200
     assert client.get("/api/v1/connections", headers=bearer(t["token"])).status_code == 403
     assert client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "x", "scopes": ["billing"]}).status_code == 422
+
+
+def test_tokens_cannot_reach_data_through_the_assistant_or_a_pipeline_outside_their_scopes(team):
+    owner, _, tid = team
+    ai = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "a", "scopes": ["assistant"]}).json()
+    r = client.post("/api/v1/assistant/messages", headers=bearer(ai["token"]), json={"message": "데이터셋 보여 줘"})
+    assert r.status_code == 403 and r.json()["error_code"] == "PERM.DENIED"  # the assistant is for people only
+    assert client.get("/api/v1/assistant/conversations", headers=bearer(ai["token"])).status_code == 403
+    pl = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "p", "scopes": ["pipelines"]}).json()
+    graph = {"nodes": [{"id": "s", "type": "source.dataset", "config": {"dataset_id": "00000000-0000-0000-0000-000000000000"}},
+                       {"id": "o", "type": "output"}], "edges": [{"source": "s", "target": "o"}]}
+    r = client.post("/api/v1/pipelines/run", headers=bearer(pl["token"]), json={"graph": graph})
+    assert r.status_code == 403 and r.json()["error_code"] == "PERM.DENIED"  # no 'datasets' scope: no dataset source
+    both = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "b", "scopes": ["pipelines", "datasets"]}).json()
+    r = client.post("/api/v1/pipelines/run", headers=bearer(both["token"]), json={"graph": graph})
+    assert r.status_code == 200 and r.json()["nodes"]["s"]["code"] == "VAL.NOT_FOUND"  # allowed; the dataset is just missing

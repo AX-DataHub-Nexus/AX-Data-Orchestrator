@@ -107,6 +107,12 @@
   "recovery_action": "CONTACT_ADMIN",
   "ko": "크레딧이 부족해요. '크레딧' 화면에서 충전하거나, 이번 달 무료 사용량이 남은 무료 모델을 고르세요."
  },
+ "BILLING.DISABLED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "지금은 유료 충전을 받지 않아요. 무료 베타 기간입니다."
+ },
  "BILLING.NOT_CONFIGURED": {
   "status": 503,
   "retryable": false,
@@ -190,6 +196,12 @@
   "retryable": false,
   "recovery_action": "QUARANTINE_RECORDS",
   "ko": "필수값이 비어 있는 레코드가 있습니다."
+ },
+ "DATA.ROBOTS_DISALLOWED": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이 사이트의 robots.txt가 이 주소의 자동 수집을 허용하지 않습니다. 사이트가 제공하는 API나 다른 페이지를 쓰세요."
  },
  "DATA.TYPE_ERROR": {
   "status": 422,
@@ -305,6 +317,18 @@
   "recovery_action": "CHECK_ENDPOINT",
   "ko": "허용되지 않은 대상 주소입니다."
  },
+ "NET.MAIL_FAILED": {
+  "status": 502,
+  "retryable": true,
+  "recovery_action": "RETRY_BACKOFF",
+  "ko": "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요."
+ },
+ "NET.NO_EVENTS": {
+  "status": 409,
+  "retryable": true,
+  "recovery_action": "CHECK_ENDPOINT",
+  "ko": "아직 받은 이벤트가 없어요. 보내는 서비스에 받는 주소와 서명 비밀값을 넣고 테스트 이벤트를 보내 보세요."
+ },
  "NET.RESET": {
   "status": 502,
   "retryable": true,
@@ -341,12 +365,6 @@
   "recovery_action": "CHECK_ENDPOINT",
   "ko": "보안 연결(TLS)에 실패했습니다."
  },
- "NET.NO_EVENTS": {
-  "status": 409,
-  "retryable": true,
-  "recovery_action": "CHECK_ENDPOINT",
-  "ko": "아직 받은 이벤트가 없어요. 보내는 서비스에 받는 주소와 서명 비밀값을 넣고 테스트 이벤트를 보내 보세요."
- },
  "NET.UNEXPECTED_RESPONSE": {
   "status": 502,
   "retryable": false,
@@ -382,6 +400,12 @@
   "retryable": false,
   "recovery_action": "RAISE_QUOTA",
   "ko": "사용 할당량을 모두 사용했습니다."
+ },
+ "RATE.FREE_TIER_REACHED": {
+  "status": 503,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "이번 달 무료 사용 한도에 도달해 잠시 멈췄어요. 다음 달 1일에 자동으로 다시 열립니다."
  },
  "RATE.TEST_LIMITED": {
   "status": 429,
@@ -491,6 +515,18 @@
   "recovery_action": "FIX_INPUT",
   "ko": "작업할 워크스페이스를 선택하세요."
  },
+ "TENANT.SIGNUP_CLOSED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "지금은 초대받은 분만 워크스페이스를 만들 수 있습니다. 운영자에게 문의하세요."
+ },
+ "TENANT.SUSPENDED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "운영 정책에 따라 이용이 정지된 워크스페이스입니다. 운영자에게 문의하세요."
+ },
  "TIMEOUT.CONNECT": {
   "status": 504,
   "retryable": true,
@@ -514,6 +550,12 @@
   "retryable": false,
   "recovery_action": "FIX_INPUT",
   "ko": "설정값이 올바르지 않습니다."
+ },
+ "VAL.EXPORT_TOO_LARGE": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "행이 너무 많아 엑셀(xlsx)로 내보낼 수 없어요. CSV로 내보내 주세요."
  },
  "VAL.INVALID_INPUT": {
   "status": 422,
@@ -556,11 +598,5 @@
   "retryable": false,
   "recovery_action": "FIX_INPUT",
   "ko": "먼저 키를 입력하세요."
- },
- "DATA.ROBOTS_DISALLOWED": {
-  "status": 422,
-  "retryable": false,
-  "recovery_action": "FIX_INPUT",
-  "ko": "이 사이트의 robots.txt가 이 주소의 자동 수집을 허용하지 않습니다. 사이트가 제공하는 API나 다른 페이지를 쓰세요."
  }
 }

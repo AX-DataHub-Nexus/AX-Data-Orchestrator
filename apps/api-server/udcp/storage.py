@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import httpx
 
+from . import freetier
 from .errors import UdcpError
 from .s3probe import sign
 
@@ -27,7 +28,17 @@ def _url(key: str) -> str:
     return f"{endpoint}/{bucket}/{quote(key, safe='/-_.~')}"
 
 
+def _tenant(key: str):
+    """raw/<tenant>/... and data/<tenant>/...: the workspace whose share an R2 write is charged to."""
+    import uuid
+    try:
+        return uuid.UUID(key.split("/")[1])
+    except (IndexError, ValueError):
+        return None
+
+
 def _call(method: str, key: str, body: bytes = b"") -> httpx.Response:
+    freetier.charge_s3(method, _tenant(key))  # refused before the call at the free plan's cap (ADR-0015 §8)
     *_, access, secret = _base()
     url = _url(key)
     headers = sign(method, url, os.environ.get("S3_REGION", "us-east-1"), access, secret,
@@ -63,3 +74,28 @@ def get(key: str) -> bytes:
     if r.status_code != 200:
         raise UdcpError("STORAGE.UNAVAILABLE", f"get {r.status_code}")
     return r.content
+
+
+def keys(prefix: str) -> list[str]:
+    """Every key under prefix (S3 ListObjectsV2, paged). For purges that must also catch objects no row points to."""
+    import re
+    from html import unescape
+    endpoint, bucket, access, secret = _base()
+    out, token = [], None
+    while True:
+        q = "list-type=2&prefix=" + quote(prefix, safe="") + ("&continuation-token=" + quote(token, safe="") if token else "")
+        url = f"{endpoint}/{bucket}?{q}"
+        headers = sign("GET", url, os.environ.get("S3_REGION", "us-east-1"), access, secret,
+                       payload_sha256=hashlib.sha256(b"").hexdigest())
+        freetier.charge_s3("LIST")  # platform-wide only: purges must not stop at a workspace's share
+        try:
+            r = httpx.get(url, headers=headers, timeout=TIMEOUT, trust_env=False)
+        except httpx.HTTPError as e:
+            raise UdcpError("STORAGE.UNAVAILABLE", type(e).__name__) from None
+        if r.status_code != 200:
+            raise UdcpError("STORAGE.UNAVAILABLE", f"list {r.status_code}")
+        out += [unescape(k) for k in re.findall(r"<Key>(.*?)</Key>", r.text)]
+        m = re.search(r"<NextContinuationToken>(.*?)</NextContinuationToken>", r.text)
+        if "<IsTruncated>true</IsTruncated>" not in r.text or not m:
+            return out
+        token = unescape(m.group(1))

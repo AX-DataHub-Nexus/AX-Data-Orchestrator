@@ -5,7 +5,7 @@ import socket
 
 import pytest
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 
@@ -21,8 +21,8 @@ def _up() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not (kc.reachable() and _up()),
-                                reason="SKIPPED: Keycloak or Oracle fixture not running (make up, make fixtures)")
+pytestmark = pytest.mark.skipif(not (idp.reachable() and _up()),
+                                reason="SKIPPED: Valkey or Oracle fixture not running (make up, make fixtures)")
 
 
 @pytest.fixture

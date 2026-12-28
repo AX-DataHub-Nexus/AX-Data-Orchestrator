@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { DataNetwork } from '../../components/DataNetwork'
 import { Icon, type IconName } from '../../lib/icons'
 import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
@@ -16,7 +17,11 @@ export function Home(p: SiteProps) {
   return (
     <SiteShell {...p}>
       <section className="relative overflow-hidden text-center md:min-h-[calc(100svh-64px)]">
+        <DataNetwork className="network-backdrop pointer-events-none absolute inset-x-0 top-0 hidden h-[78%] md:block" />
         <div className="relative z-10 mx-auto max-w-[1200px] px-6 pt-14 md:pt-24">
+          <p data-reveal className="mb-6 inline-flex items-center gap-2.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[14px] font-semibold text-primary-text ring-1 ring-primary-weak backdrop-blur">
+            <span className="hub-dot" aria-hidden="true" />AI 데이터 오케스트레이션 플랫폼
+          </p>
           <h1 data-reveal className="mx-auto max-w-3xl text-[36px] font-bold leading-[1.2] tracking-[-0.04em] text-balance md:text-[64px] md:leading-[1.16]">
             원하는 데이터를 말하면,<br />키 하나로 연결돼요
           </h1>
@@ -223,8 +228,8 @@ const TRUST: [IconName, string, string][] = [
 const PRICE: [string, string][] = [
   ['무료', '데이터 연결, 공개 데이터 디렉터리, 데이터셋, 데이터 가공(AI 단계 제외)'],
   ['AI 무료 사용량', '워크스페이스마다 매달 30건'],
-  ['그 뒤로는', '충전한 크레딧에서 차감 (1크레딧 = 1원, 1건당 가격은 콘솔 설정 화면에 있어요)'],
-  ['충전', '필요할 때 카드로 한 번씩 충전해요. 자동 결제와 구독은 없어요.'],
+  ['그 뒤로는', '다음 달 1일에 다시 채워져요. 더 필요하면 내 Gemini 키를 넣어 이어서 쓸 수 있어요.'],
+  ['결제', '무료 베타 기간에는 유료 충전을 받지 않아요. 카드 등록, 자동 결제, 구독도 없어요.'],
 ]
 
 const FAQ: [string, string][] = [

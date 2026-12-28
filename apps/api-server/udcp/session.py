@@ -1,60 +1,124 @@
-"""BFF session (ADR-0010): the browser holds only an HttpOnly cookie; tokens stay on the server.
+"""BFF session (ADR-0015 §3): the API does Google OIDC itself; the browser holds only an HttpOnly cookie.
 
 - Login: GET /auth/login sets a short-lived pre-auth cookie and keeps state, nonce and the PKCE verifier in Valkey under
-  that cookie. The callback must present the same cookie, so a code minted for another account cannot be planted on a
-  victim (login CSRF). Every login mints a new session id (no fixation).
-- Session: Valkey key = sha256(sid); value sealed with AES-GCM under a key derived from the sid itself (HKDF), so a
-  Valkey dump is useless without the cookie and there is no extra secret to rotate. Valkey down -> fail closed.
-- Refresh: when the access token has < REFRESH_AT seconds left, one request refreshes under a short lock; the others
-  keep using the still-valid token. Refresh tokens are single-use (realm), so a failed refresh ends the session.
-- Logout: server-side end of the Keycloak session (client credentials + refresh token), then the local session.
-  Backchannel logout from Keycloak (account console, admin) removes the matching local sessions at once.
+  that cookie. The callback must present the same cookie (no login CSRF), uses it once (GETDEL), and every login mints
+  a new session id (no fixation). Google's tokens are checked once and never stored.
+- id_token (review H3): RS256 only, keys only from the provider's JWKS (jku/x5u ignored), iss one of the provider's
+  issuers, aud == client id (single value), azp == client id when present, exp/iat with 30 s leeway, iat at most
+  10 minutes old, nonce (constant time), email_verified is True. The account is `<provider>:<sub>`; no email linking.
+- Session: Valkey key = sha256(sid); value sealed with AES-GCM under HKDF(sid, salt=server secret) (review H2), so
+  neither a Valkey dump nor Valkey write access makes a session without the server secret. Valkey down -> fail closed.
+- Lifetime (review H5): idle 30 min (TTL extended at most once a minute with SET XX, so a concurrent logout is never
+  undone), 10 h hard cap from `created`. Each session is listed in the per-user index bff:user:<h(sub)>; a session
+  absent from it is dead, so ending one device, logout-all and account deletion take effect on the next request.
+- Providers are code constants (Google). UDCP_OIDC_DEV_ISSUER (a local test issuer) is read only in development;
+  check_environment() refuses to start elsewhere when it or other dev values are present (review H4).
 - URLs are built from CONSOLE_URL, never from the request Host.
 """
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
 import time
 from base64 import urlsafe_b64encode
-from urllib.parse import parse_qs, urlencode, urlsplit
+from functools import cache
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 import jwt
+import redis
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from . import ratelimit, vault
-from .config import APP_ENV, CONSOLE_URL, OIDC_ISSUER
+from .config import APP_ENV, CONSOLE_URL
 from .errors import UdcpError
 
 router = APIRouter(prefix="/api/v1/auth")
-CLIENT_ID = "udcp-bff"
-OIDC = f"{OIDC_ISSUER}/protocol/openid-connect"
+log = logging.getLogger("udcp.session")
+GOOGLE = {"name": "google", "issuers": ("https://accounts.google.com", "accounts.google.com"),
+          "authorize": "https://accounts.google.com/o/oauth2/v2/auth", "token": "https://oauth2.googleapis.com/token",
+          "jwks": "https://www.googleapis.com/oauth2/v3/certs"}
 CALLBACK = f"{CONSOLE_URL}/api/v1/auth/callback"
 SECURE = CONSOLE_URL.startswith("https://")
 SID_COOKIE = "__Host-udcp_sid" if SECURE else "udcp_sid"  # __Host- needs Secure; dev runs on plain http
 LOGIN_COOKIE = "__Host-udcp_login" if SECURE else "udcp_login"
-LOGIN_TTL, REFRESH_AT, LOCK_TTL, MAX_AGE = 600, 60, 10, 36_000  # MAX_AGE: 10 h hard cap even if Keycloak misbehaves
-LOGIN_RATE = 30  # sign-in starts per client IP per 10 minutes
+LOGIN_TTL, IDLE, MAX_AGE, TOUCH_EVERY = 600, 1800, 36_000, 60
+LOGIN_RATE, LOGIN_RATE_ALL = 30, 3000  # sign-in starts per client IP, and in all, per 10 minutes (bounds Valkey use)
+MAX_SESSIONS = 20  # live sessions per person
+IAT_MAX_AGE = 600
 NO_STORE = {"Cache-Control": "no-store"}
-_NEXT = re.compile(r"^/(?![/\\])[\x21-\x7e]*$")  # one leading slash, no scheme-relative //, no backslash or controls
-LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
+_NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")  # one leading slash, no scheme-relative //, no backslash or controls
+DEV_SECRET = b"udcp-development-only-session-secret"  # development only; check_environment() refuses it elsewhere
 
 
-def _secret(client: str) -> str:
-    name = "KEYCLOAK_BFF_CLIENT_SECRET" if client == CLIENT_ID else "KEYCLOAK_DEV_TEST_CLIENT_SECRET"
-    if not (v := os.environ.get(name)):
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", f"{name} not set")
+def _dev_issuer() -> str | None:
+    return os.environ.get("UDCP_OIDC_DEV_ISSUER") if APP_ENV == "development" else None
+
+
+def check_environment() -> None:
+    """Startup check (review H4): outside development no dev value is visible and every login secret is present."""
+    if APP_ENV == "development":
+        return
+    bad = [n for n in ("UDCP_OIDC_DEV_ISSUER", "DEV_LOGIN_PASSWORD") if os.environ.get(n)]
+    bad += [n for n in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "UDCP_SESSION_SECRET_FILE") if not os.environ.get(n)]
+    if not CONSOLE_URL.startswith("https://"):
+        bad.append("CONSOLE_URL (https)")
+    if bad:
+        raise RuntimeError(f"identity settings not allowed in {APP_ENV}: {', '.join(bad)}")
+    _server_secret()
+
+
+@cache
+def _server_secret() -> bytes:
+    """The session sealing secret: a file the host writes (tmpfs, like the KEK) and only the API mounts."""
+    path = os.environ.get("UDCP_SESSION_SECRET_FILE")
+    if not path:
+        if APP_ENV != "development":
+            raise RuntimeError("UDCP_SESSION_SECRET_FILE is required outside development")
+        return DEV_SECRET
+    v = vault.read_secret_file(path, "UDCP_SESSION_SECRET_FILE").strip()  # same O_NOFOLLOW/mode/owner checks as the KEK
+    if len(v) < 32:
+        raise RuntimeError("session secret must be at least 32 bytes")
+    if APP_ENV != "development" and v == DEV_SECRET:
+        raise RuntimeError("session secret is the development value")
     return v
 
 
+@cache
+def _discover(issuer: str) -> dict:
+    """Development issuer only: endpoints from discovery, whose `issuer` must equal the configured one."""
+    try:
+        d = httpx.get(f"{issuer}/.well-known/openid-configuration", timeout=5).json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", type(e).__name__) from None
+    if d.get("issuer") != issuer:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "discovery issuer mismatch")
+    return {"name": "dev", "issuers": (issuer,), "authorize": d["authorization_endpoint"], "token": d["token_endpoint"],
+            "jwks": d["jwks_uri"]}
+
+
+def _provider() -> dict:
+    p = _discover(dev) if (dev := _dev_issuer()) else GOOGLE
+    cid, secret = os.environ.get("GOOGLE_CLIENT_ID"), os.environ.get("GOOGLE_CLIENT_SECRET")
+    if not cid or not secret:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET not set")
+    return p | {"client_id": cid, "client_secret": secret}
+
+
+@cache
+def _jwks(url: str) -> jwt.PyJWKClient:
+    return jwt.PyJWKClient(url, cache_keys=False, lifespan=300, timeout=5)  # the JWK set is cached 300 s
+
+
 def safe_next(raw: str | None) -> str:
-    return raw if raw and len(raw) <= 300 and "\\" not in raw and _NEXT.match(raw) else "/app"
+    return raw if raw and len(raw) <= 300 and "\\" not in raw and _NEXT.fullmatch(raw) else "/app"
 
 
 def _h(value: str) -> str:
@@ -62,7 +126,11 @@ def _h(value: str) -> str:
 
 
 def _key(sid: str) -> bytes:
-    return HKDF(hashes.SHA256(), 32, salt=b"udcp-bff-session", info=b"v1").derive(sid.encode())
+    return HKDF(hashes.SHA256(), 32, salt=_server_secret(), info=b"udcp-bff-session v2").derive(sid.encode())
+
+
+def _meta_key(sub: str) -> bytes:  # device list entries: readable without the sid, never without the server secret
+    return HKDF(hashes.SHA256(), 32, salt=_server_secret(), info=b"udcp-bff-device v1").derive(sub.encode())
 
 
 def _kv():
@@ -74,50 +142,160 @@ def _kv():
         raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store unreachable") from None
 
 
-def _save(kv, sid: str, s: dict) -> None:
-    ttl = max(1, min(int(s["refresh_exp"] - time.time()), int(s["created"] + MAX_AGE - time.time())))
-    kv.set(f"bff:sess:{_h(sid)}", vault._seal(_key(sid), json.dumps(s).encode(), _h(sid).encode()), ex=ttl)
-    if s.get("kcsid"):  # backchannel logout names Keycloak's session id; map it back to ours
-        kv.sadd(f"bff:kc:{s['kcsid']}", _h(sid))
-        kv.expire(f"bff:kc:{s['kcsid']}", MAX_AGE)
+def _sess(h: str) -> str:
+    return f"bff:sess:{h}"
+
+
+def _user(sub: str) -> str:
+    return f"bff:user:{_h(sub)}"
+
+
+def _block(sub: str) -> str:
+    return f"bff:block:{_h(sub)}"
+
+
+def block(sub: str) -> None:
+    """Operator block (review M3): no new session until unblock(), and every current one ends now. No TTL."""
+    _kv().set(_block(sub), "1")
+    end_all(sub)
+
+
+def unblock(sub: str) -> bool:
+    return bool(_kv().delete(_block(sub)))
+
+
+def _evict_oldest(kv, sub: str, live: list[str]) -> None:
+    """At the per-person cap, the oldest session makes room for the new one (shortcut: not atomic; two logins at
+    the same instant can leave one extra session until it idles out)."""
+    created = {}
+    for h, blob in kv.hgetall(_user(sub)).items():
+        h = h.decode() if isinstance(h, bytes) else h
+        try:
+            created[h] = json.loads(vault._open(_meta_key(sub), blob, h.encode()))["created"]
+        except Exception:  # noqa: BLE001 -- unreadable entry: evict it first
+            created[h] = 0
+    for h in sorted((x for x in live if x in created), key=created.get)[:len(live) - MAX_SESSIONS + 1]:
+        kv.delete(_sess(h))
+        kv.hdel(_user(sub), h)
+
+
+def _ttl(s: dict, now: float) -> int:
+    return int(min(IDLE, s["created"] + MAX_AGE - now))
+
+
+def _write(kv, sid: str, s: dict, *, new: bool) -> bool:
+    """Store the session and its device entry. Refresh (new=False) only overwrites a key that still exists."""
+    now, h = time.time(), _h(sid)
+    if (ttl := _ttl(s, now)) <= 0:
+        return False
+    if not kv.set(_sess(h), vault._seal(_key(sid), json.dumps(s).encode(), h.encode()), ex=ttl,
+                  nx=new, xx=not new):
+        return False
+    meta = {k: s[k] for k in ("created", "seen", "ua", "ip")} | {"expires": min(now + IDLE, s["created"] + MAX_AGE)}
+    kv.hset(_user(s["sub"]), h, vault._seal(_meta_key(s["sub"]), json.dumps(meta).encode(), h.encode()))
+    kv.expire(_user(s["sub"]), MAX_AGE)
+    return True
+
+
+def _prune(kv, sub: str) -> list[str]:
+    """Drop index entries whose session expired; -> the live session hashes."""
+    hs = [x.decode() if isinstance(x, bytes) else x for x in kv.hkeys(_user(sub))]
+    dead = [h for h in hs if not kv.exists(_sess(h))]
+    if dead:
+        kv.hdel(_user(sub), *dead)
+    return [h for h in hs if h not in dead]
+
+
+def start(identity: dict, request: Request | None = None) -> str:
+    """A new session for a verified identity {sub, email, name?, hd?}. Called only by the verified callback and the
+    development router (and test helpers in-process)."""
+    kv, now = _kv(), time.time()
+    if kv.exists(_block(identity["sub"])):
+        log.warning("login refused: blocked subject %s", _h(identity["sub"])[:16])
+        raise UdcpError("PERM.DENIED", "this account is blocked by the operator")
+    if len(live := _prune(kv, identity["sub"])) >= MAX_SESSIONS:
+        _evict_oldest(kv, identity["sub"], live)
+    ua = (request.headers.get("user-agent", "") if request else "")[:300]
+    ip = request.client.host if request and request.client else None
+    s = {"sub": identity["sub"], "email": identity.get("email"), "name": identity.get("name"), "hd": identity.get("hd"),
+         "created": now, "seen": now, "ua": ua, "ip": ip}
+    sid = secrets.token_urlsafe(32)
+    try:
+        _write(kv, sid, s, new=True)
+    except redis.RedisError:  # e.g. OOM under noeviction: refuse the login, never 500
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store refused the write") from None
+    log.info("session started subject=%s", _h(identity["sub"])[:16])
+    return sid
 
 
 def _load(kv, sid: str) -> dict | None:
-    blob = kv.get(f"bff:sess:{_h(sid)}")
+    h = _h(sid)
+    blob = kv.get(_sess(h))
     if blob is None:
         return None
     try:
-        return json.loads(vault._open(_key(sid), blob, _h(sid).encode()))
+        s = json.loads(vault._open(_key(sid), blob, h.encode()))
     except Exception:  # noqa: BLE001 -- tampered or foreign blob: treat as no session
         return None
-
-
-def _token(form: dict, client: str) -> dict:
-    try:
-        r = httpx.post(f"{OIDC}/token", data=form | {"client_id": client, "client_secret": _secret(client)}, timeout=5)
-    except httpx.HTTPError as e:
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", type(e).__name__) from None
-    if r.status_code in (400, 401):
-        raise UdcpError("AUTH.UNAUTHENTICATED", "token endpoint refused")
-    if r.status_code >= 300:
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", f"token endpoint {r.status_code}")
-    return r.json()
-
-
-def _session_from(t: dict, client: str, profile: dict, kcsid: str | None, created: float | None = None) -> dict:
     now = time.time()
-    return {"access": t["access_token"], "refresh": t.get("refresh_token"),
-            "exp": now + int(t["expires_in"]), "refresh_exp": now + int(t.get("refresh_expires_in") or t["expires_in"]),
-            "client": client, "kcsid": kcsid, "created": created or now, "profile": profile}
+    if now > s["created"] + MAX_AGE or now - s["seen"] > IDLE or not kv.hexists(_user(s["sub"]), h):
+        kv.delete(_sess(h))  # ended elsewhere (device list, logout-all, account deletion) or past its lifetime
+        return None
+    return s
 
 
-def _start(t: dict, client: str) -> str:
-    from .auth import verify_access  # local: auth imports this module for the cookie path
-    c = verify_access(t["access_token"])
-    sid = secrets.token_urlsafe(32)
-    _save(_kv(), sid, _session_from(t, client, {"sub": c["sub"], "email": c.get("email"), "name": c.get("name")},
-                                    c.get("sid")))
-    return sid
+def current(request: Request) -> dict | None:
+    """The signed-in session for this request, or None. Extends the idle timer at most once a minute."""
+    sid = request.cookies.get(SID_COOKIE)
+    if not sid:
+        return None
+    kv = _kv()
+    s = _load(kv, sid)
+    if s is None:
+        return None
+    if time.time() - s["seen"] >= TOUCH_EVERY and request.headers.get("x-poll") != "1":  # polls never extend (H5)
+        s = s | {"seen": time.time()}
+        try:
+            if not _write(kv, sid, s, new=False):
+                return None  # logged out between our read and this write: stay logged out
+        except redis.RedisError:
+            pass  # could not extend; the session still holds until its current TTL
+    return s
+
+
+def end(sub: str, h: str) -> bool:
+    """End one of the caller's own sessions by its public id (sha256 of the sid). False if it is not theirs."""
+    kv = _kv()
+    if not kv.hexists(_user(sub), h):  # only the caller's own index: no ending another person's session (IDOR)
+        return False
+    kv.delete(_sess(h))
+    kv.hdel(_user(sub), h)
+    log.info("session revoked subject=%s", _h(sub)[:16])
+    return True
+
+
+def end_all(sub: str) -> None:
+    """Every session of this person ends now (logout everywhere, account deletion, an operator's block)."""
+    kv = _kv()
+    for h in kv.hkeys(_user(sub)):
+        kv.delete(_sess(h.decode() if isinstance(h, bytes) else h))
+    kv.delete(_user(sub))
+    log.info("all sessions revoked subject=%s", _h(sub)[:16])
+
+
+def devices(sub: str, current_sid: str | None) -> list[dict]:
+    kv, out = _kv(), []
+    mine = _h(current_sid) if current_sid else None
+    live = set(_prune(kv, sub))
+    for h, blob in kv.hgetall(_user(sub)).items():
+        h = h.decode() if isinstance(h, bytes) else h
+        if h not in live:
+            continue
+        try:
+            out.append({"id": h, "current": h == mine} | json.loads(vault._open(_meta_key(sub), blob, h.encode())))
+        except Exception:  # noqa: BLE001 -- a foreign entry is not shown
+            continue
+    return out
 
 
 def _set_sid(resp: Response, sid: str) -> None:
@@ -125,85 +303,93 @@ def _set_sid(resp: Response, sid: str) -> None:
 
 
 def _drop(request: Request, resp: Response) -> None:
+    """End the request's session on the server, then clear the cookie. A store failure raises (review M-1): the
+    cookie stays so the user can retry, instead of a logout that only looks done."""
     if old := request.cookies.get(SID_COOKIE):
-        try:
-            _kv().delete(f"bff:sess:{_h(old)}")
-        except UdcpError:
-            pass
+        kv = _kv()
+        if s := _load(kv, old):
+            kv.hdel(_user(s["sub"]), _h(old))
+        kv.delete(_sess(_h(old)))
     resp.delete_cookie(SID_COOKIE, path="/", secure=SECURE, httponly=True, samesite="lax")
 
 
-def access_token(request: Request) -> str | None:
-    """The session's access token for this request (refreshed when close to expiry), or None without a session."""
-    sid = request.cookies.get(SID_COOKIE)
-    if not sid:
-        return None
-    kv = _kv()
-    s = _load(kv, sid)
-    if s is None or time.time() > s["created"] + MAX_AGE:
-        return None
-    if s["exp"] - time.time() > REFRESH_AT or not s.get("refresh"):
-        return s["access"]
-    if not kv.set(f"bff:lock:{_h(sid)}", "1", nx=True, ex=LOCK_TTL):
-        return s["access"]  # another request is refreshing; this token is still valid for up to REFRESH_AT seconds
+def _exchange(p: dict, code: str, verifier: str) -> str:
     try:
-        t = _token({"grant_type": "refresh_token", "refresh_token": s["refresh"]}, s["client"])
-    except UdcpError as e:
-        if e.code == "AUTH.UNAUTHENTICATED":  # session ended at Keycloak, or a lost rotation: sign in again
-            kv.delete(f"bff:sess:{_h(sid)}")
-            return None
-        return s["access"] if s["exp"] > time.time() else None
-    finally:
-        kv.delete(f"bff:lock:{_h(sid)}")
-    _save(kv, sid, _session_from(t, s["client"], s["profile"], s.get("kcsid"), s["created"]))
-    return t["access_token"]
-
-
-def profile(request: Request) -> dict | None:
-    sid = request.cookies.get(SID_COOKIE)
-    s = _load(_kv(), sid) if sid else None
-    return s["profile"] if s else None
-
-
-def _verify_id_token(idt: str, nonce: str) -> None:
-    from .auth import _jwks
+        r = httpx.post(p["token"], data={"grant_type": "authorization_code", "code": code, "redirect_uri": CALLBACK,
+                                         "code_verifier": verifier, "client_id": p["client_id"],
+                                         "client_secret": p["client_secret"]}, timeout=5)
+    except httpx.HTTPError as e:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", type(e).__name__) from None
+    if r.status_code in (400, 401):
+        raise UdcpError("AUTH.UNAUTHENTICATED", "token endpoint refused")
+    if r.status_code >= 300:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", f"token endpoint {r.status_code}")
     try:
-        c = jwt.decode(idt, _jwks().get_signing_key_from_jwt(idt).key, algorithms=["RS256"], audience=CLIENT_ID,
-                       issuer=OIDC_ISSUER, options={"require": ["exp", "iat", "nonce"]}, leeway=30)
+        return str(r.json()["id_token"])
+    except (ValueError, KeyError, TypeError):
+        raise UdcpError("AUTH.UNAUTHENTICATED", "no id token") from None
+
+
+def verify_id_token(p: dict, idt: str, nonce: str) -> dict:
+    """-> the identity {sub, email, name, hd}. Every check listed in the module docstring (review H3)."""
+    try:
+        key = _jwks(p["jwks"]).get_signing_key_from_jwt(idt).key
+    except jwt.PyJWKClientConnectionError:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "jwks") from None
+    except jwt.PyJWTError:
+        raise UdcpError("AUTH.UNAUTHENTICATED", "id token key") from None
+    try:
+        c = jwt.decode(idt, key, algorithms=["RS256"], audience=p["client_id"], issuer=list(p["issuers"]), leeway=30,
+                       options={"require": ["iss", "aud", "sub", "exp", "iat", "nonce"]})
     except jwt.PyJWTError:
         raise UdcpError("AUTH.UNAUTHENTICATED", "id token") from None
-    if not hmac.compare_digest(str(c["nonce"]), nonce):
+    if c["aud"] != p["client_id"] or c.get("azp", p["client_id"]) != p["client_id"]:
+        raise UdcpError("AUTH.UNAUTHENTICATED", "audience")
+    if time.time() - float(c["iat"]) > IAT_MAX_AGE:
+        raise UdcpError("AUTH.UNAUTHENTICATED", "id token too old")
+    if not hmac.compare_digest(str(c["nonce"]).encode(), nonce.encode()):
         raise UdcpError("AUTH.UNAUTHENTICATED", "nonce")
+    if c.get("email_verified") is not True:
+        raise UdcpError("PERM.DENIED", "email not verified")
+    hd = c.get("hd")
+    return {"sub": f"{p['name']}:{c['sub']}", "email": c.get("email"), "name": c.get("name"),
+            "hd": hd if isinstance(hd, str) else None}
 
 
-def _drop_kc(kv, kcsid: str) -> None:
-    for h in kv.smembers(f"bff:kc:{kcsid}"):
-        kv.delete(f"bff:sess:{h.decode() if isinstance(h, bytes) else h}")
-    kv.delete(f"bff:kc:{kcsid}")
+def _client_net(request: Request) -> str:
+    """The rate-limit identity of a client: its IPv4 address, or its IPv6 /64 (one host owns a whole /64)."""
+    host = request.client.host if request.client else "-"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else host
 
 
-def end_kc_session(kcsid: str) -> None:
-    """The user ended one of their Keycloak sessions from our console: drop the matching BFF sessions now."""
-    _drop_kc(_kv(), kcsid)
+def _csrf_ok(request: Request) -> bool:
+    return request.headers.get("x-csrf") == "1" and request.headers.get("sec-fetch-site") in (None, "same-origin")
 
 
 # ---- routes (public: they create or end the session) ---------------------------------------------------------------
 
 @router.get("/login")
-def login(request: Request, next: str | None = None, action: str | None = None):  # noqa: A002 -- the console's name
+def login(request: Request, next: str | None = None):  # noqa: A002 -- the console's name
     # unauthenticated and it writes to Valkey: bound per client IP (Caddy's X-Forwarded-For, trusted via uvicorn)
-    if not ratelimit.take("ip", f"login:{request.client.host if request.client else '-'}", LOGIN_RATE, 600):
-        raise UdcpError("RATE.LIMITED", "too many sign-in attempts from this address")
+    if not ratelimit.take("ip", f"login:{_client_net(request)}", LOGIN_RATE, 600) \
+            or not ratelimit.take("ip", "login:all", LOGIN_RATE_ALL, 600):
+        raise UdcpError("RATE.LIMITED", "too many sign-in attempts")
+    p = _provider()
     state, nonce, verifier, pre = (secrets.token_urlsafe(32) for _ in range(4))
     challenge = urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    _kv().set(f"bff:login:{_h(pre)}", json.dumps({"state": state, "nonce": nonce, "verifier": verifier,
-                                                   "next": safe_next(next)}), ex=LOGIN_TTL)
-    q = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid email profile", "redirect_uri": CALLBACK,
-         "state": state, "nonce": nonce, "code_challenge": challenge, "code_challenge_method": "S256",
-         "kc_idp_hint": "google"}
-    if action == "delete_account":
-        q["kc_action"] = "delete_account"
-    resp = RedirectResponse(f"{OIDC}/auth?{urlencode(q)}", 302, headers=NO_STORE)
+    try:
+        _kv().set(f"bff:login:{_h(pre)}", json.dumps({"state": state, "nonce": nonce, "verifier": verifier,
+                                                       "next": safe_next(next)}), ex=LOGIN_TTL)
+    except redis.RedisError:  # OOM under noeviction: fail closed with a known code
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store refused the write") from None
+    q = {"client_id": p["client_id"], "response_type": "code", "scope": "openid email profile",
+         "redirect_uri": CALLBACK, "state": state, "nonce": nonce, "code_challenge": challenge,
+         "code_challenge_method": "S256"}
+    resp = RedirectResponse(f"{p['authorize']}?{urlencode(q)}", 302, headers=NO_STORE)
     resp.set_cookie(LOGIN_COOKIE, pre, max_age=LOGIN_TTL, path="/", secure=SECURE, httponly=True, samesite="lax")
     return resp
 
@@ -213,16 +399,22 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     pre, kv = request.cookies.get(LOGIN_COOKIE), _kv()
     raw = kv.getdel(f"bff:login:{_h(pre)}") if pre else None
     pending = json.loads(raw) if raw else None
-    if error or not code or not pending or not state or not hmac.compare_digest(state, pending["state"]):
-        resp = RedirectResponse(f"{CONSOLE_URL}/", 302, headers=NO_STORE)  # deleted account, planted or stale callback
-        _drop(request, resp)
+    if error or not code or not pending or not state \
+            or not hmac.compare_digest(state.encode(), pending["state"].encode()):
+        # cancelled, planted or stale callback. The current session is left alone: a cross-site link to this URL
+        # must not sign anyone out (review M-2; /logout needs the CSRF header)
+        log.info("login callback refused (no matching pending login)")
+        resp = RedirectResponse(f"{CONSOLE_URL}/", 302, headers=NO_STORE)
     else:
-        t = _token({"grant_type": "authorization_code", "code": code, "redirect_uri": CALLBACK,
-                    "code_verifier": pending["verifier"]}, CLIENT_ID)
-        _verify_id_token(t.get("id_token", ""), pending["nonce"])
+        p = _provider()
+        try:
+            identity = verify_id_token(p, _exchange(p, code, pending["verifier"]), pending["nonce"])
+        except UdcpError as e:
+            log.warning("login failed: %s", e.code)
+            raise
         resp = RedirectResponse(f"{CONSOLE_URL}{safe_next(pending['next'])}", 302, headers=NO_STORE)
         _drop(request, resp)
-        _set_sid(resp, _start(t, CLIENT_ID))
+        _set_sid(resp, start(identity, request))
     resp.delete_cookie(LOGIN_COOKIE, path="/", secure=SECURE, httponly=True, samesite="lax")
     return resp
 
@@ -230,59 +422,39 @@ def callback(request: Request, code: str | None = None, state: str | None = None
 @router.get("/session")
 def session(request: Request):
     """Who is signed in, for the console. 200 either way: a signed-out visitor is not an error."""
-    if access_token(request) is None:
+    s = current(request)
+    if s is None:
         return JSONResponse({"authenticated": False}, headers=NO_STORE)
-    return JSONResponse({"authenticated": True, **(profile(request) or {})}, headers=NO_STORE)
+    return JSONResponse({"authenticated": True, "sub": s["sub"], "email": s["email"], "name": s.get("name")},
+                        headers=NO_STORE)
 
 
 @router.post("/logout", status_code=204)
 def logout(request: Request):
-    sid, resp = request.cookies.get(SID_COOKIE), Response(status_code=204, headers=NO_STORE)
-    s = _load(_kv(), sid) if sid else None
-    if s and s.get("refresh"):
-        try:  # ends the Keycloak user session too (no browser redirect needed)
-            httpx.post(f"{OIDC}/logout", data={"client_id": s["client"], "client_secret": _secret(s["client"]),
-                                               "refresh_token": s["refresh"]}, timeout=5)
-        except httpx.HTTPError:
-            pass  # the local session still goes; Keycloak's ends on its own idle timeout
+    if not _csrf_ok(request):
+        raise UdcpError("PERM.DENIED", "missing CSRF header")
+    resp = Response(status_code=204, headers=NO_STORE)
     _drop(request, resp)
     return resp
 
 
-@router.post("/backchannel-logout")
-async def backchannel_logout(request: Request):
-    """Keycloak tells us a user session ended (account console, admin): drop our sessions for it."""
-    from .auth import _jwks
-    logout_token = (parse_qs((await request.body())[:16_384].decode(errors="replace")).get("logout_token") or [""])[0]
-    try:
-        c = jwt.decode(logout_token, _jwks().get_signing_key_from_jwt(logout_token).key, algorithms=["RS256"],
-                       audience=CLIENT_ID, issuer=OIDC_ISSUER, options={"require": ["iat", "jti", "sid"]}, leeway=30)
-    except jwt.PyJWTError:
-        raise UdcpError("AUTH.UNAUTHENTICATED", "logout token") from None
-    if LOGOUT_EVENT not in (c.get("events") or {}) or "nonce" in c:
-        raise UdcpError("AUTH.UNAUTHENTICATED", "not a logout token")
-    _drop_kc(_kv(), c["sid"])
-    return Response(status_code=200, headers=NO_STORE)
-
-
 # Development only (main.py registers it when APP_ENV=development and Google is not configured): sign in as
-# dev@nexus.local without Google. The password comes from .env and is set by `make keycloak-sync`; the API holds no
-# Keycloak admin credential.
-DEV_EMAIL = "dev@nexus.local"
+# dev@nexus.local without Google, on loopback only.
+DEV_EMAIL, DEV_SUB = "dev@nexus.local", "dev:local"
 dev_router = APIRouter(prefix="/api/v1/auth")
 
 
 @dev_router.post("/dev-login", status_code=204)
 def dev_login(request: Request):
-    if APP_ENV != "development" or not (pw := os.environ.get("DEV_LOGIN_PASSWORD")):
+    if APP_ENV != "development":
         raise UdcpError("VAL.NOT_FOUND", "dev login is off")
+    if not _csrf_ok(request):
+        raise UdcpError("PERM.DENIED", "missing CSRF header")
     # a development build put on a public host must not hand out the dev account
     if urlsplit(os.environ.get("CONSOLE_URL", "")).hostname not in ("localhost", "127.0.0.1") \
             or (request.client and request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient")):
         raise UdcpError("VAL.NOT_FOUND", "dev login is local only")
-    t = _token({"grant_type": "password", "username": DEV_EMAIL, "password": pw, "scope": "openid email profile"},
-               "udcp-dev-tests")
     resp = Response(status_code=204, headers=NO_STORE)
     _drop(request, resp)
-    _set_sid(resp, _start(t, "udcp-dev-tests"))
+    _set_sid(resp, start({"sub": DEV_SUB, "email": DEV_EMAIL, "name": "Dev"}, request))
     return resp

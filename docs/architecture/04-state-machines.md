@@ -121,6 +121,17 @@ NOT_CHECKED → PASSED · WARNING · FAILED. 규칙이 변경되면 NOT_CHECKED�
   - 실행 전 대상 행의 before-image를 S3에 스냅샷해 두고 그것으로 복원한다.
   - dataset_version 포인터를 되돌린다.
 
+### 2.7 워크스페이스(tenant) 상태
+| tenants from | to |
+|---|---|
+| ACTIVE | SUSPENDED [운영자 정지, `python -m udcp.admin suspend`] · DELETION_SCHEDULED [소유자 삭제 요청, 7일 유예] |
+| SUSPENDED | ACTIVE [운영자 재개, `python -m udcp.admin resume`] |
+| DELETION_SCHEDULED | ACTIVE [소유자 복구] · DELETED [유예 만료 후 worker 삭제] |
+
+- ACTIVE가 아닌 워크스페이스는 닫힌다. API는 `TENANT.SUSPENDED`·`TENANT.DELETION_SCHEDULED`로 거절하고(udcp/auth.py `tenant`), worker는 작업 점유·예약 갱신·웹훅 수신을 하지 않는다(`state = 'ACTIVE'` 조건). 이미 실행 중인 작업은 끝까지 돈다.
+- 정지는 운영자만 하고 재개도 운영자만 한다. 소유자의 복구(restore)는 DELETION_SCHEDULED에서만 된다. 정지 중에는 소유자가 삭제를 예약할 수 없다.
+- 전이마다 사유(reason_text)와 감사 이벤트(tenant.suspended/tenant.resumed, actor `operator:<이름>`)를 남긴다.
+
 ## 3. 이벤트 계약
 `udcp.state.changed` (CloudEvents): `{entity_type, entity_id, from, to, reason_code, actor, trace_id, occurred_at, row_version}`. 소비자는 `(entity_id, row_version)`으로 순서와 중복을 판정한다.
 

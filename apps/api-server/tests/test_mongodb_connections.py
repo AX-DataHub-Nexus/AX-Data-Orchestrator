@@ -8,12 +8,12 @@ import threading
 import pytest
 from hypothesis import given, settings, strategies as st
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import dbprobe, mongoprobe
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 PORT = int(os.environ.get("MONGO_FIXTURE_PORT", "27018"))
 PASSWORD = os.environ.get("MONGO_FIXTURE_PASSWORD")
 need_fixture = pytest.mark.skipif(not PASSWORD, reason="SKIPPED: MONGO_FIXTURE_PASSWORD not set (make env, make fixtures)")

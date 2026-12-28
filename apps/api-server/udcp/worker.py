@@ -23,7 +23,7 @@ from typing import Callable
 
 from sqlalchemy import text
 
-from . import billing, datasets, directory, metrics, notify, ratelimit, storage, tracing, vault
+from . import billing, datasets, freetier, metrics, notify, ratelimit, storage, tracing, vault
 from .audit import record
 from .errors import UdcpError
 from .provisioning import system_engine
@@ -225,10 +225,10 @@ PURGE_TABLES = ("conversation_messages", "conversations", "dataset_versions", "d
 
 
 def _purge_one(s, r) -> None:
-    keys = s.execute(text("select raw_key, data_key from platform.dataset_versions where tenant_id = :t"), {"t": r.id}).all()
-    for raw, data in keys:  # idempotent: a retried purge finds them already gone
-        storage.delete(raw)
-        storage.delete(data)
+    # by prefix, not by row: objects whose row never landed (lost lease, failed delete) go too; idempotent on retry
+    keys = storage.keys(f"raw/{r.id}/") + storage.keys(f"data/{r.id}/")
+    for k in keys:
+        storage.delete(k)
     for table in PURGE_TABLES:
         s.execute(text(f"delete from platform.{table} where tenant_id = :t"), {"t": r.id})
     schemas = s.execute(text("select platform.drop_tenant_schemas(:s)"), {"s": r.slug}).scalar_one()  # ADR-0007 data layers
@@ -236,7 +236,7 @@ def _purge_one(s, r) -> None:
                reason_code="tenant.purged")
     s.execute(text("update platform.tenants set name = '삭제된 워크스페이스', delete_after = null, created_by = null, "
                    "slug = 'zdel_' || left(replace(id::text, '-', ''), 30) where id = :t"), {"t": r.id})
-    record(s, r.id, "system:worker", "tenant.purged", "tenant", str(r.id), {"objects": 2 * len(keys), "schemas": schemas})
+    record(s, r.id, "system:worker", "tenant.purged", "tenant", str(r.id), {"objects": len(keys), "schemas": schemas})
 
 
 def purge_tenants() -> int:
@@ -345,6 +345,10 @@ def sync_datasets() -> int:
 ALIVE = "udcp:worker:alive"
 
 
+def reconcile_topups() -> int:
+    return billing.reconcile_topups(system_engine())
+
+
 def alive() -> int:
     """For the public status page: the worker's sweeper is turning (the key outlives three missed sweeps)."""
     ratelimit._client().set(ALIVE, "1", ex=3 * SWEEP_EVERY)
@@ -352,7 +356,7 @@ def alive() -> int:
 
 
 def sweep() -> None:
-    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, directory.sweep_deleted, billing.reconcile_topups, notify.relay, notify.warn_expiring):
+    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring, freetier.nic_tick):
         try:
             if done := task():
                 log.info("%s: %d", task.__name__, done)
@@ -379,17 +383,26 @@ def main() -> None:
     threading.Thread(target=sweeper, daemon=True).start()
     metrics.start("udcp-worker", metrics.worker)
     tracing.setup("udcp-worker")
-    while not stopping.is_set():
-        try:
-            job = claim()
-            if job is None:
-                stopping.wait(IDLE)
-                continue
-            with tracing.job_span(f"job {job.kind}", job.trace_id):
-                log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
-        except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
-            log.exception("worker loop error")
-            stopping.wait(5)
+    def slot() -> None:
+        while not stopping.is_set():
+            try:
+                job = claim()
+                if job is None:
+                    stopping.wait(IDLE)
+                    continue
+                with tracing.job_span(f"job {job.kind}", job.trace_id):
+                    log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+            except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
+                log.exception("worker loop error")
+                stopping.wait(5)
+    # Several slots so one slow source cannot hold every tenant's jobs: claims skip locked rows and every write is
+    # fenced on (ME, job id), so slots in one process never share a job.
+    extra = [threading.Thread(target=slot) for _ in range(max(1, int(os.environ.get("UDCP_WORKER_SLOTS", "1"))) - 1)]
+    for t in extra:
+        t.start()
+    slot()
+    for t in extra:
+        t.join()  # finish their current jobs too before exiting
 
 
 if __name__ == "__main__":

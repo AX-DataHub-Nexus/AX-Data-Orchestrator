@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-import kc
+import idp
 import test_db_connections as pgt
 import test_mongodb_connections as mot
 import test_redis_clickhouse_connections as rct
@@ -14,7 +14,7 @@ from test_connections import client, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import mssqlprobe
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 
 
 @pytest.fixture

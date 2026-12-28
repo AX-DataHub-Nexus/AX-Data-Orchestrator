@@ -3,6 +3,9 @@ failures nobody is watching:
 - a job that ended FAILED (a data import or a scheduled refresh),
 - a connection whose key expired (connection -> NOT_CONFIGURED, reason secret.expired),
 - a key that expires within WARN_DAYS (once per key version).
+It also mails membership news, best-effort so a mail never undoes the change: the inviter when an invitation is
+accepted, a member who was removed (both queued by members.py), and the owners when a workspace is scheduled for
+deletion (the tenant -> DELETION_SCHEDULED state event).
 One mail per subject per DEDUPE seconds (Valkey), so an hourly refresh that keeps failing mails once a day. Events
 older than FRESH are only marked published: turning the relay on never mails about old history. Delivery is at most
 once per event: events are marked before mailing; a mail that fails is logged and its dedupe key released.
@@ -16,8 +19,8 @@ from datetime import timedelta
 from sqlalchemy import text
 
 from .config import CONSOLE_URL
-from .errors import CATALOG
-from .mail import send
+from .errors import CATALOG, UdcpError
+from .mail import ROLE_KO, send
 from .provisioning import system_engine
 
 log = logging.getLogger("udcp.notify")
@@ -41,13 +44,19 @@ def _mail(to: list[str], subject: str, body: str, key: str) -> bool:
     try:
         send(to, subject, body)
         return True
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, UdcpError) as e:
         log.warning("notify mail failed: %s", type(e).__name__)
         try:
             _client().delete(key)
         except Exception:
             pass
         return False
+
+
+def _url(s, tid, page: str = "") -> str:
+    """Console link that opens this workspace (/app/w/<slug>/<page>); /app<page> if it is gone."""
+    slug = s.execute(text("select slug from platform.tenants where id = :t"), {"t": tid}).scalar()
+    return f"{CONSOLE_URL}/app/w/{slug}{page}" if slug else f"{CONSOLE_URL}/app{page}"
 
 
 def _managers(s, tid) -> tuple[str, list[str]]:
@@ -74,7 +83,7 @@ def _job_mail(s, r) -> dict | None:
     return {"key": key, "to": to, "subject": f"[Nexus] '{ws}' 데이터 가져오기가 실패했어요",
             "body": f"'{ws}' 워크스페이스의 데이터셋 '{ds or '이름 없음'}'을 가져오지 못했어요.\n\n원인: {why}\n"
                     f"여러 번 다시 시도했지만 실패해서 멈췄어요. 연결 상태를 확인한 뒤 다시 가져오기를 눌러 주세요.\n\n"
-                    f"{CONSOLE_URL}/app/data\n\n같은 데이터셋은 하루에 한 번만 알려 드려요."}
+                    f"{_url(s, r.tenant_id, '/data')}\n\n같은 데이터셋은 하루에 한 번만 알려 드려요."}
 
 
 def _expired_mail(s, r) -> dict | None:
@@ -85,7 +94,37 @@ def _expired_mail(s, r) -> dict | None:
         return None
     return {"key": key, "to": to, "subject": f"[Nexus] '{ws}' 연결 '{name}'의 키가 만료됐어요",
             "body": f"'{ws}' 워크스페이스의 연결 '{name}'에 저장한 키가 만료돼 파기했어요. 이 연결을 쓰는 가져오기와 "
-                    f"예약 새로고침이 멈춰요.\n\n데이터 연결 화면에서 새 키를 넣어 주세요.\n{CONSOLE_URL}/app/sources\n"}
+                    f"예약 새로고침이 멈춰요.\n\n데이터 연결 화면에서 새 키를 넣어 주세요.\n{_url(s, r.tenant_id, '/sources')}\n"}
+
+
+def _member_mail(s, r, p: dict) -> dict | None:
+    """members.py queues these with the address to tell; the removed member's address is gone from memberships."""
+    ws = s.execute(text("select name from platform.tenants where id = :t"), {"t": r.tenant_id}).scalar()
+    to, ev = p.get("notify"), p.get("event")
+    if not ws or not to:
+        return None
+    m = {"key": f"udcp:notify:outbox:{r.id}", "to": [to]}
+    if ev == "member.joined":
+        return m | {"subject": f"[Nexus] '{ws}' 초대를 수락했어요",
+                    "body": f"보내신 초대를 {p.get('who') or '초대받은 분'}님이 수락해 '{ws}' 워크스페이스에 "
+                            f"{ROLE_KO.get(p.get('role'), '구성원')} 역할로 참여했어요.\n\n{_url(s, r.tenant_id, '/members')}\n"}
+    if ev == "member.removed":
+        return m | {"subject": f"[Nexus] '{ws}' 워크스페이스에서 제외됐어요",
+                    "body": f"'{ws}' 워크스페이스의 관리자가 회원님을 구성원에서 제외했어요. 이제 이 워크스페이스의 데이터에 "
+                            "접근할 수 없어요.\n\n잘못된 일이라면 워크스페이스 관리자에게 문의해 주세요.\n"}
+    return None
+
+
+def _deletion_mail(s, r) -> dict | None:
+    t = s.execute(text("select name, delete_after from platform.tenants where id = :t"), {"t": r.tenant_id}).one_or_none()
+    to = s.execute(text("select email from platform.memberships where tenant_id = :t and role = 'owner' "
+                        "and email is not null order by email"), {"t": r.tenant_id}).scalars().all()
+    if t is None or t.delete_after is None or not to:  # restored before the relay ran: nothing to tell
+        return None
+    return {"key": f"udcp:notify:outbox:{r.id}", "to": list(to), "subject": f"[Nexus] '{t.name}' 워크스페이스 삭제가 예약됐어요",
+            "body": f"'{t.name}' 워크스페이스를 닫았고 {t.delete_after:%Y-%m-%d %H:%M} (UTC)에 모든 데이터를 영구 삭제해요.\n\n"
+                    f"그 전까지는 소유자가 콘솔에서 복원할 수 있어요.\n{_url(s, r.tenant_id)}\n\n"
+                    "직접 요청한 적이 없다면 바로 복원하고 다른 소유자에게 알려 주세요.\n"}
 
 
 def _ingest_event(s, r) -> dict | None:
@@ -141,6 +180,10 @@ def relay() -> int:
                 hooks.append((r.id, r.tenant_id, e))
             elif r.aggregate_type == "connection" and p.get("to") == "NOT_CONFIGURED" and p.get("reason_code") == "secret.expired":
                 mails.append((r.id, _expired_mail(s, r)))
+            elif r.aggregate_type == "member":
+                mails.append((r.id, _member_mail(s, r, p)))
+            elif r.aggregate_type == "tenant" and p.get("to") == "DELETION_SCHEDULED":
+                mails.append((r.id, _deletion_mail(s, r)))
     # after the commit: a slow mail server never holds the outbox lock
     failed = [i for i, m in mails if m and not _mail(m["to"], m["subject"], m["body"], m["key"])]
     failed += [i for i, tid, e in hooks if not _deliver(tid, e)]
@@ -165,5 +208,5 @@ def warn_expiring() -> int:
                 continue
             sent += _mail(to, f"[Nexus] '{ws}' 연결 '{r.name}'의 키가 곧 만료돼요",
                           f"'{ws}' 워크스페이스의 연결 '{r.name}'에 저장한 키가 {r.expires_at:%Y-%m-%d %H:%M} (UTC)에 만료돼요.\n"
-                          f"만료되면 키를 파기하고 이 연결을 쓰는 작업이 멈춰요. 미리 새 키로 바꿔 주세요.\n\n{CONSOLE_URL}/app/sources\n", key)
+                          f"만료되면 키를 파기하고 이 연결을 쓰는 작업이 멈춰요. 미리 새 키로 바꿔 주세요.\n\n{_url(s, r.tenant_id, '/sources')}\n", key)
     return sent

@@ -11,6 +11,14 @@ test('first visit shows the tour once', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Nexus는 이렇게 나뉘어 있어요' })).toHaveCount(0)
 })
 
+// Old /app/<page> links (the other tests use them) open the workspace in the address; an unknown one never falls back.
+test('workspace is in the address', async ({ page }) => {
+  await page.goto('/app/sources?from=e2e')
+  await expect(page).toHaveURL(/\/app\/w\/zz_test_e2e_[0-9a-f]+\/sources\?from=e2e$/)
+  await page.goto('/app/w/zz_no_such_workspace/data')
+  await expect(page.getByText('워크스페이스를 찾을 수 없거나 접근 권한이 없어요')).toBeVisible()
+})
+
 test('example data connects', async ({ page }) => {
   await page.goto('/app/sources')
   await page.getByRole('button', { name: '첫 데이터 연결하기' }).click()

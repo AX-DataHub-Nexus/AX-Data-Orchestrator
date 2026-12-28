@@ -10,7 +10,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Membership = { tenant_id: string; slug: string; name: string; role: Role; state?: 'ACTIVE' | 'DELETION_SCHEDULED'; delete_after?: string | null }
+export type Membership = { tenant_id: string; slug: string; name: string; role: Role; state?: 'ACTIVE' | 'DELETION_SCHEDULED' | 'SUSPENDED'; delete_after?: string | null }
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer'
 export type Me = { sub: string; email: string | null; memberships: Membership[] }
 export type Member = { user_sub: string; email: string | null; role: Role; created_at: string }
@@ -36,9 +36,11 @@ export type Preset = {
 }
 export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[] }
 
-export async function api<T>(path: string, init: RequestInit & { tenant?: string } = {}): Promise<T> {
+export async function api<T>(path: string, init: RequestInit & { tenant?: string; poll?: boolean } = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('X-CSRF', CSRF['X-CSRF'])
+  // Automatic refreshes say so: the API then does not count them as activity for the 30-minute idle sign-out.
+  if (init.poll) headers.set('X-Poll', '1')
   if (init.tenant) headers.set('X-Tenant-Id', init.tenant)
   if (init.body) headers.set('Content-Type', 'application/json')
   const r = await fetch(`/api/v1${path}`, { ...init, headers })
@@ -109,7 +111,7 @@ export type Dataset = DatasetSummary & {
   latest: { id: string; row_count: number; fields: FieldSpec[]; profile: Record<string, unknown>; suggestions: Suggestion[]; created_at: string } | null
   versions: { id: string; row_count: number; created_at: string }[]
 }
-export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql' | 'connection' | 'sources' | 'choices'; input: Record<string, unknown> }
+export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql' | 'connection' | 'sources' | 'choices' | 'pipeline'; input: Record<string, unknown> }
 export type SqlResult = { ok: boolean; status?: string; rowcount?: number; columns?: string[]; rows?: Record<string, unknown>[]; error_code: string | null }
 export type ChatTurn = { role: 'user' | 'assistant'; text: string }
 export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }
@@ -154,6 +156,7 @@ export type Billing = {
   free: { month: string; used: number; quota: number }; tokens: { input: number; output: number }
   topups: Topup[]; ledger: { delta: number; reason: 'topup' | 'ai_message' | 'grant' | 'refund'; ref: string | null; created_at: string }[]
   checkout: { provider: 'toss' | 'mock' | null; client_key: string | null }
+  billing_enabled?: boolean // paid top-ups on; missing means off (free beta)
 }
 export type TopupStart = {
   order_id: string; amount: number; credits: number; provider: 'toss' | 'mock'; mock: boolean; order_name: string
@@ -163,3 +166,10 @@ export type Device = {
   os: string | null; os_version: string | null; device: string | null; mobile: boolean; current: boolean; last_access: number | null
   sessions: { id: string; browser: string | null; ip: string | null; started: number | null; last_access: number | null; expires: number | null; current: boolean; apps: string[] }[]
 }
+
+/** The curl line shown to people for reading a dataset with an API token (a placeholder, never a real token). */
+export const curlExample = (tenant: string, url: string) =>
+  `curl -H "Authorization: Bearer <API 토큰>" \\\n  -H "X-Tenant-Id: ${tenant}" \\\n  "${url}"`
+
+/** The error's code when it came from the API (the common model), else null. */
+export const errorCode = (error: unknown) => error instanceof ApiError ? error.problem.error_code : null

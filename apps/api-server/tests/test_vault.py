@@ -101,91 +101,6 @@ def test_app_boot_runs_the_check(monkeypatch):
             pass
 
 
-def test_transit_wraps_deks_and_keeps_the_aad_binding(monkeypatch):
-    """MOCK Transit server (same HTTP API as OpenBao/Vault Transit). A real OpenBao/KMS run is SKIPPED until one exists."""
-    import base64
-    import json
-    import threading
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    kek, calls = AESGCM.generate_key(bit_length=256), []
-
-    class Transit(BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            calls.append((self.path, self.headers.get("X-Vault-Token")))
-            ad = base64.b64decode(body["associated_data"])
-            try:
-                if "/encrypt/" in self.path:
-                    n = os.urandom(12)
-                    out = {"ciphertext": "vault:v1:" + base64.b64encode(n + AESGCM(kek).encrypt(n, base64.b64decode(body["plaintext"]), ad)).decode()}
-                else:
-                    blob = base64.b64decode(body["ciphertext"].removeprefix("vault:v1:"))
-                    out = {"plaintext": base64.b64encode(AESGCM(kek).decrypt(blob[:12], blob[12:], ad)).decode()}
-                code, data = 200, json.dumps({"data": out}).encode()
-            except Exception:
-                code, data = 400, b'{"errors":["cipher: message authentication failed"]}'
-            self.send_response(code)
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *a):
-            pass
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Transit)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        monkeypatch.setenv("UDCP_TRANSIT_ADDR", f"http://127.0.0.1:{srv.server_address[1]}")
-        monkeypatch.setenv("UDCP_TRANSIT_TOKEN", "mock-token")
-        monkeypatch.setenv("UDCP_TRANSIT_KEY", "udcp-kek")
-        old = vault.seal({"password": "before"}, b"t:c:development:1")  # an env-keyring secret, migrated below
-        s = vault.seal({"password": "pw"}, b"t:c:production:1", env="production")
-        assert s.kek_id == "transit:udcp-kek" and s.wrapped_dek.startswith(b"vault:v1:")
-        assert vault.unseal(s, b"t:c:production:1", env="production") == {"password": "pw"}
-        with pytest.raises(vault.VaultError):
-            vault.unseal(s, b"other:c:production:1", env="production")  # AAD still binds tenant/connection/version
-        assert vault.unseal(vault.rewrap(old, b"t:c:development:1"), b"t:c:development:1") == {"password": "before"}
-        monkeypatch.delenv("UDCP_VAULT_KEYS_DEVELOPMENT")
-        vault.check_environment("production")  # production boots with Transit and no env keyring
-        assert all(tok == "mock-token" for _, tok in calls)
-        monkeypatch.setenv("UDCP_TRANSIT_ADDR", "http://kms.example.com")
-        with pytest.raises(vault.VaultError, match="https"):
-            vault.seal({}, b"x")
-    finally:
-        srv.shutdown()
-
-
-def test_real_openbao_transit_wraps_and_binds_aad(monkeypatch):
-    """REAL OpenBao (make fixtures: openbao-fixture). SKIPPED when it is not running."""
-    import httpx
-    port, token = os.environ.get("OPENBAO_FIXTURE_PORT", "18200"), os.environ.get("OPENBAO_FIXTURE_TOKEN")
-    addr = f"http://127.0.0.1:{port}"
-    try:
-        httpx.get(f"{addr}/v1/sys/health", timeout=2).raise_for_status()
-    except httpx.HTTPError:
-        pytest.skip("SKIPPED: OpenBao fixture not running (make fixtures)")
-    if not token:
-        pytest.skip("SKIPPED: OPENBAO_FIXTURE_TOKEN missing (make env)")
-    h = {"X-Vault-Token": token}
-    httpx.post(f"{addr}/v1/sys/mounts/transit", json={"type": "transit"}, headers=h)  # 400 when already mounted
-    key = "udcp-kek-" + os.urandom(4).hex()
-    httpx.post(f"{addr}/v1/transit/keys/{key}", json={"type": "aes256-gcm96"}, headers=h).raise_for_status()
-    monkeypatch.setenv("UDCP_TRANSIT_ADDR", addr)
-    monkeypatch.setenv("UDCP_TRANSIT_TOKEN", token)
-    monkeypatch.setenv("UDCP_TRANSIT_KEY", key)
-    old = vault.seal({"password": "before"}, b"t:c:development:1")  # env keyring secret, moved to Transit below
-    s = vault.seal({"password": "pw"}, b"t:c:production:1", env="production")
-    assert s.kek_id == f"transit:{key}" and s.wrapped_dek.startswith(b"vault:v1:")
-    assert vault.unseal(s, b"t:c:production:1", env="production") == {"password": "pw"}
-    with pytest.raises(vault.VaultError):
-        vault.unseal(s, b"other:c:production:1", env="production")  # the real server enforces the AAD binding
-    moved = vault.rewrap(old, b"t:c:development:1")
-    assert moved.kek_id == f"transit:{key}" and vault.unseal(moved, b"t:c:development:1") == {"password": "before"}
-    monkeypatch.setenv("UDCP_TRANSIT_TOKEN", "wrong-token")
-    with pytest.raises(vault.VaultError):
-        vault.unseal(s, b"t:c:production:1", env="production")  # a bad token cannot unwrap
-
-
 def test_rewrap_job_moves_stored_keys_to_the_new_kek(monkeypatch):
     """Real DB: a connection secret and an AI key sealed under the old KEK move to the new one; contents unchanged."""
 
@@ -224,43 +139,103 @@ def test_rewrap_job_moves_stored_keys_to_the_new_kek(monkeypatch):
         vault.keyring.cache_clear()
 
 
-def test_transit_health_renews_the_token_and_reports_a_sealed_kms(monkeypatch):
-    import json
-    import threading
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    state = {"sealed": False, "renewals": 0, "token_ok": True}
+def _k(kid):
+    return kid + ":" + base64.b64encode(os.urandom(32)).decode()
 
-    class Bao(BaseHTTPRequestHandler):  # MOCK OpenBao: renew-self and seal-status only
-        def _send(self, code, body):
-            data = json.dumps(body).encode()
-            self.send_response(code)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
 
-        def do_POST(self):
-            state["renewals"] += self.headers["X-Vault-Token"] == "mock-token"
-            self._send(200 if state["token_ok"] else 403, {})
+def _kek_file(tmp_path, monkeypatch, body, mode=0o400):
+    p = tmp_path / "kek"
+    p.unlink(missing_ok=True)  # the previous one is 0400
+    p.write_text(body)
+    p.chmod(mode)
+    monkeypatch.setenv("UDCP_KEK_FILE", str(p))
+    monkeypatch.delenv("UDCP_VAULT_KEYS_PRODUCTION", raising=False)
+    return p
 
-        def do_GET(self):
-            self._send(200, {"sealed": state["sealed"]})
 
-        def log_message(self, *a):
-            pass
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Bao)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        assert vault.transit_ok() is None  # no Transit: nothing to report
-        monkeypatch.setenv("UDCP_TRANSIT_ADDR", f"http://127.0.0.1:{srv.server_address[1]}")
-        monkeypatch.setenv("UDCP_TRANSIT_TOKEN", "mock-token")
-        monkeypatch.setenv("UDCP_TRANSIT_KEY", "udcp-kek")
-        monkeypatch.setattr(vault, "_renewed", [0.0])
-        assert vault.transit_ok() == 1.0 and state["renewals"] == 1
-        assert vault.transit_ok() == 1.0 and state["renewals"] == 1  # once an hour, not every push
-        state["sealed"] = True
-        assert vault.transit_ok() == 0.0
-        state["sealed"], state["token_ok"] = False, False
-        monkeypatch.setattr(vault, "_renewed", [0.0])
-        assert vault.transit_ok() == 0.0  # a token that no longer renews alerts before it expires
-    finally:
-        srv.shutdown()
+def test_production_keyring_loads_from_the_file_and_old_keys_still_decrypt(tmp_path, monkeypatch):
+    """ADR-0015 §4 rotation: a secret sealed under p-k1 still opens after p-k2 becomes current, and rewraps to p-k2."""
+    old = _k("p-k1")
+    _kek_file(tmp_path, monkeypatch, old + "\n")
+    s = vault.seal({"v": "x"}, vault.aad(T, C, 1, env="production"), env="production")
+    assert s.kek_id == "p-k1"
+    _kek_file(tmp_path, monkeypatch, _k("p-k2") + "," + old)
+    vault.keyring.cache_clear()
+    assert [k for k, _ in vault.keyring("production")] == ["p-k2", "p-k1"]
+    assert vault.unseal(s, vault.aad(T, C, 1, env="production"), env="production") == {"v": "x"}
+    r = vault.rewrap(s, vault.aad(T, C, 1, env="production"), env="production")
+    assert r.kek_id == "p-k2" and vault.unseal(r, vault.aad(T, C, 1, env="production"), env="production") == {"v": "x"}
+    _kek_file(tmp_path, monkeypatch, _k("p-k3"))  # old key retired too early: the old secret no longer opens
+    vault.keyring.cache_clear()
+    with pytest.raises(vault.VaultError):
+        vault.unseal(s, vault.aad(T, C, 1, env="production"), env="production")
+
+
+def test_production_refuses_a_missing_kek_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("UDCP_KEK_FILE", str(tmp_path / "absent"))
+    monkeypatch.delenv("UDCP_VAULT_KEYS_PRODUCTION", raising=False)
+    with pytest.raises(vault.VaultError, match="missing"):
+        vault.keyring("production")
+
+
+@pytest.mark.parametrize("body,match", [
+    ("", "not set"),
+    ("dev-k1:" + base64.b64encode(b"k" * 32).decode(), "development key"),
+    ("p-k1:not-base64!", "256-bit"),
+])
+def test_production_refuses_an_empty_dev_or_bad_kek_file(tmp_path, monkeypatch, body, match):
+    _kek_file(tmp_path, monkeypatch, body)
+    with pytest.raises(vault.VaultError, match=match):
+        vault.keyring("production")
+
+
+def test_production_refuses_a_kek_file_others_can_read(tmp_path, monkeypatch):
+    _kek_file(tmp_path, monkeypatch, _k("p-k1"), mode=0o444)
+    with pytest.raises(vault.VaultError, match="0400"):
+        vault.keyring("production")
+
+
+def test_production_refuses_the_env_keyring_even_with_a_good_file(tmp_path, monkeypatch):
+    _kek_file(tmp_path, monkeypatch, _k("p-k1"))
+    monkeypatch.setenv("UDCP_VAULT_KEYS_PRODUCTION", _k("p-k1"))
+    with pytest.raises(vault.VaultError, match="UDCP_KEK_FILE"):
+        vault.keyring("production")
+
+
+def test_production_boot_check_passes_with_only_the_file(tmp_path, monkeypatch):
+    _kek_file(tmp_path, monkeypatch, _k("p-k1"))
+    for e in ("STAGING", "DEVELOPMENT"):
+        monkeypatch.delenv(f"UDCP_VAULT_KEYS_{e}", raising=False)
+    vault.check_environment("production")
+
+
+def test_kek_ok_reports_a_keyring_that_does_not_load(monkeypatch):
+    assert vault.kek_ok() == 1.0
+    monkeypatch.delenv("UDCP_VAULT_KEYS_DEVELOPMENT")
+    vault.keyring.cache_clear()
+    assert vault.kek_ok() == 0.0
+
+
+@pytest.mark.parametrize("bad", ["{k}", "{k}:p-k1"])  # no kid, or kid and key swapped
+def test_a_malformed_entry_never_echoes_the_key(tmp_path, monkeypatch, bad):
+    k = base64.b64encode(os.urandom(32)).decode()
+    _kek_file(tmp_path, monkeypatch, _k("p-k0") + "," + bad.format(k=k))
+    with pytest.raises(vault.VaultError, match="#2") as e:
+        vault.keyring("production")
+    assert k not in str(e.value) and k[:8] not in str(e.value)
+
+
+def test_production_refuses_a_symlinked_or_binary_kek_file(tmp_path, monkeypatch):
+    real = _kek_file(tmp_path, monkeypatch, _k("p-k1"))
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    monkeypatch.setenv("UDCP_KEK_FILE", str(link))
+    with pytest.raises(vault.VaultError, match="missing"):
+        vault.keyring("production")
+    real.unlink()
+    real.write_bytes(b"\xff\xfe" + os.urandom(16))
+    real.chmod(0o400)
+    monkeypatch.setenv("UDCP_KEK_FILE", str(real))
+    with pytest.raises(vault.VaultError, match="text") as e:
+        vault.keyring("production")
+    assert "\\x" not in str(e.value)

@@ -26,3 +26,35 @@ def test_the_data_go_kr_search_page_is_read_into_results(monkeypatch):
 def test_kamis_sends_its_id_and_key_as_query_parameters():
     url, headers = _request({"preset": "kamis", "config": {}, "auth_type": "basic"}, {"username": "me", "password": "k&1"})
     assert url.endswith("&p_cert_id=me&p_cert_key=k%261") and "Authorization" not in headers
+
+
+def test_robots_follows_one_same_host_redirect_and_a_network_failure_is_a_net_error(monkeypatch):
+    import httpx
+    import pytest
+    from udcp import egress, webtable
+    from udcp.errors import UdcpError
+    calls: list[str] = []
+
+    def fake(url, headers, max_body=0, **_):
+        calls.append(url)
+        if url == "http://a.example/robots.txt":
+            return egress.Reply(301, b"", {"location": "https://a.example/robots.txt"})
+        if url == "https://a.example/robots.txt":
+            return egress.Reply(200, b"User-agent: *\nDisallow: /private")
+        if url == "http://b.example/robots.txt":  # a redirect to another host is not followed
+            return egress.Reply(302, b"", {"location": "https://evil.example/robots.txt"})
+        if "c.example" in url:
+            raise httpx.ConnectError("refused")
+        return egress.Reply(200, b"<table><tr><th>a</th></tr><tr><td>1</td></tr></table>")
+    monkeypatch.setattr(egress, "get", fake)
+    webtable._ROBOTS.clear()
+    assert webtable.allowed("http://a.example/open") and not webtable.allowed("http://a.example/private/x")
+    assert "https://evil.example/robots.txt" not in calls and not webtable.allowed("http://b.example/x")
+    with pytest.raises(UdcpError) as e:
+        webtable.fetch("http://c.example/page")
+    assert e.value.code.startswith("NET.")  # unreachable is not "robots disallow"
+    n = len(calls)
+    with pytest.raises(UdcpError):
+        webtable.fetch("http://c.example/other")
+    assert len(calls) == n  # the failure is cached for a minute
+    webtable._ROBOTS.clear()

@@ -1,15 +1,15 @@
-"""PostgreSQL connections end to end: real Keycloak tokens and a real login to the local Postgres (make up)."""
+"""PostgreSQL connections end to end: real BFF sessions and a real login to the local Postgres (make up)."""
 import json
 import os
 
 import pytest
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import dbprobe
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 PORT = int(os.environ.get("PG_PORT", "15432"))
 READER = os.environ.get("PG_READER_PASSWORD")
 
@@ -288,9 +288,11 @@ def test_private_ca_with_require_asks_libpq_for_verify_ca(monkeypatch):
 
 
 @pytest.mark.skipif(not READER, reason="SKIPPED: PG_READER_PASSWORD not set (make env)")
-def test_agent_query_is_read_only_masked_and_tenant_scoped(ws, user):  # noqa: F811
+def test_agent_query_is_read_only_masked_and_tenant_scoped(ws, user, monkeypatch):  # noqa: F811
     import uuid
+    from udcp import assistant
     from udcp.assistant import run_tool
+    monkeypatch.setattr(assistant, "AI_SQL", True)  # off by default; this test covers the opted-in path
     from udcp.auth import Principal, TenantCtx
     owner, tid = ws
     cid = pg(owner, tid, READER)["id"]

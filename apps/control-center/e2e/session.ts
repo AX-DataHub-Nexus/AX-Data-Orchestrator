@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 
-// A real BFF session for a throwaway Keycloak user (apps/api-server/tests/e2e_session.py), stored as Playwright state.
+// A real BFF session for a throwaway test identity (apps/api-server/tests/e2e_session.py), stored as Playwright state.
 export default function setup() {
   const out = execFileSync('bash', ['-c', 'set -a && . ../../.env && set +a && uv run python tests/e2e_session.py'],
     { cwd: '../api-server', encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })

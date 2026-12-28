@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, download } from '../lib/api'
+import { api, curlExample, download } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { navigate } from '../lib/nav'
 import { btn, Card, Chip, Empty, ErrorBox, input, PageTitle, Skeleton } from '../lib/ui'
@@ -28,7 +28,7 @@ export function ApiDocs({ tenant }: { tenant: string }) {
   const op = item?.get
   const url = spec ? `${spec.servers[0].url}${path}` : ''
   const n = (v: string, d: number) => (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : d)
-  const curl = `curl -H "Authorization: Bearer <API 토큰>" \\\n  -H "X-Tenant-Id: ${tenant}" \\\n  "${url}?limit=${n(limit, 10)}&offset=${n(offset, 0)}"`
+  const curl = curlExample(tenant, `${url}?limit=${n(limit, 10)}&offset=${n(offset, 0)}`)
   const tryIt = async () => {
     setBusy(true); setError(null)
     try {
@@ -75,7 +75,7 @@ export function ApiDocs({ tenant }: { tenant: string }) {
                 ))}
               </tbody>
             </table>
-            <p className="mt-2 text-[13px] text-sub">{'응답: { rows: 행 목록, total: 전체 행 수, offset }'} · 401 토큰 없음 · 403 권한 없음 · 404 데이터 없음</p>
+            <p className="mt-2 text-[13px] text-sub">{'응답: { rows: 행 목록, total: 전체 행 수, offset, version_id }'} · 여러 페이지를 읽을 땐 첫 응답의 version_id를 <code>&amp;version=</code>으로 넘기면 도중에 새 버전으로 바뀌지 않아요 · 401 토큰 없음 · 403 권한 없음 · 404 데이터 또는 버전 없음</p>
           </Card>
           <Card title="실행해 보기">
             <div className="grid gap-3">

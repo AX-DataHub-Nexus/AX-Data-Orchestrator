@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import s3probe
@@ -13,7 +13,7 @@ from udcp import s3probe
 S3_PORT = os.environ.get("S3_PORT", "18333")
 ENDPOINT = f"http://127.0.0.1:{S3_PORT}"
 AK, SK, BUCKET = os.environ.get("S3_ACCESS_KEY"), os.environ.get("S3_SECRET_KEY"), os.environ.get("S3_BUCKET_RAW")
-needs_stack = pytest.mark.skipif(not (kc.reachable() and AK), reason="SKIPPED: stack or S3 credentials missing")
+needs_stack = pytest.mark.skipif(not (idp.reachable() and AK), reason="SKIPPED: stack or S3 credentials missing")
 
 
 def test_sigv4_matches_the_aws_documented_example():

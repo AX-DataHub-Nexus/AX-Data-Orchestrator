@@ -18,8 +18,8 @@ HEADERS = {"User-Agent": UA, "Accept": "text/html,application/xhtml+xml;q=0.9,*/
 MAX_PAGE = 5 * 1024 * 1024
 MAX_TABLES, MAX_ROWS, MAX_LINKS = 20, 10_000, 40
 MAX_COLS, MAX_CELLS = 200, 200_000  # a tiny page with a huge colspan or one wide row must not fill memory
-_ROBOTS: dict[str, tuple[float, RobotFileParser | None]] = {}  # origin -> (expiry, parser); None = all allowed
-ROBOTS_TTL = 3600
+_ROBOTS: dict[str, tuple[float, object]] = {}  # origin -> (expiry, parser | None = all allowed | network error)
+ROBOTS_TTL, ROBOTS_FAIL_TTL = 3600, 60  # a failed fetch is retried after a minute, not kept for an hour
 
 
 def decode(body: bytes) -> str:
@@ -37,26 +37,34 @@ def decode(body: bytes) -> str:
 
 
 def allowed(url: str) -> bool:
-    """robots.txt for our user agent (RFC 9309): 4xx = no rules, 5xx or unreachable = do not crawl."""
+    """robots.txt for our user agent (RFC 9309): 4xx = no rules, 5xx = do not crawl. One redirect on the same host is
+    followed (http -> https, a moved file). Unreachable is a network error (NET code), not "robots disallow"."""
     u = urlsplit(url)
     origin = f"{u.scheme}://{u.netloc}"
     hit = _ROBOTS.get(origin)
     if not hit or hit[0] < time.time():
+        if len(_ROBOTS) >= 1000:  # any user can name new sites: keep the cache bounded
+            _ROBOTS.clear()
         try:
             r = egress.get(origin + "/robots.txt", {"User-Agent": UA}, max_body=512 * 1024)
+            if r.status in (301, 302, 303, 307, 308):
+                to = urljoin(origin + "/robots.txt", r.headers.get("location", ""))
+                if urlsplit(to).scheme in ("http", "https") and urlsplit(to).hostname == u.hostname:
+                    r = egress.get(to, {"User-Agent": UA}, max_body=512 * 1024)
             status, text = r.status, decode(r.body)
         except egress.Blocked:
             raise
-        except Exception:
-            status, text = 503, ""
+        except Exception as e:  # noqa: BLE001 - DNS, refused, TLS, timeout: told as what it is, for a minute
+            _ROBOTS[origin] = (time.time() + ROBOTS_FAIL_TTL, e)
+            raise
         if 400 <= status < 500:
             parser = None
         else:
             parser = RobotFileParser()
             parser.parse(text.splitlines() if status == 200 else ["User-agent: *", "Disallow: /"])
-        if len(_ROBOTS) >= 1000:  # any user can name new sites: keep the cache bounded
-            _ROBOTS.clear()
         hit = _ROBOTS[origin] = (time.time() + ROBOTS_TTL, parser)
+    if isinstance(hit[1], Exception):
+        raise hit[1].with_traceback(None)
     return hit[1] is None or hit[1].can_fetch(UA, url)
 
 
@@ -67,8 +75,7 @@ def fetch(url: str) -> bytes:
         ok = allowed(url)
         r = egress.get(url, HEADERS, max_body=MAX_PAGE) if ok else None
     except Exception as e:  # noqa: BLE001 - blocked address, DNS, TLS, timeout: one catalog code, not a 500
-        from .connections import classify
-        raise UdcpError(classify({}, None, b"", e)[1] or "NET.RESET", type(e).__name__) from None
+        raise UdcpError(egress.classify_exc(e)[1], type(e).__name__) from None
     if r is None:
         raise UdcpError("DATA.ROBOTS_DISALLOWED", "robots.txt disallows this page")
     if r.status != 200:

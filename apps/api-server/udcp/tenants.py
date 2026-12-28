@@ -1,14 +1,13 @@
 """Self-service: who am I, my signed-in devices, create a workspace, read the current workspace."""
+import os
 from typing import Annotated
 
-import httpx
 from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from .audit import record, require_role
 from .auth import Principal, TenantCtx, memberships_of, principal, tenant, tenant_any
-from .config import OIDC_ISSUER
 from .db import engine, tenant_session
 from .errors import UdcpError
 from .state_machine import transition
@@ -30,53 +29,50 @@ def me(p: Principal = Depends(principal)):
     return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub)}
 
 
-def _account(method: str, path: str, authorization: str) -> httpx.Response:
-    """Keycloak Account API with the caller's own token (audience 'account'): a user only ever sees and ends their
-    own sessions, and the API holds no admin credential. The token was verified by principal() first."""
-    try:
-        r = httpx.request(method, f"{OIDC_ISSUER}/account{path}", headers={"Authorization": authorization,
-                          "Accept": "application/json"}, timeout=10)
-    except httpx.HTTPError as e:
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", type(e).__name__) from None
-    if r.status_code in (401, 403):
-        raise UdcpError("PERM.DENIED", f"account api {r.status_code}")
-    if r.status_code == 404:  # unknown session, or one that is not the caller's
-        raise UdcpError("VAL.NOT_FOUND", "session")
-    if r.status_code >= 400:
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", f"account api {r.status_code}")
-    return r
+_OS = (("Windows", "Windows"), ("iPhone", "iOS"), ("iPad", "iPadOS"), ("Android", "Android"), ("Mac OS X", "macOS"),
+       ("CrOS", "ChromeOS"), ("Linux", "Linux"))
+_BROWSER = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+
+
+def _ua(ua: str) -> tuple[str | None, str | None]:
+    """A coarse (os, browser) label from the User-Agent; the raw string is never shown."""
+    return (next((n for k, n in _OS if k in ua), None), next((n for k, n in _BROWSER if k in ua), None))
 
 
 @router.get("/me/devices")
-def my_devices(p: Principal = Depends(principal)):
+def my_devices(request: Request, p: Principal = Depends(principal)):
+    """The caller's own live sessions (session.py's per-user index), one device entry each."""
+    from . import session
     out = []
-    try:
-        devices = _account("GET", "/sessions/devices", f"Bearer {p.token}").json()
-    except ValueError:
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "account api returned non-JSON") from None
-    for d in devices:
-        out.append({"os": d.get("os"), "os_version": d.get("osVersion"), "device": d.get("device"),
-                    "mobile": bool(d.get("mobile")), "current": bool(d.get("current")), "last_access": d.get("lastAccess"),
-                    "sessions": [{"id": x.get("id"), "browser": x.get("browser"), "ip": x.get("ipAddress"),
-                                  "started": x.get("started"), "last_access": x.get("lastAccess"), "expires": x.get("expires"),
-                                  "current": bool(x.get("current")),
-                                  "apps": [c.get("clientName") or c.get("clientId") for c in x.get("clients", [])]}
-                                 for x in d.get("sessions", [])]})
+    for d in session.devices(p.sub, request.cookies.get(session.SID_COOKIE)):
+        os_, browser = _ua(d.get("ua") or "")
+        out.append({"os": os_, "os_version": None, "device": None, "mobile": any(m in (d.get("ua") or "")
+                    for m in ("Mobile", "Android", "iPhone")), "current": d["current"], "last_access": d.get("seen"),
+                    "sessions": [{"id": d["id"], "browser": browser, "ip": d.get("ip"), "started": d.get("created"),
+                                  "last_access": d.get("seen"), "expires": d.get("expires"), "current": d["current"],
+                                  "apps": []}]})
     return out
 
 
 @router.delete("/me/sessions/{sid}", status_code=204)
-def end_session(sid: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{8,64}$")], p: Principal = Depends(principal)):
-    _account("DELETE", f"/sessions/{sid}", f"Bearer {p.token}")
-    from .session import end_kc_session
-    end_kc_session(sid)  # our cookie sessions bound to that Keycloak session end now, not at the next refresh
+def end_session(sid: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")], p: Principal = Depends(principal)):
+    from . import session
+    if not session.end(p.sub, sid):  # unknown, or not the caller's own session
+        raise UdcpError("VAL.NOT_FOUND", "session")
+
+
+@router.delete("/me/sessions", status_code=204)
+def end_all_sessions(p: Principal = Depends(principal)):
+    """Sign out everywhere, this device included."""
+    from . import session
+    session.end_all(p.sub)
 
 
 @router.delete("/me", status_code=204)
 def leave_all(request: Request, p: Principal = Depends(principal)):
-    """Account deletion, our half: drop every membership. The identity itself is deleted at Keycloak by the user
-    (kc_action=delete_account), so the API still holds no admin credential. A sole owner of a live workspace must
-    delete it or hand it over first, so no workspace is left without an owner."""
+    """Account deletion, our half (ADR-0015 §3): drop every membership and every session. The Google account is the
+    user's own. A sole owner of a live workspace must delete it or hand it over first, so no workspace is left
+    without an owner."""
     ms = memberships_of(p.sub)
     for m in ms:
         if m["role"] == "owner" and m["state"] == "ACTIVE":
@@ -89,10 +85,29 @@ def leave_all(request: Request, p: Principal = Depends(principal)):
             s.execute(text("delete from platform.conversations where user_sub = :s"), {"s": p.sub})
             s.execute(text("delete from platform.memberships where user_sub = :s"), {"s": p.sub})
             record(s, m["tenant_id"], p.sub, "member.account_deleted", "member", p.sub, None, request.state.trace_id)
+    from . import session
+    session.end_all(p.sub)
+
+
+def signup_allowed(email: str | None, hd: str | None = None) -> bool:
+    """UDCP_SIGNUP=open (default) lets anyone make a workspace. Any other value (invite; a typo fails closed) allows
+    only UDCP_SIGNUP_ALLOW: comma-separated emails or domains (example.com or @example.com). The email is verified.
+    A domain entry counts only when the id token's `hd` claim names that domain (review H3): a verified address at a
+    non-Workspace domain does not prove the domain still owns it."""
+    if os.environ.get("UDCP_SIGNUP", "open") == "open":
+        return True
+    email = (email or "").strip().lower()
+    for entry in filter(None, (e.strip().lower() for e in os.environ.get("UDCP_SIGNUP_ALLOW", "").split(","))):
+        dom = entry.lstrip("@")
+        if email and (email == entry or (email.endswith("@" + dom) and (hd or "").lower() == dom)):
+            return True
+    return False
 
 
 @router.post("/tenants", status_code=201)
 def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(principal)):
+    if not signup_allowed(p.email, p.hd):
+        raise UdcpError("TENANT.SIGNUP_CLOSED", "invite-only sign-up: email not on UDCP_SIGNUP_ALLOW")
     with engine.begin() as c:  # duplicate slug -> 23505 -> CONFLICT.ALREADY_EXISTS (main.on_db_error)
         # one creation per person at a time, so parallel requests cannot all pass the count below
         c.execute(text("select pg_advisory_xact_lock(hashtextextended(:s, 0))"), {"s": "tenant_create:" + p.sub})

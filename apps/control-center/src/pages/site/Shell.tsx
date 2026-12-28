@@ -3,7 +3,7 @@ import { BrandMark, Icon, Wordmark, type IconName } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
 import { btn, Chip } from '../../lib/ui'
 import { LINKS, PRODUCTS, type Service } from './data'
-import { BIZ, BIZ_DRAFT } from './Legal'
+import { CONTACT_HREF, OPERATOR, OPERATOR_DRAFT, STATUS_HREF } from '../../lib/operator'
 
 export type SiteProps = { signedIn: boolean; onStart: () => void; onLogin: () => void }
 
@@ -161,9 +161,10 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
           <Link to="/terms" className="hover:text-ink">이용약관</Link>
           <Link to="/privacy" className="font-semibold text-body hover:text-ink">개인정보처리방침</Link>
           <Link to="/refund" className="hover:text-ink">환불 정책</Link>
-          <Link to="/status" className="hover:text-ink">서비스 상태</Link>
+          <Link to={STATUS_HREF} className="hover:text-ink">서비스 상태</Link>
+          <a href={CONTACT_HREF} className="hover:text-ink">문의</a>
         </nav>
-        <p className="break-words">{BIZ_DRAFT ? '사업자 정보는 준비 중이에요.' : `${BIZ.name} · 대표 ${BIZ.ceo} · 사업자등록번호 ${BIZ.reg} · 통신판매업 ${BIZ.mailOrder} · ${BIZ.address} · ${BIZ.email}`}</p>
+        <p className="break-words">{OPERATOR_DRAFT ? '운영자 정보는 준비 중이에요.' : `운영자 ${OPERATOR.name} · 문의 ${OPERATOR.email} · 현재 무료 베타(유료 결제 없음)`}</p>
       </div>
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-6 py-6 text-[13px] text-sub">
         <span>© 2026 Nexus</span>

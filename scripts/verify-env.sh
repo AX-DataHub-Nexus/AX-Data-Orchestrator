@@ -35,18 +35,7 @@ except c.exceptions.BucketAlreadyOwnedByYou: pass
 c.put_object(Bucket='$S3_BUCKET_RAW',Key='_probe',Body=b'ok'); assert c.get_object(Bucket='$S3_BUCKET_RAW',Key='_probe')['Body'].read()==b'ok'; c.delete_object(Bucket='$S3_BUCKET_RAW',Key='_probe')\""
 deny  "s3: wrong secret rejected" "s3 '$S3_ACCESS_KEY' wrong 'c.list_buckets()'"
 
-KC="http://127.0.0.1:$KEYCLOAK_PORT"
-check "keycloak: realm udcp issuer"      "curl -fsS $KC/realms/udcp/.well-known/openid-configuration | grep -q '\"issuer\":\"$KC/realms/udcp\"'"
-check "keycloak: signing keys published" "curl -fsS $KC/realms/udcp/protocol/openid-connect/certs | grep -q RS256"
-deny  "keycloak: password grant off for console client" "curl -fsS -d grant_type=password -d client_id=udcp-console -d username=x -d password=x $KC/realms/udcp/protocol/openid-connect/token"
-deny  "keycloak: browser client udcp-console disabled (BFF)" "curl -fsS '$KC/realms/udcp/protocol/openid-connect/auth?client_id=udcp-console&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A5173%2Fcallback' | grep -q kc-form-login"
-AUTHZ="$KC/realms/udcp/protocol/openid-connect/auth?client_id=udcp-bff&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A5173%2Fapi%2Fv1%2Fauth%2Fcallback&code_challenge=verifyverifyverifyverifyverifyverifyverify12&code_challenge_method=S256"
-# Login policy (scripts/keycloak-sync.py): password form only in development without Google credentials.
-if [ "$APP_ENV" = development ] && [ -z "${GOOGLE_CLIENT_ID:-}" -o -z "${GOOGLE_CLIENT_SECRET:-}" ]; then
-  check "keycloak: dev password login shown (development, no Google)" "curl -fsS '$AUTHZ' | grep -q kc-form-login"
-else
-  deny  "keycloak: no password form (Google only)" "curl -fsS '$AUTHZ' | grep -q kc-form-login"
-fi
+# Identity: the API does Google OIDC itself (ADR-0015 §3); its checks run in pytest (tests/test_session.py).
 check "mailpit: UI up (dev SMTP sink)"   "curl -fsS http://127.0.0.1:$MAILPIT_PORT/api/v1/info"
 
 if $C ps --services --status running | grep -q grafana; then
@@ -59,4 +48,7 @@ if $C ps --services --status running | grep -q grafana; then
   sleep 8  # collector batch + loki ingest
   check "loki: probe log arrived via otel" "curl -fsS -G http://127.0.0.1:$LOKI_PORT/loki/api/v1/query_range --data-urlencode 'query={service_name=\"udcp-verify\"}' --data-urlencode 'since=10m' | grep -q 'verify-env probe'"
 fi
+
+# C1: on a GCE VM a container must not reach the metadata server; elsewhere the script prints SKIPPED
+infrastructure/gcp/vm/check-metadata.sh || fail=1
 exit $fail

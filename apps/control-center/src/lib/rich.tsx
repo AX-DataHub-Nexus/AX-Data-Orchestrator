@@ -40,8 +40,9 @@ export function parseBlocks(text: string): Block[] {
   return out
 }
 
+// A bare URL stops at the first non-ASCII character, so 'https://x.kr에서' links only 'https://x.kr' (the Korean particle stays text).
 export type Span = { k: 'text' | 'b' | 'i' | 'code'; text: string } | { k: 'a'; text: string; href: string }
-const INLINE = /\*\*([^*\n]+?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|(https:\/\/[^\s<>()[\]]+)|(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?!\*)|(?<!\w)_([^_\s](?:[^_\n]*[^_\s])?)_(?!\w)/g
+const INLINE = /\*\*([^*\n]+?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|(https:\/\/[^\s<>()[\]\u0080-\uffff]+)|(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?!\*)|(?<!\w)_([^_\s](?:[^_\n]*[^_\s])?)_(?!\w)/g
 
 export function parseInline(s: string): Span[] {
   const out: Span[] = []

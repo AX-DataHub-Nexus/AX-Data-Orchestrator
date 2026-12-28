@@ -7,7 +7,6 @@ State changes go through state_machine.transition() (hard rule 4).
 import base64
 import json
 import re
-import socket
 import ssl
 import time
 import uuid
@@ -15,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
-import httpx
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -400,9 +398,12 @@ def delete(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
 TEST_LIMIT, TEST_WINDOW = 10, 60  # per workspace across all API processes (udcp.ratelimit, Valkey)
 
 
-def _take_test_slot(tenant_id) -> None:
+def _take_test_slot(tenant_id, sub: str | None = None) -> None:
     if not ratelimit.take(tenant_id, "test", TEST_LIMIT, TEST_WINDOW):
         raise UdcpError("RATE.TEST_LIMITED", f"{TEST_LIMIT} tests per {TEST_WINDOW}s per workspace")
+    # per person too: more workspaces must not mean more outbound tests (free egress, review M-3)
+    if sub and not ratelimit.take(f"person:{sub}", "test", TEST_LIMIT, TEST_WINDOW):
+        raise UdcpError("RATE.TEST_LIMITED", f"{TEST_LIMIT} tests per {TEST_WINDOW}s per person")
 
 KST = timezone(timedelta(hours=9))
 
@@ -502,19 +503,8 @@ _STATE_CODE = {"AUTH_FAILED": "AUTH.INVALID_CREDENTIALS", "PERMISSION_DENIED": "
 def classify(preset: dict, status: int | None, body: bytes, exc: Exception | None) -> tuple[str, str | None]:
     """(connection state, error code). The 7 test outcomes: CONNECTED, AUTH_FAILED, PERMISSION_DENIED,
     RATE_LIMITED, TIMEOUT, CONNECTION_FAILED (+ DEGRADED, set by monitoring, never by a single test)."""
-    if isinstance(exc, egress.Blocked):
-        return "CONNECTION_FAILED", "NET.EGRESS_BLOCKED"
-    if isinstance(exc, socket.gaierror):
-        return "CONNECTION_FAILED", "NET.DNS_FAILED"
-    if isinstance(exc, httpx.ConnectTimeout):
-        return "TIMEOUT", "TIMEOUT.CONNECT"
-    if isinstance(exc, httpx.TimeoutException):
-        return "TIMEOUT", "TIMEOUT.READ"
-    if isinstance(exc, httpx.ConnectError):
-        return "CONNECTION_FAILED", "NET.TLS_FAILED" if "SSL" in str(exc) or "certificate" in str(exc) \
-            else "NET.CONNECT_REFUSED"
     if exc is not None:
-        return "CONNECTION_FAILED", "NET.RESET"
+        return egress.classify_exc(exc)
     if status == 401:
         return "AUTH_FAILED", "AUTH.INVALID_CREDENTIALS"
     if status == 403:
@@ -581,7 +571,7 @@ def unsealed(ctx: TenantCtx, cid: uuid.UUID, trace: str | None):
 @router.post("/connections/{cid}/test")
 def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, EDITORS)
-    _take_test_slot(ctx.tenant_id)
+    _take_test_slot(ctx.tenant_id, ctx.principal.sub)
     conn, secret, tested_version = unsealed(ctx, cid, request.state.trace_id)
     # The outbound call runs outside any DB transaction so a slow provider never holds a lock.
     preset = PRESETS[conn["preset"]]

@@ -2,14 +2,20 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type AuditPage, type Connection, type DatasetSummary, type Invitation, type Member } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { ACTION_KO, ago } from '../lib/labels'
-import { navigate } from '../lib/nav'
-import { Card, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { appUrl, navigate } from '../lib/nav'
+import { btn, Card, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
 
 type Data = { members: Member[]; conns: Connection[]; sets: DatasetSummary[]; invites: Invitation[] | null; audit: AuditPage | null }
 
-export function Overview({ tenant, name, manager }: { tenant: string; name: string; manager: boolean }) {
+// "1분 데모": a key-free World Bank connection (sources.py world_bank, auth none) and one sample dataset, via the same calls
+// as AddDialog and NewHttpDataset. Path and records_path copy the preset's first sample.
+const DEMO = { preset: 'world_bank', name: '세계은행 지표 (데모)', dataset: '한·미·일 GDP (데모)',
+  path: '/country/KR;US;JP/indicator/NY.GDP.MKTP.CD?format=json&date=2000:2025&per_page=1000', records_path: '1' }
+
+export function Overview({ tenant, name, manager, canEdit }: { tenant: string; name: string; manager: boolean; canEdit: boolean }) {
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState<unknown>(null)
+  const [demoBusy, setDemoBusy] = useState(false)
   const load = useCallback(() => {
     setError(null)
     Promise.all([
@@ -21,6 +27,15 @@ export function Overview({ tenant, name, manager }: { tenant: string; name: stri
     ]).then(([members, conns, sets, invites, audit]) => setData({ members, conns, sets, invites, audit }), setError)
   }, [tenant, manager])
   useEffect(load, [load])
+  const demo = async () => {
+    setDemoBusy(true); setError(null)
+    try {
+      const c = await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: DEMO.preset, name: DEMO.name, auth_type: 'none', config: {} }) })
+      await api(`/connections/${c.id}/test`, { tenant, method: 'POST' })
+      const d = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({ connection_id: c.id, name: DEMO.dataset, path: DEMO.path, records_path: DEMO.records_path }) })
+      navigate(`/app/data?dataset=${d.id}`)
+    } catch (err) { setError(err); setDemoBusy(false); load() }
+  }
 
   const connected = data?.conns.filter((c) => c.state === 'CONNECTED').length
   const stats = [
@@ -49,6 +64,15 @@ export function Overview({ tenant, name, manager }: { tenant: string; name: stri
         ))}
       </div>
 
+      {canEdit && data && data.conns.length === 0 && (
+        <Card title="1분 데모">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 text-[15px] text-body">키 없이 쓰는 세계은행 공개 API를 연결하고, 한·미·일 GDP 데이터셋을 바로 만들어 볼 수 있어요. 나중에 언제든 지울 수 있어요.</p>
+            <button className={btn()} disabled={demoBusy} onClick={() => void demo()}>{demoBusy ? '만드는 중…' : '데모 데이터 만들기'}</button>
+          </div>
+        </Card>
+      )}
+
       <Card title="시작하기">
         <ol className="-mx-2 divide-y divide-grey-100">
           {steps.map((s, i) => {
@@ -74,7 +98,7 @@ export function Overview({ tenant, name, manager }: { tenant: string; name: stri
 
       {manager && (
         <Card title="최근 활동" action={
-          <a href="/app/audit" onClick={go('/app/audit')} className="inline-flex h-9 items-center rounded-lg px-2 text-[14px] font-semibold text-primary-text hover:bg-primary-weak">전체 보기</a>}>
+          <a href={appUrl('/app/audit')} onClick={go('/app/audit')} className="inline-flex h-9 items-center rounded-lg px-2 text-[14px] font-semibold text-primary-text hover:bg-primary-weak">전체 보기</a>}>
           {!data ? <Skeleton className="h-10" count={3} /> : !data.audit?.events.length ? <Empty icon="log" title="아직 기록이 없어요" body="연결이나 초대를 하면 여기에 남아요." /> : (
             <ul className="divide-y divide-grey-100">
               {data.audit.events.map((e) => (

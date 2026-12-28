@@ -22,6 +22,7 @@ from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, TraceFlags
 
+from . import freetier  # exporters' bytes count against the free egress (ADR-0015 §8)
 from .redact import install as install_redaction, redact
 
 URL_KEYS = {"url.full", "http.url", "http.target", "url.query", "url.path"}
@@ -77,10 +78,10 @@ def setup(service: str, app=None, engine=None) -> bool:
     install_redaction()  # log records leave the process from here on: never without it (the worker had none)
     resource = Resource.create({"service.name": service})
     provider = TracerProvider(resource=resource)
-    provider.add_span_processor(BatchSpanProcessor(RedactingExporter(OTLPSpanExporter(endpoint=url + "/v1/traces"))))
+    provider.add_span_processor(BatchSpanProcessor(RedactingExporter(OTLPSpanExporter(endpoint=url + "/v1/traces", session=freetier.metered_session()))))
     trace.set_tracer_provider(provider)
     logs = LoggerProvider(resource=resource)
-    logs.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter(endpoint=url + "/v1/logs")))
+    logs.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter(endpoint=url + "/v1/logs", session=freetier.metered_session())))
     logging.getLogger().addHandler(LoggingHandler(logging.INFO, logs))
 
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor

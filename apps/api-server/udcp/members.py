@@ -6,6 +6,7 @@ Rules (owner > admin > editor > viewer):
 - anyone: leave (remove themselves), except the last owner.
 """
 import hashlib
+import json
 import secrets
 import uuid
 from typing import Literal
@@ -42,6 +43,15 @@ class AcceptIn(BaseModel):
 
 def _token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
+
+
+def _notify(s, tid, event: str, to: str | None, trace_id: str | None, **extra) -> None:
+    """Queue a mail for notify.relay in the same transaction: sent after the commit, best-effort, so a mail failure
+    never undoes the change."""
+    if to:
+        s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload, trace_id)
+            values (:t, 'member', :t, :e, cast(:p as jsonb), :tr)"""),
+                  {"t": tid, "e": "udcp." + event, "tr": trace_id, "p": json.dumps({"event": event, "notify": to, **extra})})
 
 
 @router.get("/members")
@@ -113,6 +123,9 @@ def accept_invitation(body: AcceptIn, request: Request, p: Principal = Depends(p
     with tenant_session(tid) as s:
         record(s, tid, p.sub, "member.joined", "member", p.sub, {"role": role, "email": p.email.lower()},
                request.state.trace_id)
+        inviter = s.execute(text("""select m.email from platform.invitations i join platform.memberships m
+            on m.user_sub = i.invited_by where i.token_hash = :h"""), {"h": _token_hash(body.token)}).scalar()
+        _notify(s, tid, "member.joined", inviter, request.state.trace_id, who=p.email.lower(), role=role)
     return {"tenant_id": tid, "role": role}
 
 
@@ -147,6 +160,8 @@ def remove_member(sub: str, request: Request, ctx: TenantCtx = Depends(tenant)):
                 raise UdcpError("PERM.DENIED", f"{ctx.role} cannot remove {current}")
         # their agent conversations can quote workspace data: they leave with the member (0019)
         s.execute(text("delete from platform.conversations where user_sub = :s"), {"s": sub})
-        s.execute(text("delete from platform.memberships where user_sub = :s"), {"s": sub})
+        email = s.execute(text("delete from platform.memberships where user_sub = :s returning email"), {"s": sub}).scalar()
         record(s, ctx.tenant_id, ctx.principal.sub, "member.left" if leaving else "member.removed", "member", sub,
                {"role": current}, request.state.trace_id)
+        if not leaving:
+            _notify(s, ctx.tenant_id, "member.removed", email, request.state.trace_id)

@@ -7,6 +7,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
+import redis
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .config import APP_ENV, EGRESS_IPS
-from . import metrics, ratelimit, storage, tracing
+from . import freetier, metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
 from .redact import install as install_redaction
@@ -34,7 +35,7 @@ from .pipelines import router as pipelines_router
 from .apitokens import router as apitokens_router
 from .webhooks import router as webhooks_router
 from .tenants import router as tenants_router
-from .session import dev_router as dev_session_router, router as session_router
+from .session import check_environment as check_identity, dev_router as dev_session_router, router as session_router
 
 install_redaction()
 log = logging.getLogger("udcp")
@@ -43,6 +44,7 @@ log = logging.getLogger("udcp")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     check_environment()  # fail at boot, not at the first secret write
+    check_identity()  # ADR-0015 review H4: no dev identity values outside development
     metrics.start("udcp-api", metrics.api)
     yield
 
@@ -68,10 +70,11 @@ async def trace_id(request: Request, call_next):
 
 
 tracing.setup("udcp-api", app, engine)  # after the middleware above, so the request span wraps it
+app.add_middleware(freetier.EgressMeter)  # outermost: counts every response, 503 at the free egress cap (ADR-0015 §8)
 
 
 def problem(request: Request, err: UdcpError) -> JSONResponse:
-    # shortcut: technical detail shown in development only; gate on audit:read once auth (Keycloak) lands.
+    # shortcut: technical detail shown in development only; gate on audit:read for operators later.
     body = err.to_problem(request.state.trace_id, show_detail=APP_ENV == "development")
     # X-Trace-Id set here too: the catch-all 500 handler runs outside the http middleware.
     return JSONResponse(body, status_code=body["status"], media_type="application/problem+json",
@@ -114,6 +117,13 @@ DB_CODES = {
 }
 
 
+@app.exception_handler(redis.RedisError)
+async def on_store_error(request: Request, err: redis.RedisError):
+    # Valkey holds sessions and login state (session.py): a store failure fails closed with a known code, not a 500
+    log.warning("session store error %s trace_id=%s", type(err).__name__, request.state.trace_id)
+    return problem(request, UdcpError("AUTH.PROVIDER_UNAVAILABLE"))
+
+
 @app.exception_handler(Exception)
 async def on_unexpected(request: Request, err: Exception):
     log.exception("unhandled error trace_id=%s", request.state.trace_id)
@@ -121,7 +131,7 @@ async def on_unexpected(request: Request, err: Exception):
 
 
 app.include_router(session_router)
-if APP_ENV == "development" and not os.environ.get("GOOGLE_CLIENT_ID"):  # same rule as scripts/keycloak-sync.py
+if APP_ENV == "development" and not os.environ.get("GOOGLE_CLIENT_ID"):  # dev sign-in only while Google is not set
     app.include_router(dev_session_router)
 app.include_router(tenants_router)
 app.include_router(members_router)

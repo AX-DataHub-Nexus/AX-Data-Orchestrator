@@ -13,11 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 ES_PORT = int(os.environ.get("ES_FIXTURE_PORT", "19200"))
 ES_PASSWORD = os.environ.get("ES_FIXTURE_PASSWORD")
 

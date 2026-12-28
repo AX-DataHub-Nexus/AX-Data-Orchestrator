@@ -1,0 +1,37 @@
+#!/bin/sh
+# PITR rehearsal (backup.py restore-check): newest WAL-G base backup + archived WAL -> a throwaway Postgres on a socket
+# only, recovered to a point in time taken just now on the live server; prints the restored migration version.
+# The copy lives outside the data volume and is removed on exit. Run as root inside the postgres container.
+set -eu
+[ -n "${WALG_S3_PREFIX:-}" ] || { echo "SKIPPED"; exit 0; }
+D=/var/lib/postgresql/pitr_check P=5499
+cleanup() {
+  gosu postgres pg_ctl -D "$D" -m immediate -w stop >/dev/null 2>&1 || true
+  for _ in 1 2 3; do rm -r -f "$D" 2>/dev/null && return 0; sleep 1; done  # a dying server may still be writing
+  echo "walg-pitr-check: could not remove $D" >&2
+}
+trap cleanup EXIT
+live() { psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"; }
+target=$(live "select now()")  # the point to recover to
+live "select txid_current()" >/dev/null  # a commit after it: recovery only knows it passed the target by such a record
+seg=$(live "select pg_walfile_name(pg_switch_wal())")  # close that segment, then wait until it is archived
+i=0; until [ "$(live "select coalesce(last_archived_wal >= '$seg', false) from pg_stat_archiver")" = t ]; do
+  i=$((i + 1)); [ $i -lt 120 ] || { echo "FAILED WAL $seg not archived in 2 minutes"; exit 1; }; sleep 1
+done
+cleanup
+wal-g backup-fetch "$D" LATEST >/dev/null 2>&1 || { echo "FAILED no base backup (run make backup first)"; exit 1; }
+touch "$D/recovery.signal"; chown -R postgres:postgres "$D"; chmod 700 "$D"
+log=/tmp/pitr_check.log
+fail() { echo "FAILED $1: $(grep -E 'FATAL|PANIC' "$log" | tail -1)"; exit 1; }
+# Tiny on purpose: it shares the live container's 160m limit (compose.prod.yaml). hot_standby=off lifts the rule that
+# max_connections etc. match the primary; the readiness loop below simply waits until promotion lets it connect.
+gosu postgres pg_ctl -D "$D" -w -t 600 -l "$log" -o "-p $P -c listen_addresses= -c unix_socket_directories=/tmp \
+  -c archive_mode=off -c shared_buffers=16MB -c max_connections=5 -c hot_standby=off -c autovacuum=off \
+  -c work_mem=1MB -c maintenance_work_mem=8MB -c restore_command='wal-g wal-fetch %f %p' \
+  -c recovery_target_time='$target' -c recovery_target_action=promote" start >/dev/null || fail "recovery"
+q() { psql -X -At -h /tmp -p $P -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"; }
+i=0; until [ "$(q "select pg_is_in_recovery()" 2>/dev/null)" = f ]; do
+  gosu postgres pg_ctl -D "$D" status >/dev/null 2>&1 || fail "recovery"
+  i=$((i + 1)); [ $i -lt 600 ] || fail "recovery did not finish in 10 minutes"; sleep 1
+done
+echo "PASS recovered to $target, migration $(q "select version_num from platform.alembic_version" 2>/dev/null || echo none)"

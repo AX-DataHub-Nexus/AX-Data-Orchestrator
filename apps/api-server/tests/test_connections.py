@@ -1,4 +1,4 @@
-"""Integration Hub end to end: real Keycloak tokens, real Postgres, a real local HTTP server for provider
+"""Integration Hub end to end: real BFF sessions, real Postgres, a real local HTTP server for provider
 responses, and (when the network allows) real provider endpoints with a deliberately invalid key."""
 import json
 import logging
@@ -12,13 +12,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-import kc
+import idp
 from test_members import h, join, workspace
 from udcp import egress
 from udcp.main import app
 from udcp.provisioning import system_engine
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
 GOOD = "good-key-" + "x" * 30
 seen: list[dict] = []
@@ -90,7 +90,7 @@ def user():
     made = []
 
     def make():
-        u = kc.User()
+        u = idp.User()
         made.append(u)
         return u
     yield make

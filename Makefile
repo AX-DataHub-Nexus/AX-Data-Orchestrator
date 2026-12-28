@@ -1,6 +1,6 @@
 COMPOSE = docker compose -f infrastructure/docker/compose.yaml --env-file .env
 
-.PHONY: e2e env up ai-eval fixtures up-obs down ps logs verify db-roles keycloak-sync migrate api worker test types ui test-clean dev-credits rewrap backup restore-check prod-config ci
+.PHONY: e2e env up ai-eval fixtures up-obs down ps logs verify verify-prod db-roles keycloak-sync migrate api worker test types ui test-clean dev-credits rewrap backup restore-check prod-config ci
 
 env:            ## generate local .env + S3 credentials (dev only)
 	scripts/bootstrap-env.sh
@@ -29,6 +29,9 @@ logs:
 verify:         ## real connectivity checks against the running stack
 	scripts/verify-env.sh
 
+verify-prod:    ## on the production VM: a running container cannot reach GCE metadata, DNS works (review C1); SKIPPED off GCP
+	infrastructure/gcp/vm/check-metadata.sh $(or $(CONTAINER),udcp-api-1)
+
 db-roles:       ## apply/refresh the DB role model on an existing DB (idempotent, local admin only)
 	set -a && . ./.env && set +a && $(COMPOSE) exec -T -e PG_APP_PASSWORD -e PG_READER_PASSWORD -e PG_MIGRATOR_PASSWORD -e PG_SYSTEM_PASSWORD -e KEYCLOAK_DB_PASSWORD \
 	  postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -f /docker-entrypoint-initdb.d/roles.psql'
@@ -50,10 +53,12 @@ worker:         ## background worker as udcp_system: job dispatch, lease reaper,
 test:           ## api-server tests against the real local Postgres (needs make up + make migrate); cleans up after
 	$(API) pytest -q; status=$$?; $(MAKE) --no-print-directory -C $(CURDIR) test-clean; exit $$status
 
-prod-config:    ## validate the production compose overlay (no deploy; see docs/operations/deploy.md)
-	UDCP_PUBLIC_HOST=nexus.example.com $(COMPOSE) -f infrastructure/docker/compose.prod.yaml --profile core --profile observability --profile prod config --quiet && echo "prod-config: OK"
+prod-config:    ## validate the standalone production compose; prod-only names get placeholders (no deploy; docs/operations/deploy.md)
+	env UDCP_PUBLIC_HOST=ax-cdp-product.203.0.113.7.sslip.io ACME_EMAIL=ops@example.com R2_ENDPOINT=https://example.r2.cloudflarestorage.com \
+	  GOOGLE_CLIENT_ID=placeholder GOOGLE_CLIENT_SECRET=placeholder GRAFANA_OTLP_ENDPOINT=https://example.invalid/otlp GRAFANA_OTLP_AUTH=placeholder \
+	  docker compose -f infrastructure/docker/compose.prod.yaml --env-file .env --profile freellmapi config --quiet && echo "prod-config: OK"
 
-backup:         ## encrypted pg_dump (platform + keycloak) to S3, keep 14 (ADR-0012 §4; run daily from cron)
+backup:         ## encrypted pg_dump (platform) to S3, keep 14 (ADR-0012 §4; run daily from cron)
 	$(API) env COMPOSE="$(COMPOSE)" PYTHONPATH=. python ../../scripts/backup.py backup
 
 restore-check:  ## restore rehearsal: newest backup -> scratch DB -> compare with live -> drop (monthly)
@@ -75,7 +80,7 @@ test-clean:     ## delete workspaces created by tests (development DB only)
 
 ci:             ## everything CI checks, against the running local stack (make up first)
 	cd apps/api-server && uv run ruff check udcp tests && uv run lint-imports
-	$(MAKE) --no-print-directory migrate keycloak-sync verify test
+	$(MAKE) --no-print-directory migrate verify test
 	cd apps/control-center && npm run build && npx oxlint
 
 types:          ## OpenAPI -> packages/types/api.ts (no server needed)

@@ -1,38 +1,51 @@
-# Production overlay (ADR-0012 §3): one VM, docker compose, Caddy in front. Use with the base file:
-#   docker compose -f infrastructure/docker/compose.yaml -f infrastructure/docker/compose.prod.yaml --env-file .env \
-#     --profile core --profile observability --profile prod up -d --build
-# Only Caddy publishes ports (80/443). Everything else listens on the compose network or 127.0.0.1 (reached over SSH).
-# Steps, first-run order and unseal: docs/operations/deploy.md. Deploying needs the user's approval (AGENTS.md rule 3).
+# Production on one Google Cloud e2-micro (1 GB, x86, us-west1), ADR-0015 §1·§2·§5 and its security review (C1, H5–H7, M1).
+# Standalone file (not an overlay on compose.yaml): no Keycloak, OpenBao, local S3 or observability stack.
+#   docker compose -f infrastructure/docker/compose.prod.yaml --env-file .env up -d --build
+#   docker compose -f infrastructure/docker/compose.prod.yaml --env-file .env --profile freellmapi up -d   # optional router
+# Files: Cloudflare R2, bucket cdp-product-001 (app token) and cdp-product-002 (backup token, held by postgres/WAL-G and the
+# host's `make backup` only). Metrics: otel-agent -> Grafana Cloud. Logs: journald on the VM (deploy.md §1).
+# Memory limits follow ADR-0015 "P0 측정 결과" (local cgroup run, not a real e2-micro): containers 976 MiB in total, so the
+# VM needs zram + a swap file (infrastructure/gcp/vm/bootstrap.sh). Untested on a real VM.
+# Only Caddy publishes ports (80/443). Deploying needs the user's approval (AGENTS.md rule 3). Steps: docs/operations/deploy.md.
+name: udcp
+
+x-harden: &harden  # review M1. No docker socket anywhere; the docker group on the host is root-equivalent
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 x-app: &app
+  <<: *harden
   build: {context: ../.., dockerfile: apps/api-server/Dockerfile}
   image: udcp-api:${UDCP_VERSION:-local}
-  restart: unless-stopped
-  profiles: [prod]
+  read_only: true
+  tmpfs: ["/tmp:size=16m"]  # tmpfs pages count against the memory limit: keep it small (dbprobe's CA file only)
+  ulimits: {core: 0}  # no core dumps: the KEK sits in process memory (review C1.5)
   # No env_file: each process gets only the secrets it uses. The API never sees the system, migrator or admin DB
-  # passwords, BACKUP_KEY or the Grafana/Keycloak admin passwords (AGENTS.md: udcp_system never in the API process).
+  # passwords, BACKUP_KEY or any backup token (AGENTS.md: udcp_system never in the API process; review H6).
   environment: &app-env
     APP_ENV: production
     PG_HOST: postgres
     PG_PORT: "5432"
-    PG_DATABASE: ${PG_DATABASE}
-    PG_APP_PASSWORD: ${PG_APP_PASSWORD}
+    PG_DATABASE: ${PG_DATABASE:?}
+    PG_APP_PASSWORD: ${PG_APP_PASSWORD:?}
     VALKEY_HOST: valkey
     VALKEY_PORT: "6379"
-    VALKEY_PASSWORD: ${VALKEY_PASSWORD}
-    S3_ENDPOINT: http://s3:8333
-    S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-    S3_SECRET_KEY: ${S3_SECRET_KEY}
-    S3_BUCKET_RAW: ${S3_BUCKET_RAW}
-    CONSOLE_URL: https://${UDCP_PUBLIC_HOST}
-    OIDC_ISSUER: https://auth.${UDCP_PUBLIC_HOST}/realms/udcp
-    UDCP_TRANSIT_ADDR: http://openbao:8200
-    UDCP_TRANSIT_TOKEN: ${UDCP_TRANSIT_TOKEN}
-    UDCP_TRANSIT_KEY: ${UDCP_TRANSIT_KEY:-udcp-kek}
-    UDCP_OTLP_URL: http://otel-collector:4318
+    VALKEY_PASSWORD: ${VALKEY_PASSWORD:?}
+    # R2 app bucket, app token (Object Read & Write on cdp-product-001 only). Never the backup token.
+    S3_ENDPOINT: ${R2_ENDPOINT:?}  # https://<account id>.r2.cloudflarestorage.com
+    S3_REGION: auto
+    S3_BUCKET_RAW: ${S3_BUCKET_RAW:-cdp-product-001}
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+    S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+    CONSOLE_URL: https://${UDCP_PUBLIC_HOST:?}
+    # KEK keyring: the host's udcp-secrets.service writes it from Secret Manager to tmpfs (0400, uid 10001); the
+    # containers never reach the metadata server (bootstrap.sh DOCKER-USER rule, review C1). udcp/vault.py reads it.
+    UDCP_KEK_FILE: /run/udcp/kek
+    UDCP_OTLP_URL: http://otel-agent:4318  # metrics push every 300 s in production (udcp/metrics.py)
     GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     UDCP_AI_FREE_MODEL: ${UDCP_AI_FREE_MODEL:-gemini:gemini-3.5-flash-lite}
-    UDCP_AI_FREELLMAPI_URL: ${UDCP_AI_FREELLMAPI_URL:-}
+    UDCP_AI_FREELLMAPI_URL: ${UDCP_AI_FREELLMAPI_URL:-}  # http://freellmapi:3001/v1 only with --profile freellmapi (deploy.md §9)
     FREELLMAPI_API_KEY: ${FREELLMAPI_API_KEY:-}
     SMTP_HOST: ${SMTP_HOST:-}
     SMTP_PORT: ${SMTP_PORT:-587}
@@ -41,95 +54,178 @@ x-app: &app
     SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     MAIL_FROM: ${MAIL_FROM:-}
     EGRESS_IPS: ${EGRESS_IPS:-}
+    UDCP_FREE_TIER_GUARD: "on"  # hard stops at the free plans (udcp/freetier.py, ADR-0015 §8); never off in production
+  volumes:
+    - {type: bind, source: /run/udcp/kek, target: /run/udcp/kek, read_only: true, bind: {create_host_path: false}}
   depends_on:
     postgres: {condition: service_healthy}
     valkey: {condition: service_healthy}
-  deploy: {resources: {limits: {memory: 1g}}}
 
 services:
   api:
     <<: *app
     environment:
       <<: *app-env
-      KEYCLOAK_BFF_CLIENT_SECRET: ${KEYCLOAK_BFF_CLIENT_SECRET}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      # Google OIDC (ADR-0015 §3); the API refuses to start without them (review H4)
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?}
+      # session sealing secret (review H2): host tmpfs like the KEK, api only
+      UDCP_SESSION_SECRET_FILE: /run/udcp/session_secret
       TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:-}
       TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:-}
+      UDCP_BILLING: ${UDCP_BILLING:-off}  # on only with a Toss merchant contract; also widen the CSP (Caddyfile)
+      UDCP_SIGNUP: ${UDCP_SIGNUP:-invite}  # free period: only UDCP_SIGNUP_ALLOW may create a workspace (review H1)
+      UDCP_SIGNUP_ALLOW: ${UDCP_SIGNUP_ALLOW:-}
+      WEB_CONCURRENCY: "1"  # one uvicorn process (ADR-0015 §1)
       FORWARDED_ALLOW_IPS: 172.30.0.2  # uvicorn trusts X-Forwarded-For from Caddy only, not from other containers
+    volumes:
+      - {type: bind, source: /run/udcp/kek, target: /run/udcp/kek, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /run/udcp/session_secret, target: /run/udcp/session_secret, read_only: true, bind: {create_host_path: false}}
     networks:
       default: {}
+      backend: {}
       edge: {ipv4_address: 172.30.0.3}  # Caddy proxies to this address, so requests arrive from 172.30.0.2
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
-      interval: 15s
+      interval: 30s
       timeout: 5s
       retries: 5
+      start_period: 60s  # P0: 18–23 s to import at 0.5 vCPU
+    mem_limit: 384m  # P0: a 60k-row XLSX export OOM'd at 256m; the rest of a spike goes to swap
 
   worker:
     <<: *app
     command: ["python", "-m", "udcp.worker"]
     environment:
       <<: *app-env
-      UDCP_PUBLIC_HOST: ${UDCP_PUBLIC_HOST}  # the worker reports the TLS certificate's expiry (udcp/metrics.py)
-      KEYCLOAK_DIRECTORY_CLIENT_SECRET: ${KEYCLOAK_DIRECTORY_CLIENT_SECRET}  # read-only identity check (udcp.directory)
-      PG_SYSTEM_PASSWORD: ${PG_SYSTEM_PASSWORD}  # sweeps, purges, rekey: the system role lives in the worker only
+      UDCP_PUBLIC_HOST: ${UDCP_PUBLIC_HOST:?}  # the worker reports the TLS certificate's expiry (udcp/metrics.py)
+      PG_SYSTEM_PASSWORD: ${PG_SYSTEM_PASSWORD:?}  # sweeps, purges, rekey: the system role lives in the worker only
+      TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:-}  # top-up reconcile and `python -m udcp.admin refund`
+      UDCP_WORKER_SLOTS: "1"  # one job at a time: two parses would not fit in the limit below
+      UDCP_NIC_TX_FILE: /run/udcp-nic/tx_bytes  # host NIC transmitted bytes, written by udcp-nic.timer (deploy.md §6c)
+    volumes:
+      - {type: bind, source: /run/udcp/kek, target: /run/udcp/kek, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /run/udcp-nic, target: /run/udcp-nic, read_only: true, bind: {create_host_path: false}}
+    networks: [default, backend]
+    mem_limit: 320m  # P0: peak 315 at the 20 MiB dataset cap (datasets.MAX_RAW); a bigger cap needs 448m
 
   web:
+    <<: *harden
+    cap_add: [NET_BIND_SERVICE]  # Caddy runs as root in the official image and binds 80/443; nothing else
     build:
       context: ../..
       dockerfile: infrastructure/docker/web.Dockerfile
-      args: {VITE_OIDC_AUTHORITY: "https://auth.${UDCP_PUBLIC_HOST}/realms/udcp"}  # the console's account links
     image: udcp-web:${UDCP_VERSION:-local}
-    restart: unless-stopped
-    profiles: [prod]
+    read_only: true
     environment:
-      UDCP_PUBLIC_HOST: ${UDCP_PUBLIC_HOST}
-      ACME_EMAIL: ${ACME_EMAIL}
-      KEYCLOAK_PORT: ${KEYCLOAK_PORT}
+      UDCP_PUBLIC_HOST: ${UDCP_PUBLIC_HOST:?}  # ax-cdp-product.<VM external IP>.sslip.io (deploy.md §2)
+      ACME_EMAIL: ${ACME_EMAIL:?}
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes: [caddydata:/data, caddyconfig:/config]
     networks:
       default: {}
       edge: {ipv4_address: 172.30.0.2}
-    depends_on: [api, keycloak]
-    deploy: {resources: {limits: {memory: 256m}}}
-
-  openbao:
-    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
-    restart: unless-stopped
-    profiles: [prod]
-    command: ["server", "-config=/openbao/config/config.hcl"]
-    cap_add: [IPC_LOCK]
-    volumes:
-      - ../openbao/config.hcl:/openbao/config/config.hcl:ro
-      - baodata:/openbao/file
-    deploy: {resources: {limits: {memory: 256m}}}
-
-  keycloak:
-    # production mode behind Caddy: TLS ends at Caddy, Keycloak trusts its X-Forwarded-* headers
-    command: ["start", "--import-realm"]
-    environment:
-      KC_HOSTNAME: https://auth.${UDCP_PUBLIC_HOST}
-      KC_PROXY_HEADERS: xforwarded
-      KC_HTTP_ENABLED: "true"
-      KC_DB_POOL_MAX_SIZE: "20"  # Keycloak's default (100) could take most of Postgres' 100 connections
+    depends_on: [api]
+    mem_limit: 48m  # P0: peak 43 (mostly page cache while relaying a CSV)
 
   postgres:
-    volumes:  # the demo table is for local catalog/E2E only (initdb runs once, on an empty volume)
-      - /dev/null:/docker-entrypoint-initdb.d/02-demo-data.sql:ro
-
-  mailpit:
-    profiles: !override [dev]  # local mail sink only: production mails through SMTP_HOST / GF_SMTP_HOST
-
-  grafana:
+    <<: *harden
+    # The entrypoint (initdb, gosu) and walg-pitr-check run as root, so: minimal caps, no read_only (pitr_check writes
+    # /var/lib/postgresql outside the volume). Official image + WAL-G binary only.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    build: {context: ../.., dockerfile: infrastructure/docker/postgres.Dockerfile}
+    image: udcp-postgres:${UDCP_VERSION:-local}
     environment:
-      GF_SERVER_ROOT_URL: http://127.0.0.1:${GRAFANA_PORT}  # reached over an SSH tunnel, never published
+      POSTGRES_USER: ${PG_ADMIN_USER:?}
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?}
+      POSTGRES_DB: ${PG_DATABASE:?}
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:?}
+      PG_READER_PASSWORD: ${PG_READER_PASSWORD:?}
+      PG_MIGRATOR_PASSWORD: ${PG_MIGRATOR_PASSWORD:?}
+      PG_SYSTEM_PASSWORD: ${PG_SYSTEM_PASSWORD:?}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+      TZ: UTC
+      # WAL-G -> R2 backup bucket with the backup token (Object Read & Write on cdp-product-002 only, bucket lock on).
+      # Empty WALG_S3_PREFIX = PITR off (reported SKIPPED). e.g. s3://cdp-product-002/walg
+      WALG_S3_PREFIX: ${WALG_S3_PREFIX:-}
+      AWS_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_KEY:-}
+      AWS_REGION: ${BACKUP_S3_REGION:-auto}
+      AWS_S3_FORCE_PATH_STYLE: "true"
+      WALG_LIBSODIUM_KEY: ${BACKUP_KEY:-}  # WAL and base backups are encrypted with the same key as the dumps
+      WALG_LIBSODIUM_KEY_TRANSFORM: base64
+      PGHOST: /var/run/postgresql  # for wal-g backup-push (local socket, the admin user)
+      PGUSER: ${PG_ADMIN_USER:?}
+      PGDATABASE: ${PG_DATABASE:?}
+    # ADR-0015 §2 tuning for 160m. archive_timeout 3600: at 300 near-empty 16 MB segments would use the egress budget.
+    # max_connections 40, not 25: udcp/db.py still has a fixed 10+10 pool per process; drop to 25 once it reads env.
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=1000",
+              "-c", "log_parameter_max_length=0", "-c", "shared_buffers=32MB", "-c", "effective_cache_size=256MB",
+              "-c", "work_mem=2MB", "-c", "maintenance_work_mem=32MB", "-c", "max_connections=40",
+              "-c", "archive_mode=on", "-c", "archive_command=walg-archive %p", "-c", "archive_timeout=3600"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../postgres/init:/docker-entrypoint-initdb.d:ro
+      - /dev/null:/docker-entrypoint-initdb.d/02-demo-data.sql:ro  # no demo table in production
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    shm_size: 32m
+    mem_limit: 160m  # P0: peak 118
+
+  valkey:
+    <<: *harden
+    image: valkey/valkey:8.1.13@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
+    user: "999:999"  # valkey user in the image; with `sh -c` the entrypoint would otherwise stay root
+    read_only: true
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?}
+    # noeviction + AOF (review H5): sessions, login state and counters are never silently dropped; a full store fails closed
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$VALKEY_PASSWORD\" --appendonly yes --appendfsync everysec --save '' --maxmemory 8mb --maxmemory-policy noeviction"]
+    volumes: [valkeydata:/data]
+    networks: [backend]  # internal network only: no route out, reachable from api and worker only
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    mem_limit: 16m  # P0: peak 5
+
+  otel-agent:
+    <<: *harden
+    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83  # core, runs as 10001
+    read_only: true
+    command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      GRAFANA_OTLP_ENDPOINT: ${GRAFANA_OTLP_ENDPOINT:?}
+      GRAFANA_OTLP_AUTH: ${GRAFANA_OTLP_AUTH:?}
+    volumes: [../monitoring/otel-agent.yaml:/etc/otelcol/config.yaml:ro]  # udcp_* metrics out; traces and logs dropped
+    mem_limit: 48m  # measured idle 23 MiB locally; memory_limiter at 36
+
+  freellmapi:  # optional AI router (MIT, self-hosted), off by default: --profile freellmapi. deploy.md §9 before turning on
+    <<: *harden
+    profiles: [freellmapi]
+    image: ghcr.io/tashfeenahmed/freellmapi:latest@sha256:1cd691067340bcc9ab70cf1b7c04fd57689590c6018d831b42a5110e37e39044
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      ENCRYPTION_KEY: ${FREELLMAPI_ENCRYPTION_KEY:-}  # encrypts the provider keys it stores; set it before enabling the profile
+    volumes: [freellmapidata:/app/server/data]
+    # no ports: reached as http://freellmapi:3001/v1 from api/worker only. It needs the internet to reach providers.
+    mem_limit: 128m  # local: about 81 MiB RSS idle after a real chat
 
 networks:
+  default: {}  # outbound internet (R2, Google, connectors, Grafana Cloud); no published ports except web
+  backend: {internal: true}  # valkey only talks to api and worker
   edge:  # Caddy -> API only; the fixed address is what the API trusts for client IPs
     ipam: {config: [{subnet: 172.30.0.0/29}]}
 
 volumes:
+  pgdata: {}
+  valkeydata: {}
   caddydata: {}
   caddyconfig: {}
-  baodata: {}
+  freellmapidata: {}

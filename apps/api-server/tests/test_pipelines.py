@@ -5,7 +5,7 @@ import io
 
 import pytest
 
-import kc
+import idp
 import test_db_connections as pgt
 from test_datasets import base, client, connection, drain  # noqa: F401  (base is a fixture)
 from test_members import h, workspace
@@ -43,12 +43,12 @@ def test_transforms():
 
 
 def test_pipeline_joins_a_dataset_with_a_live_query(base, monkeypatch):  # noqa: F811
-    if not kc.reachable():
-        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
     if not pgt.READER:
         pytest.skip("SKIPPED: PG_READER_PASSWORD missing (make env)")
     monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", f"{base.split('//')[1]},127.0.0.1:{pgt.PORT}")
-    u, other = kc.User(), kc.User()
+    u, other = idp.User(), idp.User()
     try:
         tid = workspace(u)
         d = client.post("/api/v1/datasets", headers=h(u, tid), json={
@@ -85,6 +85,12 @@ def test_pipeline_joins_a_dataset_with_a_live_query(base, monkeypatch):  # noqa:
         pid = p.json()["id"]
         assert client.put(f"/api/v1/pipelines/{pid}", headers=h(u, tid),
                           json={"name": "등급 주문", "graph": graph}).json()["name"] == "등급 주문"
+        v = client.get(f"/api/v1/pipelines/{pid}", headers=h(u, tid)).json()["row_version"]
+        first = client.put(f"/api/v1/pipelines/{pid}", headers=h(u, tid), json={"name": "A", "graph": graph, "row_version": v})
+        assert first.status_code == 200 and first.json()["row_version"] == v + 1
+        stale = client.put(f"/api/v1/pipelines/{pid}", headers=h(u, tid), json={"name": "B", "graph": graph, "row_version": v})
+        assert stale.status_code == 409 and stale.json()["error_code"] == "CONFLICT.CONCURRENT_UPDATE"  # second editor
+        assert client.get(f"/api/v1/pipelines/{pid}", headers=h(u, tid)).json()["name"] == "A"  # not overwritten
         assert [x["id"] for x in client.get("/api/v1/pipelines", headers=h(u, tid)).json()["items"]] == [pid]
         csv_r = client.get(f"/api/v1/pipelines/{pid}/export.csv", headers=h(u, tid))
         table = list(csv.reader(io.StringIO(csv_r.content.decode("utf-8-sig"))))
@@ -115,8 +121,8 @@ def test_ai_step_plans_in_words_and_runs_the_plan_here(monkeypatch):
     from http.server import ThreadingHTTPServer
 
     import test_assistant as ta
-    if not kc.reachable():
-        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
     if not pgt.READER:
         pytest.skip("SKIPPED: PG_READER_PASSWORD missing (make env)")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), ta.FakeOpenAI)
@@ -128,7 +134,7 @@ def test_ai_step_plans_in_words_and_runs_the_plan_here(monkeypatch):
     monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", f"127.0.0.1:{pgt.PORT}")
     ta.SCRIPT.clear()
     ta.SEEN.clear()
-    u = kc.User()
+    u = idp.User()
     try:
         tid = workspace(u)
         pg = pgt.pg(u, tid, pgt.READER)
@@ -172,10 +178,10 @@ def test_ai_step_plans_in_words_and_runs_the_plan_here(monkeypatch):
 
 def test_a_pipeline_result_is_stored_as_a_dataset_and_refreshes_like_one(base, monkeypatch):  # noqa: F811
     """The worker runs the saved pipeline (no AI) and lands its result as a dataset version."""
-    if not kc.reachable():
-        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
     monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", base.split("//")[1])
-    u = kc.User()
+    u = idp.User()
     try:
         tid = workspace(u)
         cid = connection(u, tid, base)
@@ -207,3 +213,16 @@ def test_tidy_types_values_derives_date_parts_dedupes_and_orders_like_an_index()
         {"번호": "A", "일자": "2026-12-01", "일자_연": 2026, "일자_월": "2026-12", "시장": "강서", "가격": 900},
         {"번호": "B", "일자": "2026-12-02", "일자_연": 2026, "일자_월": "2026-12", "시장": "가락", "가격": 1200}]
     assert tidy([]) == []
+
+
+def test_tidy_never_guesses_codes_months_units_or_times_and_keeps_odd_columns_as_text():
+    from udcp.datasets import _scrub
+    from udcp.pipelines import tidy
+    out = tidy([{"code": "00123", "ym": "202411", "w": "500g", "t": "2026-12-01 01:00", "p": "1,200원"},
+                {"code": "00124", "ym": "202412", "w": "1t", "t": "2026-12-01 02:00", "p": "-"}])
+    assert len(out) == 2  # times kept, so the two rows are not duplicates
+    assert {r["code"] for r in out} == {"00123", "00124"} and {r["w"] for r in out} == {"500g", "1t"}
+    assert {r["p"] for r in out} == {"1,200원", "-"}  # one odd value: the column stays text, nothing nulled
+    assert "ym_연" not in out[0]  # 202411 is not 2024-01-01
+    assert tidy([{"d": "20261201"}, {"d": "2026.12.02"}])[0]["d_월"] == "2026-12"
+    assert {b"myid12345", b"secret-key-1"} <= set(_scrub({"username": "myid12345", "password": "secret-key-1"}))

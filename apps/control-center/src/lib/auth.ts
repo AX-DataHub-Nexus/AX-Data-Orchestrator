@@ -1,8 +1,7 @@
 // BFF session (ADR-0010): the API keeps the tokens; the browser only has an HttpOnly cookie it cannot read.
-// Google SSO only (ADR-0008): the API's /auth/login sends kc_idp_hint=google, so Keycloak goes straight to Google.
+// Google SSO only (ADR-0015 §3): the API's /auth/login goes straight to Google and checks the result itself.
 export type SignedIn = { sub: string; email: string | null; name: string | null }
 
-const AUTHORITY = import.meta.env.VITE_OIDC_AUTHORITY ?? 'http://127.0.0.1:18080/realms/udcp'
 export const CSRF = { 'X-CSRF': '1' } // cookie-authenticated writes must carry it (the API refuses them otherwise)
 export const SIGNED_OUT = 'udcp:signedout' // window event: the session ended (expired, logged out elsewhere)
 
@@ -20,8 +19,7 @@ async function devSignin(): Promise<boolean> {
   return r.ok
 }
 
-const go = (next: string, action?: string) =>
-  window.location.assign(`/api/v1/auth/login?${new URLSearchParams({ next, ...(action ? { action } : {}) })}`)
+const go = (next: string) => window.location.assign(`/api/v1/auth/login?${new URLSearchParams({ next })}`)
 
 // next is the page to return to after login (the API accepts same-site paths only).
 export const login = async (next = '/app') => {
@@ -29,10 +27,10 @@ export const login = async (next = '/app') => {
   go(next)
 }
 export const logout = async () => {
-  await fetch('/api/v1/auth/logout', { method: 'POST', headers: CSRF }).catch(() => undefined)
+  // The server must end the session first; on failure the cookie stays, so the user can try again.
+  const r = await fetch('/api/v1/auth/logout', { method: 'POST', headers: CSRF }).catch(() => null)
+  if (!r?.ok) { window.alert('로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.'); return }
   window.location.assign('/')
 }
-// Account deletion, identity half: Keycloak asks the user to confirm and deletes the account (kc_action).
-export const deleteAccount = async () => go('/', 'delete_account')
-// Keycloak account console: the user can see and sign out their own devices and sessions.
-export const accountUrl = `${AUTHORITY}/account`
+// Account deletion: DELETE /me already removed the memberships and ended every session; the Google account is the user's.
+export const deleteAccount = async () => window.location.assign('/')

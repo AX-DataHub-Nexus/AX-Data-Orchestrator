@@ -1,0 +1,32 @@
+# Production metrics agent (ADR-0015 §5, P0 측정 결과): official core collector, 48m limit (compose.prod.yaml `otel-agent`).
+# api/worker push OTLP here (UDCP_OTLP_URL=http://otel-agent:4318). Only udcp_* metrics leave the VM, to Grafana Cloud
+# (free: about 10k series, 14 days; 확인 필요). Traces and logs are accepted and dropped here: shipping them cost about
+# 115 MB/month of the 1 GB free egress while idle. Logs stay in journald on the VM (`journalctl`).
+receivers:
+  otlp:
+    protocols:
+      http: {endpoint: 0.0.0.0:4318}
+
+processors:
+  memory_limiter: {check_interval: 1s, limit_mib: 36, spike_limit_mib: 8}  # under the 48m container limit
+  filter/udcp:  # keeps the series count tiny and drops anything an SDK adds by default
+    error_mode: ignore
+    metrics:
+      metric: ['not IsMatch(name, "^udcp_")']
+
+exporters:
+  otlp_http/grafana:
+    endpoint: ${env:GRAFANA_OTLP_ENDPOINT}  # e.g. https://otlp-gateway-<zone>.grafana.net/otlp (Grafana Cloud stack page)
+    headers: {Authorization: "Basic ${env:GRAFANA_OTLP_AUTH}"}  # base64("<instance id>:<token, metrics:write only>")
+    compression: gzip
+    retry_on_failure: {enabled: true, max_elapsed_time: 10m}
+    sending_queue: {enabled: true, queue_size: 20}  # bounded: a long outage drops old points instead of growing memory
+  nop: {}
+
+service:
+  telemetry:
+    metrics: {level: none}  # no self-metrics endpoint, no extra memory
+  pipelines:
+    metrics: {receivers: [otlp], processors: [memory_limiter, filter/udcp], exporters: [otlp_http/grafana]}
+    traces: {receivers: [otlp], exporters: [nop]}
+    logs: {receivers: [otlp], exporters: [nop]}

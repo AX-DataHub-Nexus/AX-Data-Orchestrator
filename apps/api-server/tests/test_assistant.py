@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-import kc
+import idp
 from test_members import h, workspace
-from udcp import assistant
+from udcp import assistant, websearch
 from udcp.assistant import _for_ai, _mask, _untrusted
 from udcp.main import app
 from udcp.provisioning import system_engine
@@ -61,9 +61,9 @@ def fake(monkeypatch):
 
 @pytest.fixture
 def ws():
-    if not kc.reachable():
-        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
-    u = kc.User()
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
+    u = idp.User()
     yield u, workspace(u)
     u.delete()
 
@@ -342,6 +342,7 @@ def test_workspace_brings_its_own_key(ws, monkeypatch):
     """MOCK provider: a workspace key is checked live, stored sealed, used instead of the operator's, never shown back,
     and costs no credits."""
     from test_members import invite, invite_token, workspace
+
     from udcp import billing
     u, tid = ws
     srv = ThreadingHTTPServer(("127.0.0.1", 0), KeyedOpenAI)
@@ -378,7 +379,7 @@ def test_workspace_brings_its_own_key(ws, monkeypatch):
         r = client.put("/api/v1/assistant/keys/openai", headers=h(u, tid), json={"key": "sk with spaces 123"})
         assert r.status_code == 422
 
-        editor, viewer, other = kc.User(), kc.User(), kc.User()
+        editor, viewer, other = idp.User(), idp.User(), idp.User()
         try:
             invite(u, tid, editor.email, "editor")
             client.post("/api/v1/invitations/accept", headers=h(editor), json={"token": invite_token(editor.email)})
@@ -552,6 +553,7 @@ def test_saved_conversations_are_redacted_capped_and_expire(ws, monkeypatch):
     assert "sk-ant-abcdefghijklmnop" not in conv["messages"][0]["text"]
     assert conv["messages"][1]["proposals"][0]["id"] == "p1"
     import os
+
     from sqlalchemy import create_engine
     e = os.environ  # superuser stands in for time passing: no app role may update message rows
     admin = create_engine(f"postgresql+psycopg://{e['PG_ADMIN_USER']}:{e['PG_ADMIN_PASSWORD']}@127.0.0.1:{e['PG_PORT']}/{e['PG_DATABASE']}")
@@ -661,7 +663,7 @@ def test_assistant_queries_cannot_turn_text_into_numbers(sql, blocked):
 
 def test_web_search_falls_back_to_the_public_catalog_and_wraps_results_as_data(ws, monkeypatch):
     from udcp import webtable
-    monkeypatch.setattr(assistant, "_gemini_search", lambda q: None)  # a free key has no search quota (429)
+    monkeypatch.setattr(websearch, "gemini", lambda q, model: None)  # a free key has no search quota (429)
     u, tid = ws
     from udcp.auth import TenantCtx
     monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [
@@ -681,13 +683,45 @@ def test_web_search_falls_back_to_the_public_catalog_and_wraps_results_as_data(w
     assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "find_sources", {"query": "농산물"}, cards)
     items = cards[0]["input"]["items"]
     assert any(i["preset"] == "kamis" and i["needs_key"] and i["signup_url"] for i in items)
+    # "연결" opens the form in place: a pair-key preset asks for both values, and the first sample becomes the import
+    kamis = next(i for i in items if i["preset"] == "kamis")["connect"]
+    assert kamis["auth_type"] == "basic" and kamis["user_label"] and kamis["key_label"] and kamis["sample"]["path"].startswith("/")
+    assert card["input"]["items"][0]["connect"]["preset"] == "data_go_kr" and card["input"]["items"][0]["connect"]["sample"] is None
+
+
+def test_sources_outside_the_directory_get_a_custom_rest_draft_and_research_a_form():
+    from udcp import research
+    from udcp.auth import TenantCtx
+    cards: list = []
+    assistant._cards(cards, "q", [{"name": "외부 API", "page": "https://api.example.org/docs/x?y=1"},
+                                  {"name": "이상한 링크", "page": "http://plain.example"}])
+    [item] = cards[0]["input"]["items"]  # a non-https page is not a source card at all
+    assert item["connect"] is None and item["draft"] == {"preset": "custom_rest", "name": "외부 API", "auth_type": "api_key",
+                                                         "config": {"endpoint": "https://api.example.org", "test_path": "/", "header_name": "X-API-Key"}}
+    spec = {"title": "Ex", "operations": [{"summary": "list", "path": "/items", "records_path": "data", "ready": True}],
+            "connection_draft": {"preset": "custom_rest", "name": "Ex", "auth_type": "bearer",
+                                 "config": {"endpoint": "https://api.example.org", "test_path": "/items"}}}
+    import pytest
+    mp = pytest.MonkeyPatch()
+    from udcp import connections
+    mp.setattr(research, "fetch", lambda url: spec)
+    mp.setattr(connections, "_take_test_slot", lambda t: None)
+    try:
+        proposals: list = []
+        _, is_error = assistant.run_tool(TenantCtx(uuid.uuid4(), "editor", None), "research_openapi",
+                                         {"url": "https://api.example.org/openapi.json", "wanted_fields": []}, proposals)
+    finally:
+        mp.undo()
+    [p] = proposals
+    assert not is_error and p["type"] == "connection" and p["input"]["draft"]["auth_type"] == "bearer"
+    assert p["input"]["sample"] == {"title": "list", "path": "/items", "records_path": "data", "page_param": ""}
 
 
 def test_router_search_keeps_sources_several_models_name_and_that_really_open(monkeypatch):
     """Each free-router model answers with sources; merged by URL, ranked by votes, unreachable or non-https dropped."""
     monkeypatch.setenv("UDCP_AI_FREELLMAPI_URL", "http://router.test/v1")
     monkeypatch.setenv("FREELLMAPI_API_KEY", "fla_test")
-    monkeypatch.setattr(assistant, "SEARCH_MODELS", ["a", "b", "c"])
+    monkeypatch.setattr(websearch, "SEARCH_MODELS", ["a", "b", "c"])
     said = {"a": [{"name": "KAMIS", "url": "https://www.kamis.or.kr/", "holds": "농산물 가격", "needs_key": True, "key_url": "https://www.kamis.or.kr/key"},
                   {"name": "가짜", "url": "https://made-up.example/api"}],
             "b": [{"name": "KAMIS 가격", "url": "https://www.kamis.or.kr", "needs_key": True}, {"name": "평문", "url": "http://x.test/"}],
@@ -701,12 +735,12 @@ def test_router_search_keeps_sources_several_models_name_and_that_really_open(mo
             return {"choices": [{"message": {"content": body}}]}
 
     monkeypatch.setattr(assistant.httpx, "post", lambda url, headers, timeout, json: R(json["model"]))
-    monkeypatch.setattr(assistant, "_alive", lambda url: "made-up" not in url)
-    got = assistant._router_search("농산물 가격")
+    monkeypatch.setattr(websearch, "_alive", lambda url: "made-up" not in url)
+    got = websearch.router("농산물 가격")
     assert [(h["title"], h["votes"], h["models"]) for h in got] == [("KAMIS", 2, ["a", "b"])]
     assert got[0]["key_url"] == "https://www.kamis.or.kr/key" and got[0]["needs_key"]
     monkeypatch.delenv("FREELLMAPI_API_KEY")
-    assert assistant._router_search("x") is None  # not configured: the other engines carry on
+    assert websearch.router("x") is None  # not configured: the other engines carry on
 
 
 def test_read_web_page_opens_only_urls_the_user_or_a_search_named_and_viewers_cannot(ws, monkeypatch):
@@ -759,6 +793,32 @@ def test_offer_choices_keeps_console_paths_only(ws):
         {"label": "밖으로", "kind": "open", "value": "https://evil.example/app/x"},
         {"label": "추천", "kind": "ask", "value": "추천해 줘"}]}, proposals)
     assert not is_error and [o["label"] for o in proposals[0]["input"]["options"]] == ["가공", "추천"]
+    proposals.clear()  # model-written junk inside options is skipped, never a crash
+    content, is_error = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "offer_choices", {"question": "q", "options": [
+        "문자열", None, {"label": "추천", "kind": "ask", "value": "추천해 줘"}]}, proposals)
+    assert not is_error and [o["label"] for o in proposals[0]["input"]["options"]] == ["추천"]
+    assert assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "offer_choices", {"options": 5}, [])[1] is True
+
+
+def test_a_failing_workspace_key_falls_through_to_the_next_one(monkeypatch):
+    from udcp.auth import TenantCtx
+    monkeypatch.setattr(assistant, "_workspace_keys", lambda t: {"anthropic", "openai"})  # one query for every provider
+    def models(t, pid):
+        if pid == "anthropic":
+            raise RuntimeError("down")
+        return ["gpt-5"]
+    monkeypatch.setattr(assistant, "_list_models", models)
+    assert assistant._default_choice(TenantCtx(uuid.uuid4(), "editor", None)) == "openai:gpt-5"
+    monkeypatch.setattr(assistant, "_list_models", lambda t, pid: ["unknown-model"])  # no pattern matches anywhere
+    assert assistant._default_choice(TenantCtx(uuid.uuid4(), "editor", None)) == assistant.FREE_MODEL
+
+
+def test_router_answer_without_content_is_no_sources(monkeypatch):
+    class R:
+        status_code = 200
+        def json(self): return {"choices": [{"message": {"content": None}}]}
+    monkeypatch.setattr(assistant.httpx, "post", lambda *a, **k: R())
+    assert websearch._router_ask("auto", "x") == []
 
 
 def test_a_reply_that_asks_what_next_gets_buttons():
@@ -768,3 +828,131 @@ def test_a_reply_that_asks_what_next_gets_buttons():
     assert assistant._next_steps({"reply": "완료했어요.", "proposals": []})["proposals"] == []
     had = {"id": "x", "type": "choices", "input": {}}
     assert assistant._next_steps({"reply": "어느 쪽으로 할까요?", "proposals": [had]})["proposals"] == [had]
+
+
+def test_approving_the_same_brief_proposal_twice_creates_one_brief(ws):
+    u, tid = ws
+    pid = uuid.uuid4().hex
+    body = {"title": "월별 매출", "goal": "합계", "fields": ["total"], "proposal_id": pid}
+    first = client.post("/api/v1/briefs", headers=h(u, tid), json=body)
+    again = client.post("/api/v1/briefs", headers=h(u, tid), json=body)  # a restored chat shows the same card
+    assert first.status_code == again.status_code == 201 and first.json()["id"] == again.json()["id"]
+    assert len(client.get("/api/v1/briefs", headers=h(u, tid)).json()) == 1
+    other = client.post("/api/v1/briefs", headers=h(u, tid), json=body | {"proposal_id": uuid.uuid4().hex})
+    assert other.json()["id"] != first.json()["id"]  # a different proposal is a different brief
+
+
+def test_a_failed_model_listing_is_cached_for_a_minute_and_the_cache_is_bounded(monkeypatch):
+    calls = []
+    def down(pid, base, key):
+        calls.append(pid)
+        raise RuntimeError("timeout")
+    monkeypatch.setattr(assistant, "_fetch_models", down)
+    monkeypatch.setattr(assistant, "_endpoint", lambda t, pid: ("http://x", "k", "workspace"))
+    monkeypatch.setattr(assistant, "_models_cache", {})
+    for _ in range(3):
+        with pytest.raises(RuntimeError):
+            assistant._list_models(uuid.uuid4(), "openai")
+    assert calls == ["openai"]  # the page does not wait on a down provider every time
+    monkeypatch.setattr(assistant, "MODELS_CACHE_MAX", 2)
+    monkeypatch.setattr(assistant, "_fetch_models", lambda pid, base, key: ["m"])
+    for k in ("a", "b", "c"):
+        monkeypatch.setattr(assistant, "_endpoint", lambda t, pid, k=k: ("http://x", k, "workspace"))
+        assistant._list_models(uuid.uuid4(), "openai")
+    assert len(assistant._models_cache) <= 2
+
+
+def test_propose_pipeline_becomes_one_pipeline_on_approval(ws, monkeypatch):
+    from udcp.auth import TenantCtx
+    u, tid = ws
+    did = uuid.uuid4()
+    monkeypatch.setattr(assistant, "get_dataset", lambda ctx, d: {"id": d, "name": "주문"} if d == did else pytest.fail("other dataset"))
+    proposals: list = []
+    content, is_error = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "propose_pipeline",
+                                           {"dataset_id": str(did), "name": "월별 합계", "request": "월별 total 합계"}, proposals)
+    assert not is_error and [p["type"] for p in proposals] == ["pipeline"]
+    p = proposals[0]
+    assert [n["type"] for n in p["input"]["graph"]["nodes"]] == ["source.dataset", "tidy", "ai", "output"]
+    assert p["input"]["graph"]["nodes"][2]["config"]["instruction"] == "월별 total 합계"
+    body = {"name": p["input"]["name"], "graph": p["input"]["graph"], "proposal_id": p["id"]}
+    first = client.post("/api/v1/pipelines", headers=h(u, tid), json=body)
+    again = client.post("/api/v1/pipelines", headers=h(u, tid), json=body)  # a restored chat: same card, same pipeline
+    assert first.status_code == again.status_code == 201 and first.json()["id"] == again.json()["id"]
+    assert len(client.get("/api/v1/pipelines", headers=h(u, tid)).json()["items"]) == 1
+    assert assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "propose_pipeline",
+                              {"dataset_id": str(did), "name": "x", "request": " "}, [])[1]  # an empty request is refused
+
+
+def test_urls_from_earlier_turns_count_as_seen():
+    body = assistant.ChatIn(history=[{"role": "user", "text": "이 문서 봐 줘 https://a.test/spec."},
+                                     {"role": "assistant", "text": "찾은 곳: https://b.test/api?x=1"}], message="그걸로 연결해 줘")
+    assert assistant._known_urls(body) == {"https://a.test/spec", "https://b.test/api?x=1"}
+
+
+def test_web_search_uses_what_answered_by_the_deadline(ws, monkeypatch):
+    import time
+    from udcp import webtable
+    from udcp.auth import TenantCtx
+    monkeypatch.setattr(assistant, "SEARCH_DEADLINE", 0.5)
+    monkeypatch.setattr(websearch, "gemini", lambda q, model: time.sleep(3) or [{"summary": "late"}, {"title": "t", "url": "https://late.test"}])
+    monkeypatch.setattr(websearch, "router", lambda q: None)
+    monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [{"title": "경매", "page": "https://www.data.go.kr/data/1/openapi.do"}])
+    u, tid = ws
+    start = time.monotonic()
+    content, err = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "web_search", {"query": "농산물"}, [])
+    assert not err and time.monotonic() - start < 2  # the slow engine was dropped, not waited for
+    got = json.loads(content.split("\n")[1])
+    assert got["engines"] == ["data.go.kr"] and "data_go_kr_connection_id" not in got  # no data.go.kr connection yet
+
+
+def test_an_existing_data_go_kr_connection_is_offered_for_reuse(ws, monkeypatch):
+    from udcp import webtable
+    from udcp.auth import TenantCtx
+    cid = str(uuid.uuid4())
+    monkeypatch.setattr(websearch, "gemini", lambda q, model: None)
+    monkeypatch.setattr(websearch, "router", lambda q: None)
+    monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [{"title": "경매", "page": "https://www.data.go.kr/data/1/openapi.do"}])
+    monkeypatch.setattr(assistant, "_live_connection", lambda ctx, preset: cid if preset == "data_go_kr" else None)
+    u, tid = ws
+    ctx, cards = TenantCtx(uuid.UUID(tid), "editor", None), []
+    content, _ = assistant.run_tool(ctx, "web_search", {"query": "농산물"}, cards)
+    assert json.loads(content.split("\n")[1])["data_go_kr_connection_id"] == cid
+    assert cards[0]["input"]["items"][0]["connection_id"] == cid
+    proposals: list = []
+    out, err = assistant.run_tool(ctx, "propose_connection", {"preset": "data_go_kr", "name": "경매", "why": "가격"}, proposals)
+    assert not err and "키를 다시 묻지" in out and proposals[0]["input"]["connection_id"] == cid
+
+
+def test_live_connection_query_runs(ws):
+    from udcp.auth import TenantCtx
+    u, tid = ws
+    assert assistant._live_connection(TenantCtx(uuid.UUID(tid), "editor", None), "data_go_kr") is None
+
+
+def test_html_200_and_gemini_bad_key_get_their_codes():
+    import httpx
+    from udcp.errors import UdcpError
+    with pytest.raises(UdcpError) as e:
+        assistant._json_body(httpx.Response(200, text="<html>login</html>", headers={"content-type": "text/html"}))
+    assert e.value.code == "AI.PROVIDER_UNAVAILABLE"
+    gemini_400 = '[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}}]'
+    assert assistant._status_error(400, gemini_400).code == "AI.AUTH_FAILED"
+    assert assistant._status_error(400, '{"error": {"message": "API key expired. Please renew the API key."}}').code == "AI.AUTH_FAILED"
+    assert assistant._status_error(400, '{"error": {"message": "bad tool schema"}}').code == "AI.PROVIDER_UNAVAILABLE"
+
+
+def test_proposals_are_redacted_and_secret_statements_dropped():
+    props = [{"id": "a", "type": "dataset", "input": {"path": "/x?api_key=AIzaSyA1234567890abcdef", "name": "n"}},
+             {"id": "b", "type": "sql", "input": {"sql": "update users set password = 'hunter22'"}},
+             {"id": "c", "type": "sql", "input": {"sql": "select count(*) from orders"}}]
+    out = assistant._safe_proposals(props)
+    assert [p["id"] for p in out] == ["a", "c"] and "AIza" not in json.dumps(out) and "[REDACTED]" in out[0]["input"]["path"]
+
+
+def test_ai_sql_is_off_by_default(ws):
+    from udcp.auth import TenantCtx
+    u, tid = ws
+    assert not assistant.AI_SQL and not {"query_connection", "propose_sql"} & {t["name"] for t in assistant.TOOLS}
+    out, err = assistant.run_tool(TenantCtx(uuid.UUID(tid), "owner", None), "query_connection",
+                                  {"connection_id": str(uuid.uuid4()), "sql": "select 1"}, [])
+    assert err and "UDCP_AI_SQL" in out

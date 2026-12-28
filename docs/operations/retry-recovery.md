@@ -60,7 +60,7 @@ retryable 판정은 [05-error-model](../architecture/05-error-model.md)의 표�
 | 대상 | RPO | RTO | 방법 |
 |---|---|---|---|
 | PostgreSQL 메타데이터 | 5분 | 1시간 | pgBackRest 또는 WAL-G로 WAL 아카이빙(S3) + 일 1회 full. PITR |
-| RAW (S3) | 0 (불변) | — | 버전 관리 + Object Lock(가능한 경우), 교차 버킷 복제 |
+| RAW·데이터셋 파일 (S3 `raw/`, `data/`) | 24시간 | 서버 재구축 + 내려받기 시간 | 현재: `make backup`이 외부 S3(R2)의 `obj/` 아래로 매일 증분 복사(파일별 AES-256-GCM 봉인, 삭제는 10% 안전 한도 안에서 따라감). 복구 리허설이 파일 하나를 열어 대조(deploy.md §6). 목표: 버전 관리 + Object Lock |
 | Vault 키(KEK) | — | 1시간 | KMS 또는 OpenBao 자체 백업. **DB 백업과 같은 위치에 두지 않음** |
 | Valkey | 손실 허용(캐시·락) | 5분 | 재기동. SoT가 아님 |
 | Kafka | 보존 7일 | 1시간 | 소비 offset은 UDCP DB `stream_offsets`가 기준(§3) |

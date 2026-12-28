@@ -6,18 +6,17 @@
   environment or version fails to decrypt.
 - Each process loads only its own APP_ENV keyring (UDCP_VAULT_KEYS_<ENV> = "kid:base64key[,kid:base64key...]",
   first = current). A development server therefore cannot open production secrets, and vice versa.
-- Production wraps DEKs with a Transit engine instead (OpenBao or HashiCorp Vault, same HTTP API): UDCP_TRANSIT_ADDR,
-  UDCP_TRANSIT_TOKEN, UDCP_TRANSIT_KEY. The KEK never leaves the Transit server; kek_id is "transit:<key>", and the AAD
-  goes along as Transit associated_data so the binding above still holds.
+- Production reads the same keyring format from a file only (UDCP_KEK_FILE, default /run/udcp/kek; ADR-0015 §4, review
+  C1): the host's udcp-secrets.service fetches it from GCP Secret Manager at boot into tmpfs, mode 0400, and mounts it
+  read-only into api and worker. Containers never call the metadata server. The KEK sits in process memory in plain.
 """
 import base64
 import json
 import os
-import time
+import stat
 from dataclasses import dataclass
 from functools import cache
 
-import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .config import APP_ENV, ENVIRONMENTS
@@ -36,83 +35,76 @@ class Sealed:
     ciphertext: bytes   # nonce || AESGCM(dek).encrypt(secret)
 
 
-def _transit() -> dict | None:
-    addr = os.environ.get("UDCP_TRANSIT_ADDR", "").rstrip("/")
-    if not addr:
-        return None
-    host = httpx.URL(addr).host
-    if not addr.startswith("https://") and host not in ("127.0.0.1", "localhost", "::1"):
-        raise VaultError("UDCP_TRANSIT_ADDR must be https (plain http only on loopback)")
-    token, key = os.environ.get("UDCP_TRANSIT_TOKEN"), os.environ.get("UDCP_TRANSIT_KEY")
-    if not token or not key:
-        raise VaultError("UDCP_TRANSIT_TOKEN and UDCP_TRANSIT_KEY are required with UDCP_TRANSIT_ADDR")
-    return {"addr": addr, "token": token, "key": key, "mount": os.environ.get("UDCP_TRANSIT_MOUNT", "transit")}
-
-
-def _transit_call(t: dict, op: str, key: str, body: dict) -> dict:
-    try:
-        r = httpx.post(f"{t['addr']}/v1/{t['mount']}/{op}/{key}", json=body, headers={"X-Vault-Token": t["token"]},
-                       timeout=5)
-        r.raise_for_status()
-        return r.json()["data"]
-    except (httpx.HTTPError, ValueError, KeyError):
-        raise VaultError(f"transit {op} failed") from None  # no body: it could echo input
-
-
-_renewed = [0.0]
-
-
-def transit_ok() -> float | None:
-    """For the worker's metrics: 1 = OpenBao unsealed and our periodic token renewed within the hour, 0 = not (the
-    alert fires), None = Transit not in use (development keyring). Renewing here keeps the 768h token alive."""
-    try:
-        t = _transit()
-        if t is None:
-            return None
-        if time.monotonic() - _renewed[0] > 3600 or not _renewed[0]:
-            httpx.post(f"{t['addr']}/v1/auth/token/renew-self", headers={"X-Vault-Token": t["token"]},
-                       timeout=5).raise_for_status()
-            _renewed[0] = time.monotonic()
-        return 0.0 if httpx.get(f"{t['addr']}/v1/sys/seal-status", timeout=5).json()["sealed"] else 1.0
-    except (VaultError, httpx.HTTPError, ValueError, KeyError):
-        return 0.0
-
-
 def _wrap(dek: bytes, ad: bytes, env: str) -> tuple[str, bytes]:
-    if t := _transit():
-        d = _transit_call(t, "encrypt", t["key"], {"plaintext": base64.b64encode(dek).decode(),
-                                                    "associated_data": base64.b64encode(ad).decode()})
-        return f"transit:{t['key']}", d["ciphertext"].encode()
     kid, kek = keyring(env)[0]
     return kid, _seal(kek, dek, ad)
 
 
 def _unwrap(s: "Sealed", ad: bytes, env: str) -> bytes:
-    if s.kek_id.startswith("transit:"):
-        t = _transit()
-        if t is None:
-            raise VaultError("secret is wrapped by Transit but UDCP_TRANSIT_ADDR is not set")
-        d = _transit_call(t, "decrypt", s.kek_id.removeprefix("transit:"),
-                          {"ciphertext": bytes(s.wrapped_dek).decode(), "associated_data": base64.b64encode(ad).decode()})
-        return base64.b64decode(d["plaintext"])
     return _open(_kek(s.kek_id, env), s.wrapped_dek, ad)
+
+
+KEK_FILE = "/run/udcp/kek"
+
+
+def _raw_keyring(env: str) -> str:
+    if env != "production":
+        return os.environ.get(f"UDCP_VAULT_KEYS_{env.upper()}", "")
+    if os.environ.get("UDCP_VAULT_KEYS_PRODUCTION"):
+        raise VaultError("production KEK must come from UDCP_KEK_FILE (Secret Manager via tmpfs), not an environment variable")
+    try:
+        return read_secret_file(os.environ.get("UDCP_KEK_FILE", KEK_FILE), "UDCP_KEK_FILE").decode()
+    except UnicodeDecodeError:
+        raise VaultError("UDCP_KEK_FILE is not a readable text keyring") from None
+
+
+def read_secret_file(path: str, name: str) -> bytes:
+    """A host-written secret file (tmpfs, ADR-0015 §4): a regular file, not a symlink, 0400-like, owned by this
+    process's user. Errors name the setting, never the content."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise VaultError(f"{name} is missing or unreadable (udcp-secrets.service did not run?)") from None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise VaultError(f"{name} must be a regular file")
+        if st.st_mode & 0o077:
+            raise VaultError(f"{name} must not be readable by group or others (mode 0400)")
+        if st.st_uid != os.geteuid():
+            raise VaultError(f"{name} must be owned by this process's user")
+        try:
+            return f.read()
+        except OSError:
+            raise VaultError(f"{name} is unreadable") from None
 
 
 @cache
 def keyring(env: str = APP_ENV) -> tuple[tuple[str, bytes], ...]:
-    if env == "production":
-        raise VaultError("production KEK must come from KMS/OpenBao Transit (UDCP_TRANSIT_ADDR), not an environment variable")
-    raw = os.environ.get(f"UDCP_VAULT_KEYS_{env.upper()}", "")
     keys = []
-    for item in filter(None, (p.strip() for p in raw.split(","))):
+    for i, item in enumerate(filter(None, (p.strip() for p in _raw_keyring(env).split(",")))):
         kid, _, b64 = item.partition(":")
-        key = base64.b64decode(b64, validate=True)
+        try:
+            key = base64.b64decode(b64, validate=True)
+        except ValueError:
+            key = b""
         if not kid or len(key) != 32:
-            raise VaultError(f"keyring entry {kid or '?'} is not a 256-bit key")
+            raise VaultError(f"keyring entry #{i + 1} is not a kid:base64 256-bit key")  # never echo the entry: it may be key bytes
+        if env == "production" and kid.startswith("dev-"):  # bootstrap-env.sh names development keys dev-*
+            raise VaultError("production keyring holds a development key")
         keys.append((kid, key))
     if not keys:
-        raise VaultError(f"UDCP_VAULT_KEYS_{env.upper()} is not set")
+        raise VaultError(f"{'UDCP_KEK_FILE' if env == 'production' else f'UDCP_VAULT_KEYS_{env.upper()}'} is not set")
     return tuple(keys)
+
+
+def kek_ok() -> float:
+    """For the worker's metrics (udcp_kek_ok): 1 = this process's keyring loaded, 0 = it did not (the alert fires)."""
+    try:
+        keyring()
+        return 1.0
+    except VaultError:
+        return 0.0
 
 
 def check_environment(env: str = APP_ENV) -> None:
@@ -121,8 +113,6 @@ def check_environment(env: str = APP_ENV) -> None:
     foreign = [e for e in ENVIRONMENTS if e != env and os.environ.get(f"UDCP_VAULT_KEYS_{e.upper()}")]
     if foreign:
         raise VaultError(f"{env} process must not see the keyring of: {', '.join(foreign)}")
-    if _transit():
-        return
     keyring(env)
 
 
@@ -160,7 +150,7 @@ def unseal(s: Sealed, ad: bytes, env: str = APP_ENV) -> dict:
 
 
 def rewrap(s: Sealed, ad: bytes, env: str = APP_ENV) -> Sealed:
-    """KEK rotation (or keyring -> Transit migration): re-seal only the DEK under the current KEK; the secret
+    """KEK rotation: re-seal only the DEK under the current KEK; the secret
     ciphertext is untouched."""
     kid, wrapped = _wrap(_unwrap(s, ad, env), ad, env)
     return Sealed(kid, wrapped, s.ciphertext)

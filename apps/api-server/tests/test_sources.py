@@ -52,7 +52,7 @@ def test_every_directory_entry_is_a_complete_preset():
         assert p["endpoint"].startswith("https://"), k  # egress refuses plaintext to outside hosts
         assert p["topics"] and p["description"] and p["docs_url"], k
         if p["auth"] != ["none"]:
-            assert p["signup_url"] and (p.get("key_query") or p.get("key_in_path") or p.get("key_header")), k
+            assert p["signup_url"] and (p.get("key_query") or p.get("key_in_path") or p.get("key_header") or p.get("pair_query")), k
         if p.get("key_in_path"):
             assert p["test_path"].count("{key}") == 1 and all(s["path"].count("{key}") == 1 for s in p["samples"]), k
         for s in p.get("samples", []):

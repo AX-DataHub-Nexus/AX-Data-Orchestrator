@@ -1,4 +1,4 @@
-"""Briefs, datasets and ingest end to end: real Keycloak user, real Postgres, real S3 (SeaweedFS), a real local HTTP
+"""Briefs, datasets and ingest end to end: real BFF session, real Postgres, real S3 (SeaweedFS), a real local HTTP
 provider, the real worker claiming and running the job. Profile rules are also tested as pure functions."""
 import csv
 import io
@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-import kc
+import idp
 from test_members import h, workspace
 from udcp import profile, research, storage, worker
 from udcp.errors import UdcpError
@@ -86,6 +86,7 @@ def test_storage_is_write_once():
 # ---- end to end ------------------------------------------------------------------------------------------------
 
 TICK: list = []
+STOCK: list = []
 ONCE: list = []
 
 
@@ -149,6 +150,9 @@ class Provider(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        elif u.path == "/stock":  # sku A changes every call, plus one new sku per call (append / upsert)
+            STOCK.append(1)
+            body = json.dumps([{"sku": "A", "qty": len(STOCK)}, {"sku": f"S{len(STOCK)}", "qty": 0}]).encode()
         elif u.path == "/once":  # rows on the first call, empty afterwards (an upstream outage that answers 200 [])
             ONCE.append(1)
             body = json.dumps([{"id": 1}] if len(ONCE) == 1 else []).encode()
@@ -170,13 +174,13 @@ def base():
 
 @pytest.fixture
 def ws(base, monkeypatch):
-    if not kc.reachable():
-        pytest.skip("SKIPPED: Keycloak not reachable (make up)")
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
     monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", base.split("//")[1])
     users = []
 
     def make():
-        u = kc.User()
+        u = idp.User()
         users.append(u)
         return u, workspace(u)
     yield make
@@ -205,8 +209,11 @@ def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
     cid = connection(u, tid, base)
     b = client.post("/api/v1/briefs", headers=h(u, tid), json={"title": "월별 매출", "goal": "주문 합계", "fields": ["total", "order_id"]})
     assert b.status_code == 201
-    d = client.post("/api/v1/datasets", headers=h(u, tid), json={
-        "connection_id": cid, "name": "orders", "path": "/orders", "brief_id": b.json()["id"]}).json()
+    proposal = {"connection_id": cid, "name": "orders", "path": "/orders", "brief_id": b.json()["id"],
+                "proposal_id": uuid.uuid4().hex}
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json=proposal).json()
+    assert client.post("/api/v1/datasets", headers=h(u, tid), json=proposal).json() == {
+        "id": d["id"], "job_id": d["job_id"]}  # the same agent proposal approved again: no second dataset
     assert client.get("/api/v1/datasets", headers=h(u, tid)).json()[0]["job_state"] == "QUEUED"
     job = drain(d["job_id"])
     assert job["state"] == "COMPLETED" and job["result"]["rows"] == 3
@@ -219,6 +226,14 @@ def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
     first = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2", headers=h(u, tid)).json()["rows"]
     rest = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=2&offset=2", headers=h(u, tid)).json()["rows"]
     assert len(first) == 2 and len(rest) == 1 and rest[0] not in first  # pages do not overlap
+    vid = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=1", headers=h(u, tid)).json()["version_id"]
+    pinned = client.get(f"/api/v1/datasets/{d['id']}/rows?limit=1&offset=2&version={vid}", headers=h(u, tid)).json()
+    assert pinned["version_id"] == vid and pinned["rows"] == rest
+    other = client.get(f"/api/v1/datasets/{d['id']}/rows?version={uuid.uuid4()}", headers=h(u, tid))
+    assert other.status_code == 404  # a version of another dataset (or none) is not served
+    with system_engine().begin() as s:
+        data_key = s.execute(text("select data_key from platform.dataset_versions where id = :v"), {"v": vid}).scalar_one()
+    assert data_key.endswith(".jsonl.gz") and storage.get(data_key)[:2] == b"\x1f\x8b"  # new versions are gzip
 
     r = client.get(f"/api/v1/datasets/{d['id']}/export.csv", headers=h(u, tid))
     table = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
@@ -230,6 +245,13 @@ def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
     sheet = zipfile.ZipFile(io.BytesIO(x.content)).read("xl/worksheets/sheet1.xml").decode()
     assert x.headers["content-type"].startswith("application/vnd.openxmlformats") and sheet.count("<row ") == 4
     assert "<f>" not in sheet and 't="inlineStr"><is><t xml:space="preserve">=' in sheet  # text, never a formula
+    from udcp import datasets
+    assert datasets._XLSX_SLOT.acquire(blocking=False)
+    try:  # one xlsx at a time per process: a second is refused, not queued in memory
+        busy = client.get(f"/api/v1/datasets/{d['id']}/export.xlsx", headers=h(u, tid))
+        assert busy.status_code == 429 and busy.json()["error_code"] == "RATE.LIMITED"
+    finally:
+        datasets._XLSX_SLOT.release()
     assert client.get(f"/api/v1/datasets/{d['id']}/export.pdf", headers=h(u, tid)).status_code == 422
 
     with system_engine().begin() as s:
@@ -646,3 +668,124 @@ def test_a_web_page_table_becomes_a_dataset_and_robots_txt_is_honoured(ws, base)
         "connection_id": cid, "name": "private", "path": "/private/p.html", "records_path": "table.1"}).json()
     job = drain(bad["job_id"])
     assert job["state"] == "FAILED" and job["result"]["error_code"] == "DATA.ROBOTS_DISALLOWED"
+
+
+def test_a_workspace_over_its_storage_quota_cannot_land_a_version(monkeypatch):
+    if not idp.reachable():
+        pytest.skip("SKIPPED: Valkey not reachable (make up)")
+    from types import SimpleNamespace
+    from udcp import datasets
+    u = idp.User()
+    try:
+        tid = workspace(u)
+        monkeypatch.setattr(datasets, "STORAGE_QUOTA", 100)
+        job = SimpleNamespace(id=uuid.uuid4(), owner="test")
+        with pytest.raises(UdcpError) as e:
+            datasets._store(job, uuid.UUID(tid), uuid.uuid4(), [{"v": os.urandom(150).hex()}], None, b"{}", False, None)  # random: gzip cannot shrink it
+        assert e.value.code == "RATE.QUOTA_EXCEEDED"  # refused before anything is written to storage
+    finally:
+        u.delete()
+
+
+def test_jsonl_reads_plain_and_gzip_objects_and_caches_by_bytes(monkeypatch):
+    import gzip
+    from udcp import datasets
+    plain, packed = f"data/zz/{uuid.uuid4()}.jsonl", f"data/zz/{uuid.uuid4()}.jsonl.gz"
+    storage.put(plain, b'{"a": 1}')  # a version landed before 0031
+    storage.put(packed, gzip.compress(b'{"a": 2}'))
+    try:
+        assert datasets._jsonl(plain) == b'{"a": 1}' and datasets._jsonl(packed) == b'{"a": 2}'
+        monkeypatch.setattr(storage, "get", lambda k: pytest.fail("cached object downloaded again"))
+        assert datasets._jsonl(packed) == b'{"a": 2}'
+    finally:
+        monkeypatch.undo()
+        storage.delete(plain)
+        storage.delete(packed)
+    monkeypatch.setattr(datasets, "CACHE_BYTES", 40)
+    for i in range(5):
+        datasets._cache[f"k{i}"] = b"x" * 10
+    monkeypatch.setattr(storage, "get", lambda k: b"y" * 10)
+    datasets._jsonl("new")
+    assert sum(map(len, datasets._cache.values())) <= 40 and "new" in datasets._cache and "k0" not in datasets._cache
+    datasets._cache.clear()
+
+
+def test_append_and_upsert_write_modes_and_equals_filters(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    bad = {"connection_id": cid, "name": "x", "path": "/stock", "write_mode": "upsert"}
+    assert client.post("/api/v1/datasets", headers=h(u, tid), json=bad).status_code == 422  # upsert needs key columns
+    assert client.post("/api/v1/datasets", headers=h(u, tid), json=bad | {"write_mode": "append", "key_columns": ["sku"]}).status_code == 422
+    STOCK.clear()
+    up = client.post("/api/v1/datasets", headers=h(u, tid), json=bad | {"key_columns": ["sku"]}).json()
+    assert drain(up["job_id"])["state"] == "COMPLETED"
+    assert drain(client.post(f"/api/v1/datasets/{up['id']}/refresh", headers=h(u, tid)).json()["job_id"])["state"] == "COMPLETED"
+    rows = client.get(f"/api/v1/datasets/{up['id']}/rows", headers=h(u, tid)).json()["rows"]
+    assert rows == [{"sku": "A", "qty": 2}, {"sku": "S1", "qty": 0}, {"sku": "S2", "qty": 0}]  # A replaced in place
+    STOCK.clear()
+    ap = client.post("/api/v1/datasets", headers=h(u, tid), json=bad | {"name": "y", "write_mode": "append"}).json()
+    drain(ap["job_id"])
+    drain(client.post(f"/api/v1/datasets/{ap['id']}/refresh", headers=h(u, tid)).json()["job_id"])
+    got = client.get(f"/api/v1/datasets/{ap['id']}/rows", headers=h(u, tid)).json()
+    assert got["total"] == 4 and [r["qty"] for r in got["rows"] if r["sku"] == "A"] == [1, 2]
+    # equals filters: only the version's own columns, matched in memory; total counts matches; limit/offset apply after
+    f = client.get(f"/api/v1/datasets/{ap['id']}/rows?where=sku=A&limit=1&offset=1", headers=h(u, tid)).json()
+    assert f["total"] == 2 and f["rows"] == [{"sku": "A", "qty": 2}]
+    both = client.get(f"/api/v1/datasets/{ap['id']}/rows?where=sku=A&where=qty=1", headers=h(u, tid)).json()
+    assert both["total"] == 1
+    for q in ("where=nope=1", "where=sku", "where=sku%3BDROP=1"):
+        r = client.get(f"/api/v1/datasets/{ap['id']}/rows?{q}", headers=h(u, tid))
+        assert r.status_code == 422 and r.json()["error_code"] == "VAL.INVALID_INPUT", q
+
+
+def test_a_new_source_version_refreshes_pipeline_datasets_that_read_it(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    STOCK.clear()
+    src = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "s", "path": "/stock"}).json()
+    assert drain(src["job_id"])["state"] == "COMPLETED"
+    graph = {"nodes": [{"id": "d", "type": "source.dataset", "config": {"dataset_id": src["id"]}}, {"id": "o", "type": "output"}],
+             "edges": [{"source": "d", "target": "o"}]}
+    p = client.post("/api/v1/pipelines", headers=h(u, tid), json={"name": "copy", "graph": graph}).json()
+    dep = client.post("/api/v1/datasets", headers=h(u, tid), json={"name": "copy", "pipeline_id": p["id"]}).json()
+    assert drain(dep["job_id"])["state"] == "COMPLETED"
+    again = client.post(f"/api/v1/datasets/{src['id']}/refresh", headers=h(u, tid)).json()
+    job = drain(again["job_id"])  # drains the dependent's job too
+    assert job["result"]["refreshed"] == [dep["id"]]
+    with system_engine().begin() as s:
+        last = s.execute(text("select state, payload from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d "
+                              "order by created_at desc limit 1"), {"d": dep["id"]}).one()
+    assert last.state == "COMPLETED" and last.payload["upstream"] == [src["id"]]
+    rows = client.get(f"/api/v1/datasets/{dep['id']}/rows", headers=h(u, tid)).json()["rows"]
+    assert {"sku": "A", "qty": 2} in rows  # the dependent now holds the source's new version
+
+
+def test_csv_streams_in_batches_and_xlsx_has_a_row_cap(monkeypatch):
+    from udcp import datasets
+    chunks = list(datasets._csv_lines(["n"], ({"n": i} for i in range(2500))))
+    assert len(chunks) == 3 and chunks[0].startswith("\ufeffn\r\n")
+    assert list(csv.reader(io.StringIO("".join(chunks).lstrip("\ufeff"))))[-1] == ["2499"]
+    assert len(list(datasets._csv_lines(["n"], []))) == 1  # header only
+    monkeypatch.setattr(datasets, "XLSX_MAX_ROWS", 2)
+    with pytest.raises(UdcpError) as e:
+        datasets.table_file(["n"], [{"n": 1}] * 3, "xlsx", "x")  # the pipelines export shares this path
+    assert e.value.code == "VAL.EXPORT_TOO_LARGE" and "CSV" in e.value.entry["ko"]
+    assert datasets.table_file(["n"], [{"n": 1}] * 3, "csv", "x").media_type.startswith("text/csv")
+
+
+def test_a_token_limited_to_one_dataset_reaches_only_that_dataset(ws, base):
+    u, tid = ws()
+    cid = connection(u, tid, base)
+    a = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "a", "path": "/orders"}).json()
+    b = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "b", "path": "/orders"}).json()
+    drain(a["job_id"])
+    drain(b["job_id"])
+    t = client.post("/api/v1/api-tokens", headers=h(u, tid), json={"name": "a only", "dataset_ids": [a["id"]]})
+    assert t.status_code == 201 and t.json()["scopes"] == [f"datasets/{a['id']}"]
+    bearer = {"Authorization": f"Bearer {t.json()['token']}"}
+    assert client.get(f"/api/v1/datasets/{a['id']}/rows", headers=bearer).status_code == 200
+    assert client.get(f"/api/v1/datasets/{b['id']}/rows", headers=bearer).status_code == 403
+    assert client.get("/api/v1/datasets", headers=bearer).status_code == 403  # not even the list of names
+    assert client.post("/api/v1/api-tokens", headers=h(u, tid), json={"name": "x", "dataset_ids": [str(uuid.uuid4())]}).status_code == 404
+    assert client.post("/api/v1/api-tokens", headers=h(u, tid), json={"name": "x", "dataset_ids": [a["id"]],
+                                                                    "scopes": ["datasets"]}).status_code == 422

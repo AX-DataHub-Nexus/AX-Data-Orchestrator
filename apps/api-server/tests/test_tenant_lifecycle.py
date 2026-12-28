@@ -4,13 +4,13 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-import kc
+import idp
 from test_connections import client, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import worker
 from udcp.provisioning import system_engine
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 
 
 def _slug(owner, tid):
@@ -56,6 +56,9 @@ def test_worker_purges_after_the_grace_period(user):  # noqa: F811
     admin = create_engine(f"postgresql+psycopg://{e['PG_ADMIN_USER']}:{e['PG_ADMIN_PASSWORD']}@127.0.0.1:{e['PG_PORT']}/{e['PG_DATABASE']}")
     with admin.begin() as c:
         c.execute(text(f'create schema "{layer}" authorization udcp_owner'))
+    from udcp import storage
+    orphan = f"data/{tid}/{uuid.uuid4()}/{uuid.uuid4()}.jsonl.gz"  # no dataset_versions row points to it
+    storage.put(orphan, b"x")
     assert client.post("/api/v1/tenants/current/delete", headers=h(owner, tid), json={"confirm": _slug(owner, tid)}).status_code == 200
     worker.purge_tenants()  # not due yet: nothing happens
     with system_engine().begin() as s:
@@ -67,6 +70,7 @@ def test_worker_purges_after_the_grace_period(user):  # noqa: F811
         left = {t: s.execute(text(f"select count(*) from platform.{t} where tenant_id = :t"), {"t": tid}).scalar_one()
                 for t in ("memberships", "connections", "secret_versions")}
     assert state == "DELETED" and slug.startswith("zdel_")
+    assert storage.keys(f"data/{tid}/") == []  # purged by prefix, orphans included
     assert left == {"memberships": 0, "connections": 0, "secret_versions": 0}
     with admin.connect() as c:
         assert c.execute(text("select count(*) from pg_namespace where nspname = :n"), {"n": layer}).scalar() == 0

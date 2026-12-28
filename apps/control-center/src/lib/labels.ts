@@ -1,4 +1,4 @@
-import type { AiModels, ConnState } from './api'
+import type { AiModels, Connection, ConnState } from './api'
 import type { Tone } from './ui'
 
 export const STATE: Record<ConnState, [string, Tone]> = {
@@ -48,3 +48,13 @@ export function hint(p: AiModels['providers'][number], m: string, free?: AiModel
   const c = p.prices[m]
   return c == null ? 'Nexus 에이전트' : c === 0 ? 'Nexus 에이전트 · 무료' : `Nexus 에이전트 · ${c.toLocaleString('ko-KR')} 크레딧/건`
 }
+
+export const day = (s: string) => new Date(s).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
+
+// dataset ingest job states, and connections that cannot be read yet
+export const JOB: Record<string, [string, Tone]> = {
+  PENDING: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
+  COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
+}
+
+export const unusable = (c: Connection) => c.state === 'NOT_CONFIGURED' || c.state === 'DISABLED'

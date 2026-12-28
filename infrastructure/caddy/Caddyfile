@@ -1,5 +1,6 @@
-# Public entry (ADR-0012 §3). Caddy gets and renews Let's Encrypt certificates for both names on its own.
-# UDCP_PUBLIC_HOST: the console and API (e.g. nexus.example.com). auth.<host>: Keycloak's login pages.
+# Public entry (ADR-0015 §1): one origin. Caddy serves the built console and proxies /api/* to the API, and gets and
+# renews the Let's Encrypt certificate on its own. UDCP_PUBLIC_HOST: e.g. ax-cdp-product.<VM IP>.sslip.io.
+# No auth.<host> block: there is no Keycloak (login is Google OIDC through the API).
 {
 	email {$ACME_EMAIL}
 }
@@ -10,7 +11,9 @@
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 		X-Frame-Options DENY
-		Content-Security-Policy "frame-ancestors 'none'"
+		# review M2. Billing (UDCP_BILLING=on) loads js.tosspayments.com: add its origins to script-src/frame-src/connect-src then
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
 		-Server
 	}
 }
@@ -33,12 +36,4 @@
 		header /assets/* Cache-Control "public, max-age=31536000, immutable"
 		file_server
 	}
-}
-
-auth.{$UDCP_PUBLIC_HOST} {
-	import headers
-	# the admin console stays off the internet: use an SSH tunnel to 127.0.0.1:${KEYCLOAK_PORT} on the server
-	@admin path /admin* /realms/master*
-	respond @admin 404
-	reverse_proxy keycloak:8080
 }

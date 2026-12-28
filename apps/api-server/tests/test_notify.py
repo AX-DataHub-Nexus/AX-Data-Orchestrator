@@ -53,7 +53,7 @@ def test_failed_import_mails_managers_once_and_old_events_stay_quiet(tenant, mon
     got = inbox(owner)
     assert len(got) == 1 and "데이터 가져오기가 실패했어요" in got[0]["Subject"]
     body = httpx.get(f"{MAILPIT}/api/v1/message/{got[0]['ID']}").json()["Text"]
-    assert "db.internal" not in body and "svc" not in body and "/app/data" in body
+    assert "db.internal" not in body and "svc" not in body and "/app/w/zz_test_" in body and "/data" in body
     assert inbox(viewer) == []  # owners and admins only
 
     with system_engine().begin() as s:  # history from before the relay ran: marked published, never mailed
@@ -78,12 +78,12 @@ def test_a_newline_in_a_name_cannot_break_the_subject():
 
 
 def test_smtp_login_is_refused_without_tls(monkeypatch):
-    import smtplib
     from udcp import mail
     monkeypatch.setattr(mail, "SMTP_USER", "relay-user")
     monkeypatch.setattr(mail, "SMTP_STARTTLS", False)
-    with pytest.raises(smtplib.SMTPException):
+    with pytest.raises(UdcpError) as e:
         mail.send(["x@example.com"], "s", "b")
+    assert e.value.code == "NET.MAIL_FAILED"
 
 
 def test_a_mail_that_fails_to_send_is_retried_on_the_next_relay(tenant, monkeypatch):

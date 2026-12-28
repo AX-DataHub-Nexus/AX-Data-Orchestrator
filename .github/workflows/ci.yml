@@ -1,4 +1,4 @@
-# CI: real services only (Postgres, Keycloak, Mailpit, Valkey, S3 in docker compose). No mocks.
+# CI: real services only (Postgres, Mailpit, Valkey, S3 in docker compose). No mocks. Sign-in uses a local OIDC issuer in pytest.
 # shortcut: actions are pinned by major tag; pin to commit SHAs before the repo goes public.
 name: ci
 on:
@@ -43,8 +43,8 @@ jobs:
         run: make env
       - name: Start core stack and test fixtures
         run: make up fixtures
-      - name: Migrate, apply identity policy, verify, test
-        run: make migrate keycloak-sync verify test
+      - name: Migrate, verify, test
+        run: make migrate verify test
       - name: OpenAPI types are up to date
         run: make types && git diff --exit-code packages/types
       - name: Stack logs on failure

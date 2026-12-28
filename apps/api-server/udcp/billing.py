@@ -5,7 +5,7 @@ keys spend it. Every workspace also gets FREE_MESSAGES calls a month on the free
 Top-up flow (Toss Payments, one-time payment):
   1. POST /billing/topups (owner/admin): a PENDING top-up with a fresh order id; the console opens the Toss payment
      window with the public client key.
-  2. Toss redirects to /app/billing with paymentKey, orderId and amount; POST /billing/topups/confirm checks the
+  2. Toss redirects to /app/w/<slug>/billing with paymentKey, orderId and amount; POST /billing/topups/confirm checks the
      amount against the PENDING row, confirms it with Toss, and only then adds the credits (one transaction).
 Without TOSS_SECRET_KEY: development uses provider 'mock' (labelled mock everywhere, no money moves); any other
 environment answers BILLING.NOT_CONFIGURED (SKIPPED).
@@ -59,6 +59,17 @@ def _prices(raw: str) -> dict[str, int]:
 # switch to token-based prices if long conversations make some calls cost far more than others.
 # Only the free model's provider runs on operator keys (ADR-0014 §1, 2026-12-23): every other AI is the workspace's own key.
 PRICES = _prices(os.environ.get("UDCP_AI_CREDIT_MODELS", "gemini:gemini-3.5-flash-lite=5"))
+
+
+def enabled() -> bool:
+    """UDCP_BILLING=on takes card top-ups. Off (default, and anything but "on") refuses them: the operator has no
+    business registration yet, so no paid sales. The free allowance and operator-granted credits keep working."""
+    return os.environ.get("UDCP_BILLING", "off") == "on"
+
+
+def _require_enabled() -> None:
+    if not enabled():
+        raise UdcpError("BILLING.DISABLED", "UDCP_BILLING is off")
 
 
 def provider() -> str:
@@ -168,7 +179,7 @@ def free_left(tid) -> int:
 @router.get("/billing")
 def overview(ctx: TenantCtx = Depends(tenant)):
     try:
-        kind = provider()
+        kind = provider() if enabled() else None
     except UdcpError:
         kind = None
     with tenant_session(ctx.tenant_id) as s:
@@ -179,7 +190,7 @@ def overview(ctx: TenantCtx = Depends(tenant)):
             from platform.topups where state <> 'PENDING' order by created_at desc limit 12""")).mappings().all()
         ledger = s.execute(text("select delta, reason, ref, created_at from platform.credit_ledger "
                                 "order by id desc limit 20")).mappings().all()
-    return {"credits": bal, "packs": PACKS, "prices": [{"model": k, "credits": v} for k, v in PRICES.items()],
+    return {"credits": bal, "billing_enabled": enabled(), "packs": PACKS if enabled() else [], "prices": [{"model": k, "credits": v} for k, v in PRICES.items()],
             "free": {"month": month_start(), "used": min(usage.messages if usage else 0, FREE_MESSAGES), "quota": FREE_MESSAGES},
             "tokens": {"input": usage.input_tokens if usage else 0, "output": usage.output_tokens if usage else 0},
             "topups": [dict(t) | {"mock": t["provider"] == "mock"} for t in tops], "ledger": [dict(x) for x in ledger],
@@ -213,6 +224,7 @@ def _settle(s, tid, t, actor: str, failed: str | None, pkey, receipt, trace) -> 
 @router.post("/billing/topups", status_code=201)
 def start_topup(body: TopupIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, MANAGERS)
+    _require_enabled()
     if not ratelimit.take(ctx.tenant_id, "topup", 20, 3600):
         raise UdcpError("RATE.TEST_LIMITED", "20 top-ups per hour per workspace")
     pack = next((p for p in PACKS if p["amount"] == body.amount), None)
@@ -226,11 +238,12 @@ def start_topup(body: TopupIn, request: Request, ctx: TenantCtx = Depends(tenant
                                                    "p": kind, "u": ctx.principal.sub})
         record(s, ctx.tenant_id, ctx.principal.sub, "credits.topup_started", "topup", oid,
                {"amount": pack["amount"], "mock": kind == "mock"}, request.state.trace_id)
+        back = f"{CONSOLE_URL}/app/w/{s.execute(text('select slug from platform.tenants')).scalar_one()}/billing"  # RLS: own row
     return {"order_id": oid, "amount": pack["amount"], "credits": pack["credits"], "provider": kind, "mock": kind == "mock",
             "order_name": f"Nexus 크레딧 {pack['credits']:,}",
             "client_key": os.environ.get("TOSS_CLIENT_KEY") if kind == "toss" else None,
             "customer_key": str(uuid.uuid5(uuid.NAMESPACE_URL, f"udcp-tenant:{ctx.tenant_id}")),
-            "success_url": f"{CONSOLE_URL}/app/billing?topup=success", "fail_url": f"{CONSOLE_URL}/app/billing?topup=fail"}
+            "success_url": f"{back}?topup=success", "fail_url": f"{back}?topup=fail"}
 
 
 class ConfirmIn(BaseModel):
@@ -243,6 +256,7 @@ class ConfirmIn(BaseModel):
 def confirm_topup(body: ConfirmIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     """Idempotent: a repeated confirm of a DONE top-up returns it without adding credits again."""
     require_role(ctx, MANAGERS)
+    _require_enabled()
     if not ratelimit.take(ctx.tenant_id, "topup-confirm", 60, 3600):
         raise UdcpError("RATE.TEST_LIMITED", "60 confirms per hour per workspace")
     failed = None
@@ -286,14 +300,13 @@ def _receipt(d: dict) -> str | None:
     return r if isinstance(r, str) and r.startswith("https://") and len(r) <= 500 else None
 
 
-def reconcile_topups() -> int:
+def reconcile_topups(engine) -> int:
     """Worker sweep: Toss top-ups left PENDING (the browser never came back, or our side failed after Toss approved).
     Ask Toss by order id and settle: DONE adds the credits, ABORTED/EXPIRED/CANCELED fail it, a payment Toss never saw
     fails after a day. Needs an API-individual secret key (test_sk/live_sk); a widget key (gsk) cannot look up orders."""
     if not os.environ.get("TOSS_SECRET_KEY"):
         return 0
-    from .provisioning import system_engine
-    with system_engine().connect() as c:
+    with engine.connect() as c:  # the worker passes the udcp_system engine; the API process never loads it
         rows = c.execute(text("""select tenant_id, order_id, created_at < now() - interval '1 day' as stale from platform.topups
             where state = 'PENDING' and provider = 'toss' and created_at < now() - interval '15 minutes'
             order by created_at limit 20""")).all()

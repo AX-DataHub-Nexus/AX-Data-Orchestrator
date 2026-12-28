@@ -5,13 +5,13 @@ import uuid
 import psycopg
 import pytest
 
-import kc
+import idp
 import test_db_connections as pgt
 from test_connections import client, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 
 ADMIN, ADMIN_PW = os.environ.get("PG_ADMIN_USER"), os.environ.get("PG_ADMIN_PASSWORD")
-pytestmark = pytest.mark.skipif(not (kc.reachable() and ADMIN_PW and pgt.READER),
+pytestmark = pytest.mark.skipif(not (idp.reachable() and ADMIN_PW and pgt.READER),
                                 reason="SKIPPED: stack or PG_ADMIN_PASSWORD/PG_READER_PASSWORD missing (make up, make env)")
 
 

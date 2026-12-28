@@ -33,6 +33,22 @@ class Blocked(Exception):
     """Destination not allowed (non-global address, bad scheme). Message is safe to show; no IPs."""
 
 
+def classify_exc(exc: Exception) -> tuple[str, str]:
+    """(connection state, error code) for a failed outbound call. Shared by connection tests and the web-table fetch."""
+    if isinstance(exc, Blocked):
+        return "CONNECTION_FAILED", "NET.EGRESS_BLOCKED"
+    if isinstance(exc, socket.gaierror):
+        return "CONNECTION_FAILED", "NET.DNS_FAILED"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "TIMEOUT", "TIMEOUT.CONNECT"
+    if isinstance(exc, httpx.TimeoutException):
+        return "TIMEOUT", "TIMEOUT.READ"
+    if isinstance(exc, httpx.ConnectError):
+        return "CONNECTION_FAILED", "NET.TLS_FAILED" if "SSL" in str(exc) or "certificate" in str(exc) \
+            else "NET.CONNECT_REFUSED"
+    return "CONNECTION_FAILED", "NET.RESET"
+
+
 @dataclass
 class Reply:
     status: int

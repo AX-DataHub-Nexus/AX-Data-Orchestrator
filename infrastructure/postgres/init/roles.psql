@@ -58,8 +58,14 @@ GRANT USAGE ON SCHEMA platform, audit TO udcp_app, udcp_system;
 GRANT USAGE ON SCHEMA mart TO udcp_reader;
 ALTER DEFAULT PRIVILEGES FOR ROLE udcp_owner IN SCHEMA mart GRANT SELECT ON TABLES TO udcp_reader;
 
--- Keycloak (identity) gets its own role and database: no access to UDCP schemas.
+-- Keycloak is gone from production (ADR-0015 §3). The local dev compose may still run it until it is removed: only
+-- when KEYCLOAK_DB_PASSWORD is set and non-empty does it get its own role and database (no access to UDCP schemas).
+\if :{?keycloak_pw}
+SELECT (:'keycloak_pw' <> '') AS has_keycloak \gset
+\if :has_keycloak
 SELECT 'CREATE ROLE keycloak' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'keycloak') \gexec
 ALTER ROLE keycloak LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'keycloak_pw';
 SELECT 'CREATE DATABASE keycloak OWNER keycloak' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'keycloak') \gexec
 REVOKE ALL ON DATABASE keycloak FROM PUBLIC;
+\endif
+\endif

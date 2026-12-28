@@ -28,7 +28,7 @@ from . import ratelimit
 from .audit import record, require_role
 from .auth import TenantCtx, tenant
 from .connections import EDITORS
-from .datasets import _latest_rows, table_file
+from .datasets import _approved_before, _approved_now, _latest, column_names, table_file
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 
@@ -70,6 +70,8 @@ class Graph(BaseModel):
 class PipelineIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     graph: Graph = Field(default_factory=Graph)
+    row_version: int | None = None  # PUT: the version the editor loaded; a stale one is refused (409)
+    proposal_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")  # POST approving an agent proposal: once only
 
 
 class RunIn(BaseModel):
@@ -125,13 +127,6 @@ def _match(v, op: str, want) -> bool:
     if a is None or b is None:
         a, b = ("" if v is None else str(v)), str(want)
     return {"eq": a == b, "ne": a != b, "gt": a > b, "gte": a >= b, "lt": a < b, "lte": a <= b}[op]
-
-
-def _cols(rows: list[dict]) -> list[str]:
-    out: dict[str, None] = {}
-    for r in rows[:500]:
-        out.update(dict.fromkeys(r))
-    return list(out)
 
 
 def _q(ident: str) -> str:
@@ -208,15 +203,17 @@ def _transform(n: Node, ins: list[list[dict]], handles: list[str | None]) -> lis
     return rows  # output
 
 
-_NUMTXT = re.compile(r"^[+-]?[\d,]*\.?\d+\s*(원|%|개|건|kg|g|t|톤|명|천원|백만원)?$")
-_DATETXT = re.compile(r"^(\d{4})[-./]?(\d{1,2})[-./]?(\d{1,2})(?:[ T].*)?$")
+# Only units that never change the quantity's meaning; "500g" and "1t" stay text (mixed units would compare wrong).
+_NUMTXT = re.compile(r"^[+-]?(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?\s*(원|%|개|건|명)?$")
+# Dates need separators or exactly 8 digits ("202411" is a month, not 2024-01-01); a time part is kept, not cut.
+_DATETXT = re.compile(r"^(\d{4})(?:([-./])(\d{1,2})\2(\d{1,2})|(\d{2})(\d{2}))\.?$")
 
 
 def _as_num(v):
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return v
     t = str(v).strip()
-    if not _NUMTXT.match(t):
+    if not _NUMTXT.match(t) or not re.search(r"\d", t) or re.match(r"^[+-]?0\d", t):  # "00123" is a code
         return None
     t = re.sub(r"[^\d.+-]", "", t)
     try:
@@ -230,7 +227,7 @@ def _as_date(v):
     m = _DATETXT.match(str(v).strip())
     if not m:
         return None
-    y, mo, d = int(m[1]), int(m[2]), int(m[3])
+    y, mo, d = int(m[1]), int(m[3] or m[5]), int(m[4] or m[6])
     return f"{y:04d}-{mo:02d}-{d:02d}" if 1900 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31 else None
 
 
@@ -239,7 +236,7 @@ def tidy(rows: list[dict]) -> list[dict]:
     numbers or dates becomes numbers or ISO dates ("1,200원" -> 1200, "2026.12.01" -> "2026-12-01"), every date column
     gets <col>_연 and <col>_월 if missing, empty columns and duplicate rows go, columns are ordered key -> dates ->
     text -> numbers, and rows are sorted by the key (or first date, then text) so the result reads like an index."""
-    cols = _cols(rows)
+    cols = column_names(rows)
     clean = [{k: (v.strip() or None) if isinstance(v, str) else v for k, v in r.items()} for r in rows]
     kind: dict[str, str] = {}
     for c in cols:
@@ -248,10 +245,10 @@ def tidy(rows: list[dict]) -> list[dict]:
             continue  # all empty: dropped
         dates = [_as_date(v) for v in vals if not isinstance(v, (int, float))]
         nums = [_as_num(v) for v in vals]
-        if len(dates) == len(vals) and sum(d is not None for d in dates) >= 0.9 * len(vals) and \
-                not all(isinstance(v, (int, float)) for v in vals):
+        # every value must convert: a column with even one odd value stays text, so nothing is silently nulled
+        if len(dates) == len(vals) and all(d is not None for d in dates):
             kind[c] = "date"
-        elif sum(x is not None for x in nums) >= 0.9 * len(vals):
+        elif all(x is not None for x in nums):
             kind[c] = "number"
         else:
             kind[c] = "text"
@@ -304,7 +301,7 @@ If the steps cannot do it, answer {"steps": [], "summary": "<Korean: why, and wh
 def _fields(rows: list[dict]) -> list[dict]:
     from .browse import _kind_of, pii_column
     out = []
-    for name in _cols(rows):
+    for name in column_names(rows):
         vals = [r.get(name) for r in rows if r.get(name) not in (None, "")]
         kinds = {_kind_of(v) for v in vals}
         out.append({"name": name, "type": kinds.pop() if len(kinds) == 1 else "string", "pii": pii_column(name),
@@ -343,12 +340,45 @@ def _ai_plan(ctx: TenantCtx, cfg: dict, rows: list[dict], ai: bool = True) -> di
     return {"steps": steps, "summary": str(got.get("summary") or "")[:300], "model": used, "for": [ask, model]}
 
 
-def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int = PREVIEW_ROWS, ai: bool = True) -> dict:
-    """Execute the ancestors of `target` (default: the output node). A failing node fails only its descendants."""
+def _source_rows(ctx: TenantCtx, n: Node) -> tuple[list[dict], bool]:
+    """(rows, truncated) of one source node: a dataset's latest version, or one read-only query on a connection."""
     from .browse import readonly_query
     from .connections import unsealed
     from .presets import PRESETS
 
+    if n.type == "source.dataset":
+        rows, total = _latest(ctx, uuid.UUID(str(n.config.get("dataset_id"))), SOURCE_ROWS)
+        return rows, (total or 0) > len(rows)
+    conn, secret, _ = unsealed(ctx, uuid.UUID(str(n.config.get("connection_id"))), None)
+    if n.type == "source.table":
+        if not n.config.get("table"):
+            raise ValueError("table")
+        q = _q_mysql if PRESETS[conn["preset"]].get("kind") == "mysql" else _q
+        schema = n.config.get("schema") or ("public" if q is _q else None)
+        sql = f"select * from {q(str(schema)) + '.' if schema else ''}{q(str(n.config['table']))}"
+    else:
+        sql = str(n.config.get("sql") or "")
+    try:
+        out = readonly_query(conn, secret, sql, SOURCE_ROWS)
+    finally:
+        del secret
+    return out["rows"], out["truncated"]
+
+
+def _token_scopes_cover(ctx: TenantCtx, areas: set[str]) -> None:
+    """A scoped API token reads through a pipeline only what it could read directly (MEDIUM-4): a 'pipelines' token
+    without 'datasets' or 'connections' cannot pull those in as source blocks."""
+    if not areas or getattr(ctx.principal, "grant", None) is None:
+        return
+    with tenant_session(ctx.tenant_id) as s:
+        scopes = s.execute(text("select scopes from platform.api_tokens where id = :k"),
+                           {"k": ctx.principal.sub.removeprefix("token:")}).scalar()
+    if scopes is not None and not areas <= set(scopes):
+        raise UdcpError("PERM.DENIED", f"api token scopes lack {sorted(areas - set(scopes))}")
+
+
+def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int = PREVIEW_ROWS, ai: bool = True) -> dict:
+    """Execute the ancestors of `target` (default: the output node). A failing node fails only its descendants."""
     nodes, incoming, order = _order(g)
     if target is None:
         outs = [i for i, n in nodes.items() if n.type == "output"]
@@ -365,6 +395,8 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
             stack += [e.source for e in incoming[i]]
     if any(nodes[i].type in ("source.table", "source.sql") for i in need):
         require_role(ctx, EDITORS)  # the same people who may query a connection from the data screen
+    _token_scopes_cover(ctx, {"datasets" if nodes[i].type == "source.dataset" else "connections"
+                              for i in need if nodes[i].type.startswith("source.")})
     if not ratelimit.take(ctx.tenant_id, "pipeline", RUN_LIMIT, RUN_WINDOW):
         raise UdcpError("RATE.TEST_LIMITED", f"{RUN_LIMIT} pipeline runs per {RUN_WINDOW}s per workspace")
 
@@ -382,24 +414,9 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
                 continue
             if not lo <= len(edges) <= hi:
                 raise UdcpError("VAL.INVALID_INPUT", f"{n.type} takes {lo}-{hi} inputs")
-            truncated = False
-            if n.type == "source.dataset":
-                rows = _latest_rows(ctx, uuid.UUID(str(n.config.get("dataset_id"))), SOURCE_ROWS)
-            elif n.type in ("source.table", "source.sql"):
-                conn, secret, _ = unsealed(ctx, uuid.UUID(str(n.config.get("connection_id"))), None)
-                if n.type == "source.table":
-                    if not n.config.get("table"):
-                        raise ValueError("table")
-                    q = _q_mysql if PRESETS[conn["preset"]].get("kind") == "mysql" else _q
-                    schema = n.config.get("schema") or ("public" if q is _q else None)
-                    sql = f"select * from {q(str(schema)) + '.' if schema else ''}{q(str(n.config['table']))}"
-                else:
-                    sql = str(n.config.get("sql") or "")
-                try:
-                    out = readonly_query(conn, secret, sql, SOURCE_ROWS)
-                finally:
-                    del secret
-                rows, truncated = out["rows"], out["truncated"]
+            truncated = any(status.get(e.source, {}).get("truncated") for e in edges)  # a cut input cuts the output
+            if n.type.startswith("source."):
+                rows, truncated = _source_rows(ctx, n)
             elif n.type == "ai":
                 plan = _ai_plan(ctx, n.config, data[edges[0].source], ai)
                 extra["plan"] = plan
@@ -421,14 +438,23 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
             status[i] = {"state": "error", "code": "VAL.INVALID_INPUT", "message": CATALOG["VAL.INVALID_INPUT"]["ko"], **extra}
     rows = data.get(target)
     return {"nodes": status, "target": target,
-            "result": None if rows is None else {"columns": _cols(rows), "rows": rows[:preview], "total": len(rows)}}
+            "result": None if rows is None else {"columns": column_names(rows), "rows": rows[:preview], "total": len(rows),
+                                                 "truncated": bool(status.get(target, {}).get("truncated"))}}
+
+
+def result_of(out: dict, **details) -> dict:
+    """run_graph's result, or the first failing node's error code raised."""
+    if out["result"] is None:
+        bad = next((v for v in out["nodes"].values() if v["state"] == "error"), None)
+        raise UdcpError(bad["code"] if bad else "VAL.INVALID_INPUT", "pipeline did not produce a result", **details)
+    return out["result"]
 
 
 # ---- CRUD ----------------------------------------------------------------------------------------------------------
 
 def _row(r) -> dict:
     return {"id": str(r["id"]), "name": r["name"], "graph": r["graph"], "created_by": r["created_by"],
-            "updated_at": r["updated_at"].isoformat()}
+            "updated_at": r["updated_at"].isoformat(), "row_version": r["row_version"]}
 
 
 def _get(ctx: TenantCtx, pid: uuid.UUID):
@@ -453,10 +479,13 @@ def create(body: PipelineIn, request: Request, ctx: TenantCtx = Depends(tenant))
     stmt = text("insert into platform.pipelines (tenant_id, name, graph, created_by) values (:t, :n, :g, :u) "
                 "returning *").bindparams(bindparam("g", type_=JSONB))
     with tenant_session(ctx.tenant_id) as s:
+        if (before := _approved_before(s, ctx.tenant_id, "pipeline.proposal", body.proposal_id)) is not None:
+            return before
         r = s.execute(stmt, {"t": ctx.tenant_id, "n": body.name.strip(), "g": body.graph.model_dump(),
                              "u": ctx.principal.sub}).mappings().one()
         record(s, ctx.tenant_id, ctx.principal.sub, "pipeline.created", "pipeline", str(r["id"]), None,
                request.state.trace_id)
+        _approved_now(s, ctx.tenant_id, "pipeline.proposal", body.proposal_id, _row(r))
     return _row(r)
 
 
@@ -469,13 +498,16 @@ def get(pid: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
 def update(pid: uuid.UUID, body: PipelineIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, EDITORS)
     _order(body.graph)
-    # shortcut: last save wins; add a row_version check if several people edit one pipeline at once
-    stmt = text("update platform.pipelines set name = :n, graph = :g, updated_at = :at where id = :p returning *") \
+    # optimistic lock: without row_version (old clients, scripts) the save still applies, as before
+    stmt = text("update platform.pipelines set name = :n, graph = :g, updated_at = :at, row_version = row_version + 1 "
+                "where id = :p and (cast(:v as integer) is null or row_version = :v) returning *") \
         .bindparams(bindparam("g", type_=JSONB))
     with tenant_session(ctx.tenant_id) as s:
-        r = s.execute(stmt, {"p": pid, "n": body.name.strip(), "g": body.graph.model_dump(),
+        r = s.execute(stmt, {"p": pid, "n": body.name.strip(), "g": body.graph.model_dump(), "v": body.row_version,
                              "at": datetime.now(timezone.utc)}).mappings().one_or_none()
         if r is None:
+            if s.execute(text("select 1 from platform.pipelines where id = :p"), {"p": pid}).first():
+                raise UdcpError("CONFLICT.CONCURRENT_UPDATE", "pipeline changed since it was loaded", pipeline_id=str(pid))
             raise UdcpError("VAL.NOT_FOUND", "pipeline not found", pipeline_id=str(pid))
         record(s, ctx.tenant_id, ctx.principal.sub, "pipeline.updated", "pipeline", str(pid), None,
                request.state.trace_id)
@@ -505,11 +537,8 @@ def run(body: RunIn, ctx: TenantCtx = Depends(tenant)):
 def export(pid: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
     p = _get(ctx, pid)
     out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
-    if out["result"] is None:
-        bad = next((v for v in out["nodes"].values() if v["state"] == "error"), None)
-        raise UdcpError(bad["code"] if bad else "VAL.INVALID_INPUT", "pipeline did not produce a result",
-                        pipeline_id=str(pid))
-    cols, rows = out["result"]["columns"], out["result"]["rows"]
+    result = result_of(out, pipeline_id=str(pid))
+    cols, rows = result["columns"], result["rows"]
     with tenant_session(ctx.tenant_id) as s:
         record(s, ctx.tenant_id, ctx.principal.sub, "pipeline.exported", "pipeline", str(pid), {"rows": len(rows), "format": fmt},
                request.state.trace_id)

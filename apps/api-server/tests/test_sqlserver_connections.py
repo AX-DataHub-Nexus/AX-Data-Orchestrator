@@ -9,12 +9,12 @@ import threading
 import pytest
 from hypothesis import given, settings, strategies as st
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import dbprobe, mssqlprobe
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 PORT = int(os.environ.get("MSSQL_FIXTURE_PORT", "14333"))
 PASSWORD = os.environ.get("MSSQL_FIXTURE_PASSWORD")
 need_fixture = pytest.mark.skipif(not PASSWORD, reason="SKIPPED: MSSQL_FIXTURE_PASSWORD not set (make env, make fixtures)")

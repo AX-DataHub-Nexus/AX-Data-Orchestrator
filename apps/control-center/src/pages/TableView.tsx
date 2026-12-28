@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { api, type Catalog, type CatalogItem, type Recommendation } from '../lib/api'
-import { Dialog, dialogFooter } from '../lib/dialog'
+import { useState } from 'react'
+import { api, type Catalog, type CatalogItem } from '../lib/api'
+import { Dialog } from '../lib/dialog'
 import { Icon } from '../lib/icons'
-import { btn, Chip, ErrorBox, type Tone } from '../lib/ui'
+import { btn, Chip, ErrorBox } from '../lib/ui'
+import { WriteModeField } from '../components/data/WriteMode'
+import { WRITE_REPLACE, writeModeBody, writeModeError, type WriteMode } from '../components/data/writeRules'
 
 // Table view (docs/architecture/12 §browse): an ERD-style entity card with the table's columns and keys.
 // Names come from the source (untrusted): rendered as text only.
@@ -18,8 +19,10 @@ function locate(cat: Catalog, full: string) {
 
 // Plain-language meaning of a column from its name and type (a guess, labelled as such in the UI).
 const short = (t: string) => t.slice(t.lastIndexOf('.') + 1)
+
 // An identifier as SQL text: Postgres "x", MySQL `x` (the server re-checks the statement either way)
 const quote = (n: string, kind: string) => kind === 'mysql' ? `\`${n.replaceAll('`', '``')}\`` : `"${n.replaceAll('"', '""')}"`
+
 const WORDS: [RegExp, string][] = [
   [/^(e_?mail)$|email/, '이메일 주소예요.'], [/phone|mobile|tel/, '전화번호예요.'],
   [/password|passwd|pw_hash/, '비밀번호를 알아볼 수 없게 바꿔 저장한 값이에요.'],
@@ -35,9 +38,11 @@ const WORDS: [RegExp, string][] = [
   [/(^|_)by$|actor|user_sub|owner|author/, '누가 했는지(사용자) 기록해요.'],
   [/error|failure/, '실패했을 때 그 이유를 담아요.'],
 ]
+
 const WHEN: Record<string, string> = { created: '만들어진', updated: '마지막으로 바뀐', deleted: '지워진', expires: '만료되는', expired: '만료된',
   accepted: '수락된', revoked: '취소된', started: '시작된', finished: '끝난', completed: '끝난', sent: '보낸', paid: '결제된', canceled: '취소된',
   last_login: '마지막으로 로그인한', destroyed: '파기된', approved: '승인된', scheduled: '예정된', next_charge: '다음 결제 예정인' }
+
 function plainType(t: string): string {
   const x = t.toLowerCase()
   if (x.includes('uuid')) return '고유 식별 번호'
@@ -75,13 +80,15 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
   const [impAt, setImpAt] = useState<{ full: string | null; state: 'busy' | 'done' | 'idle'; error: unknown }>({ full: null, state: 'idle', error: null })
   const imp = impAt.full === full ? impAt.state : 'idle'
   const impErr = impAt.full === full ? impAt.error : null
+  const [wmAt, setWmAt] = useState<{ full: string | null; w: WriteMode }>({ full: null, w: WRITE_REPLACE })
+  const wm = wmAt.full === full ? wmAt.w : WRITE_REPLACE
   const importable = !!tenant && ['postgres', 'mysql'].includes(cat.kind) && (hit?.item.type === 'table' || hit?.item.type === 'view')
   const doImport = async () => {
     if (!hit || !tenant) return
     setImpAt({ full, state: 'busy', error: null })
     try {
       await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({
-        connection_id: cat.connection_id, name: hit.item.name.slice(0, 100), sql: `select * from ${quote(hit.group, cat.kind)}.${quote(hit.item.name, cat.kind)}` }) })
+        connection_id: cat.connection_id, name: hit.item.name.slice(0, 100), sql: `select * from ${quote(hit.group, cat.kind)}.${quote(hit.item.name, cat.kind)}`, ...writeModeBody(wm) }) })
       setImpAt({ full, state: 'done', error: null })
     } catch (e) { setImpAt({ full, state: 'idle', error: e }) }
   }
@@ -115,11 +122,15 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
           {importable && (
             <section aria-label="데이터셋으로 가져오기" className="grid gap-2">
               <div className="flex flex-wrap items-center gap-3">
-                <button type="button" className={btn('primary', 'sm')} disabled={imp !== 'idle'} onClick={() => void doImport()}>
+                <button type="button" className={btn('primary', 'sm')} disabled={imp !== 'idle' || !!writeModeError(wm)} onClick={() => void doImport()}>
                   {imp === 'busy' ? '가져오는 중…' : imp === 'done' ? '가져오기를 시작했어요' : '데이터셋으로 가져오기'}
                 </button>
                 <p className="text-[13px] text-sub" aria-live="polite">{imp === 'done' ? "'가져온 데이터' 탭에서 진행 상황을 볼 수 있어요." : '읽기만 해요. 앞에서부터 최대 1만 행을 가져와요.'}</p>
               </div>
+              <details className="rounded-xl border border-grey-100 px-4 py-3">
+                <summary className="cursor-pointer text-[14px] font-semibold text-body">새로 가져올 때 (선택)</summary>
+                <div className="mt-3"><WriteModeField value={wm} onChange={(w) => setWmAt({ full, w })} columns={it?.columns.map((c) => c.name)} /></div>
+              </details>
               <ErrorBox error={impErr} />
             </section>
           )}
@@ -200,148 +211,6 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
           {cols.length > 0 && <p className="-mt-3 text-[12px] text-sub">열에 마우스를 올리거나 누르면 오른쪽에 설명이 나와요 · PK 기본키 · FK 다른 표와 이어진 열 · IX 인덱스 · 설명은 이름과 타입으로 추정했어요</p>}
         </div>
       )}
-    </Dialog>
-  )
-}
-
-// ---- tuning: scan, pick, confirm, apply -------------------------------------------------------------------
-const SEVERITY: Record<Recommendation['severity'], [string, Tone]> = { high: ['높음', 'err'], medium: ['보통', 'warn'], low: ['낮음', 'grey'] }
-const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 }
-const GROUPS: [Recommendation['category'], string, string][] = [
-  ['optimize', '최적화', '공간과 통계: 정리되지 않은 행, 오래된 통계, 쓰이지 않는 인덱스'],
-  ['advance', '고도화', '구조: 기본키, 변경 시각 열, 큰 표 파티셔닝'],
-  ['tuning', '튜닝', '조회 속도: 외래키 인덱스, 잦은 전체 스캔'],
-  ['security', '보안', '권한과 개인정보: 공개 권한, 넓은 계정 권한, 암호화'],
-]
-
-// Printed through the browser ("PDF로 저장"): vector text with the page's own Korean font, no PDF library.
-function DiagnosisReport({ name, recs }: { name: string; recs: Recommendation[] }) {
-  const sev = (r: Recommendation) => SEVERITY[r.severity][0]
-  const first = recs.filter((r) => r.severity === 'high').slice(0, 8)
-  return createPortal(
-    <article id="print-report" className="text-[11pt] leading-relaxed text-black">
-      <h1 className="text-[20pt] font-bold">데이터 진단 리포트</h1>
-      <p className="mt-1 text-[10pt] text-body">{name} · {new Date().toLocaleString('ko-KR')} · Nexus</p>
-      <table className="mt-5 w-full border-collapse text-[10pt]">
-        <thead><tr>{['관점', '높음', '보통', '낮음', '합계'].map((h) => <th key={h} className="border border-grey-300 px-2 py-1 text-left">{h}</th>)}</tr></thead>
-        <tbody>{GROUPS.map(([cat, title]) => {
-          const list = recs.filter((r) => r.category === cat)
-          return <tr key={cat}><td className="border border-grey-300 px-2 py-1 font-semibold">{title}</td>
-            {(['high', 'medium', 'low'] as const).map((s) => <td key={s} className="border border-grey-300 px-2 py-1">{list.filter((r) => r.severity === s).length}</td>)}
-            <td className="border border-grey-300 px-2 py-1">{list.length}</td></tr>
-        })}</tbody>
-      </table>
-      {first.length > 0 && (<>
-        <h2 className="mt-6 text-[14pt] font-bold">먼저 할 일</h2>
-        <ol className="mt-1 list-decimal pl-5">{first.map((r) => <li key={r.id}>{r.title} — {r.target}</li>)}</ol>
-      </>)}
-      {GROUPS.map(([cat, title, what]) => {
-        const list = recs.filter((r) => r.category === cat)
-        return (
-          <section key={cat} className="mt-6">
-            <h2 className="text-[14pt] font-bold">{title} <span className="text-[10pt] font-normal text-body">{what}</span></h2>
-            {list.length === 0 ? <p className="mt-1">찾은 문제가 없어요.</p> : list.map((r) => (
-              <div key={r.id} className="mt-3 break-inside-avoid border-l-2 border-grey-300 pl-3">
-                <p className="font-semibold">{r.title} <span className="font-normal text-body">[{sev(r)}] {r.target}</span></p>
-                <p>{r.detail}</p>
-                {r.sql && <p className="mt-1 break-all font-mono text-[9pt]">개선 예시: {r.sql}</p>}
-                {r.risk && <p className="text-[9pt] text-body">{r.risk}</p>}
-              </div>
-            ))}
-          </section>
-        )
-      })}
-      <p className="mt-8 text-[9pt] text-body">읽기 전용으로 살펴본 결과예요. 열 이름과 통계로 추정한 항목이 있으니 적용 전에 확인해 주세요.</p>
-    </article>, document.body)
-}
-
-export function TuningDialog({ tenant, connId, name, open, onClose }: { tenant: string; connId: string; name: string; open: boolean; onClose: () => void }) {
-  const [recs, setRecs] = useState<Recommendation[] | null>(null)
-  const [cut, setCut] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-  const scan = async () => {
-    setBusy(true); setError(null)
-    try {
-      const r = await api<{ recommendations: Recommendation[]; truncated: boolean }>(`/connections/${connId}/tuning/scan`, { tenant, method: 'POST' })
-      setRecs(r.recommendations)
-      setCut(r.truncated)
-    }
-    catch (e) { setError(e) } finally { setBusy(false) }
-  }
-  useEffect(() => { if (open) void scan() }, [open, connId])  // eslint-disable-line react-hooks/exhaustive-deps -- rescan on open only
-  const print = () => {
-    const title = document.title
-    document.title = `데이터진단_${name}_${new Date().toISOString().slice(0, 10)}`  // the PDF's default file name
-    window.addEventListener('afterprint', () => { document.title = title }, { once: true })
-    window.print()
-  }
-
-  return (
-    <Dialog open={open} onClose={onClose} title="데이터 진단" size="lg">
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
-        <ErrorBox error={error} />
-        <p className="text-[14px] text-sub">이 연결을 읽기 전용으로 살펴보고 최적화·고도화·튜닝·보안 관점에서 고칠 점을 정리했어요. 원본 DB는 바꾸지 않아요.</p>
-        {busy && !recs && <ul className="grid gap-2" aria-hidden="true">{[0, 1, 2].map((i) => <li key={i} className="h-20 animate-pulse rounded-2xl bg-grey-100" />)}</ul>}
-        {recs && recs.length > 0 && (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {GROUPS.map(([cat, title]) => {
-              const list = recs.filter((r) => r.category === cat)
-              const high = list.filter((r) => r.severity === 'high').length
-              return <li key={cat} className="rounded-xl border border-grey-200 bg-white px-4 py-3"><p className="text-[13px] text-sub">{title}</p>
-                <p className="text-[20px] font-bold tabular-nums">{list.length}<span className="ml-1 text-[13px] font-medium text-sub">개</span></p>
-                {high > 0 && <p className="text-[12px] font-semibold text-err">높음 {high}</p>}</li>
-            })}
-          </ul>
-        )}
-        {cut && <p className="rounded-2xl bg-warn-weak px-4 py-3 text-[14px] text-warn">찾은 항목이 많아 중요한 순서로 앞의 200개만 보여 드려요. 고친 뒤 다시 진단하면 나머지가 보여요.</p>}
-        {recs && <DiagnosisReport name={name} recs={recs} />}
-        {recs && recs.length === 0 && <p className="rounded-2xl bg-ok-weak px-4 py-4 text-[15px] text-ok">손볼 곳을 찾지 못했어요. 잘 관리되고 있어요.</p>}
-        {recs && GROUPS.map(([cat, title, what]) => {
-          const list = recs.filter((r) => r.category === cat)
-          if (!list.length) return null
-          const kinds = [...new Set(list.map((r) => r.title))].map((t) => list.filter((r) => r.title === t))
-          return (
-            <details key={cat} open className="group/cat rounded-xl border border-grey-200">
-              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3.5 [&::-webkit-details-marker]:hidden">
-                <span className="text-[16px] font-bold">{title}</span>
-                <span className="text-[13px] text-sub">{list.length}개 · {what}</span>
-                <Icon name="chevron" className="ml-auto size-4 shrink-0 text-grey-400 transition-transform group-open/cat:rotate-180" />
-              </summary>
-              <ul className="grid gap-1 border-t border-grey-100 p-2">
-                {kinds.map((items) => {
-                  const r0 = items[0]
-                  const [sev, tone] = SEVERITY[items.reduce((a, r) => (SEVERITY_ORDER[r.severity] < SEVERITY_ORDER[a.severity] ? r : a)).severity]
-                  return (
-                    <li key={r0.title}>
-                      <details className="group/kind rounded-xl open:bg-grey-50">
-                        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2.5 hover:bg-grey-50 [&::-webkit-details-marker]:hidden">
-                          <span className="text-[15px] font-semibold text-ink">{r0.title}</span><Chip tone={tone}>{sev}</Chip>
-                          <span className="text-[13px] text-sub">{items.length}곳</span>
-                          <Icon name="chevron" className="ml-auto size-4 shrink-0 text-grey-400 transition-transform group-open/kind:rotate-180" />
-                        </summary>
-                        <ul className="grid gap-2 px-3 pb-3">
-                          {items.map((r) => (
-                            <li key={r.id} className="rounded-xl bg-white px-3.5 py-3">
-                              <p className="truncate text-[14px] font-semibold text-ink">{r.target}</p>
-                              <p className="mt-0.5 text-[14px] text-body">{r.detail}</p>
-                              {r.sql && <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg bg-grey-50 px-3 py-2 text-[12px] text-grey-800">{r.sql}</code>}
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    </li>
-                  )
-                })}
-              </ul>
-            </details>
-          )
-        })}
-        <div className={dialogFooter}>
-          <button type="button" className={btn('grey', 'lg')} onClick={() => void scan()} disabled={busy}>{busy ? '살펴보는 중…' : '다시 점검'}</button>
-          <button type="button" className={btn('primary', 'lg')} onClick={print} disabled={!recs}><Icon name="download" className="size-4" />리포트 PDF</button>
-        </div>
-      </div>
     </Dialog>
   )
 }

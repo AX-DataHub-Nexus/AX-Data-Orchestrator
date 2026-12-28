@@ -34,4 +34,5 @@ delete from platform.outbox         where tenant_id in (select id from gone);
 delete from platform.idempotency_keys where tenant_id in (select id from gone);
 delete from platform.jobs           where tenant_id in (select id from gone);
 delete from platform.tenants        where id in (select id from gone);
+delete from platform.free_usage     where month like 'zz%' or counter = 'nic_tx_raw';  -- test_freetier's fake months and NIC reading (dev has no NIC file)
 commit;

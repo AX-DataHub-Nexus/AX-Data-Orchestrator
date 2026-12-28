@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from fastapi.testclient import TestClient
 
-import kc
+import idp
 from test_members import h, workspace
 from udcp import research
 from udcp.errors import UdcpError
@@ -127,9 +127,9 @@ def test_private_address_is_blocked(monkeypatch):
     assert e.value.code == "NET.EGRESS_BLOCKED"
 
 
-@pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+@pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 def test_api_route_and_draft_is_accepted_by_connections(base):
-    u = kc.User()
+    u = idp.User()
     try:
         tid = workspace(u)
         r = client.post("/api/v1/research/openapi", headers=h(u, tid), json={"url": base + "/v3.json"})

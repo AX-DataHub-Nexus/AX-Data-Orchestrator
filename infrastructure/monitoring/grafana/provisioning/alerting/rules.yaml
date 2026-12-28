@@ -54,21 +54,21 @@ groups:
         execErrState: Error
         annotations: {summary: '최근 1시간 동안 워커 정리 작업(키 만료, 보존 기간 정리, 예약 동기화 등)이 여러 번 실패했어요. 워커 로그의 "failed" 줄을 확인하세요.'}
         labels: {severity: warning}
-      - uid: udcp-transit-down
-        title: KMS(OpenBao) 봉인 또는 토큰 갱신 실패
+      - uid: udcp-kek-down
+        title: KEK 키링 로드 실패
         condition: C
         data:
           - refId: A
             relativeTimeRange: {from: 600, to: 0}
             datasourceUid: prom
-            model: {refId: A, instant: true, expr: 'min(udcp_transit_ok)'}
+            model: {refId: A, instant: true, expr: 'min(udcp_kek_ok)'}
           - refId: C
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1]}}]}
         for: 5m
         noDataState: OK
         execErrState: Error
-        annotations: {summary: 'OpenBao가 봉인됐거나 Transit 토큰을 갱신하지 못했어요. 연결 키를 쓰는 작업이 모두 실패해요. unseal하거나 토큰을 다시 발급하세요(deploy.md §4).'}
+        annotations: {summary: '워커가 KEK 키링(/run/udcp/kek)을 읽지 못했어요. 연결 키를 쓰는 작업이 모두 실패해요. 호스트의 udcp-secrets.service 상태를 확인하세요(docs/security/security-architecture.md §3).'}
         labels: {severity: critical}
       - uid: udcp-disk-low
         title: 디스크 여유 10% 미만
@@ -150,3 +150,37 @@ groups:
         execErrState: Error
         annotations: {summary: '공개 주소의 TLS 인증서가 14일 안에 만료돼요. 리버스 프록시의 자동 갱신 로그를 확인하세요.'}
         labels: {severity: critical}
+      # Log-based until the worker exports a job-outcome counter (launch audit item 12): this catches only crashes
+      # (INTERNAL.UNEXPECTED). Failures with a catalog code (source down, auth) are not logged and are not counted here.
+      - uid: udcp-job-crashes
+        title: 작업 예기치 않은 오류 반복
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({service_name="udcp-worker"} |= "job failed job=" [1h]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [5]}}]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '최근 1시간 동안 작업이 예기치 않은 오류(INTERNAL.UNEXPECTED)로 5번 넘게 멈췄어요. Loki에서 "job failed" 줄과 trace를 확인하세요.'}
+        labels: {severity: warning}
+      - uid: udcp-assistant-crashes
+        title: AI 도우미 예기치 않은 오류 반복
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({service_name="udcp-api"} |= "assistant stream failed" [1h]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [5]}}]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '최근 1시간 동안 AI 도우미 응답이 예기치 않은 오류로 5번 넘게 끊겼어요. Loki에서 "assistant stream failed" 줄을 확인하세요. 공급자 한도 초과처럼 분류된 오류는 여기에 잡히지 않아요.'}
+        labels: {severity: warning}

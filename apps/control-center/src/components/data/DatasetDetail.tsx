@@ -1,0 +1,244 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api, curlExample, download, errorCode, type Dataset, type DatasetRun } from '../../lib/api'
+import { Icon } from '../../lib/icons'
+import { ago, JOB } from '../../lib/labels'
+import { navigate } from '../../lib/nav'
+import { Select } from '../../lib/select'
+import { btn, Chip, Empty, ErrorBox, input } from '../../lib/ui'
+import { DatasetChart } from '../../pages/Chart'
+import { ValueCell } from './ValueCell'
+
+const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED'])
+const PREVIEW = 20
+const MAX_COLS = 12
+
+// Last runs of one dataset. Remounted (key) when the list's job state changes, so it follows the 3 s polling.
+function Runs({ tenant, id, edit, onChanged }: { tenant: string; id: string; edit: boolean; onChanged: () => void }) {
+  const [runs, setRuns] = useState<DatasetRun[] | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const load = useCallback(() => api<DatasetRun[]>(`/datasets/${id}/runs`, { tenant }).then(setRuns, setError), [tenant, id])
+  useEffect(() => { void load() }, [load])
+  const cancel = async (jid: string) => {
+    try { await api(`/datasets/${id}/runs/${jid}/cancel`, { tenant, method: 'POST' }); await load(); onChanged() } catch (err) { setError(err) }
+  }
+  if (!runs?.length) return <ErrorBox error={error} />
+  const what = (r: DatasetRun) => r.state === 'FAILED' ? (r.error_message ?? r.error_code ?? '')
+    : r.state === 'COMPLETED' ? (r.unchanged ? '변경 없음 · 새 버전 안 만듦' : `${(r.rows ?? 0).toLocaleString()}행${r.truncated ? ' (일부만)' : ''}`)
+    : r.state === 'RETRYING' ? `다시 시도 ${r.attempt}/${r.max_attempts}${r.error_message ? ` · ${r.error_message}` : ''}` : ''
+  return (
+    <div>
+      <p className="mb-2 text-[15px] font-semibold">실행 이력</p>
+      <ErrorBox error={error} />
+      <ul className="grid gap-1.5">
+        {runs.map((r) => {
+          const [label, tone] = JOB[r.state] ?? [r.state, 'grey']
+          return (
+            <li key={r.id} className="flex min-w-0 items-center gap-2 text-[14px]">
+              <Chip tone={tone}>{label}</Chip>
+              <span className="shrink-0 text-sub">{ago(r.created_at)}</span>
+              <span className="min-w-0 flex-1 truncate" title={what(r)}>{what(r)}</span>
+              {edit && r.cancellable && <button className={btn('grey', 'sm')} onClick={() => void cancel(r.id)}>취소</button>}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+const MAX_WHERE = 10
+
+// The latest version's rows, a page at a time, optionally kept to rows whose column equals a value (rows API where=).
+// version is pinned so paging never jumps to a newer version halfway.
+function RowsTable({ tenant, id, version, columns, cols }: { tenant: string; id: string; version: string; columns: string[]; cols: string[] }) {
+  const [where, setWhere] = useState<[string, string][]>([])
+  const [offset, setOffset] = useState(0)
+  const [col, setCol] = useState(columns[0] ?? '')
+  const [val, setVal] = useState('')
+  const [page, setPage] = useState<{ rows: Record<string, unknown>[]; total: number } | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  useEffect(() => {
+    const q = new URLSearchParams({ limit: String(PREVIEW), offset: String(offset), version })
+    for (const [c, v] of where) q.append('where', `${c}=${v}`)
+    api<{ rows: Record<string, unknown>[]; total: number }>(`/datasets/${id}/rows?${q}`, { tenant }).then((r) => { setPage(r); setError(null) }, setError)
+  }, [tenant, id, version, where, offset])
+  const add = () => {
+    if (!col || where.length >= MAX_WHERE) return
+    setWhere([...where.filter(([c]) => c !== col), [col, val]]); setOffset(0); setVal('')
+  }
+  const drop = (c: string) => { setWhere(where.filter(([x]) => x !== c)); setOffset(0) }
+  const n = page?.rows.length ?? 0
+  return (
+    <div className="grid gap-2">
+      <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); add() }} aria-label="행 거르기">
+        <Select size="sm" label="거를 열" className="w-44" value={col} onChange={setCol} options={columns.map((c) => ({ value: c, label: c }))} />
+        <input className={`${input} h-10 w-48 text-[14px]`} aria-label="같은 값" placeholder="이 값과 같은 행" maxLength={1000} value={val} onChange={(e) => setVal(e.target.value)} />
+        <button className={btn('grey', 'sm')} disabled={!col || where.length >= MAX_WHERE}>조건 추가</button>
+        {where.length >= MAX_WHERE && <span className="text-[13px] text-sub">조건은 {MAX_WHERE}개까지예요.</span>}
+      </form>
+      {where.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="적용한 조건">
+          {where.map(([c, v]) => (
+            <li key={c} className="inline-flex items-center gap-1 rounded-md bg-primary-weak py-0.5 pl-2 pr-0.5 text-[12px] font-semibold text-primary-text">
+              <span className="font-mono">{c} = {v === '' ? '(빈 값)' : v}</span>
+              <button type="button" className="grid size-6 place-items-center rounded hover:bg-white/60 focus-visible:outline-2 focus-visible:outline-primary" aria-label={`${c} 조건 빼기`} onClick={() => drop(c)}><Icon name="x" className="size-3.5" /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorBox error={error} />
+      {page && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-sub tabular-nums">
+            <span role="status">{where.length ? '조건에 맞는 ' : '전체 '}{page.total.toLocaleString()}행{n ? ` 중 ${(offset + 1).toLocaleString()}–${(offset + n).toLocaleString()}행` : ''}</span>
+            <span className="flex gap-2">
+              <button type="button" className={btn('grey', 'sm')} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PREVIEW))}>이전</button>
+              <button type="button" className={btn('grey', 'sm')} disabled={offset + n >= page.total} onClick={() => setOffset(offset + PREVIEW)}>다음</button>
+            </span>
+          </div>
+          {n === 0 ? <p className="rounded-xl bg-white px-3 py-6 text-center text-[14px] text-sub">맞는 행이 없어요.</p> : (
+            <div className="overflow-x-auto rounded-xl bg-white">
+              <table className="w-full text-left text-[13px]">
+                <caption className="sr-only">데이터 행 {(offset + 1).toLocaleString()}–{(offset + n).toLocaleString()}</caption>
+                <thead><tr>{cols.map((c) => <th key={c} scope="col" className="whitespace-nowrap border-b border-grey-100 px-3 py-2 font-semibold">{c}</th>)}</tr></thead>
+                {/* eslint-disable-next-line react/no-array-index-key -- rows have no id */}
+                <tbody>{page.rows.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c} className="max-w-[220px] truncate border-b border-grey-50 px-3 py-2 align-top"><ValueCell v={r[c]} /></td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; id: string; edit: boolean; jobState: string | null; onRefreshed: () => void }) {
+  const [d, setD] = useState<Dataset | null>(null)
+  const [rows, setRows] = useState<Record<string, unknown>[] | null>(null)
+  const [total, setTotal] = useState(0)
+  const [allCols, setAllCols] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  // only a finished run brings a new version: in-flight state changes (PENDING -> RUNNING ...) share one key
+  const settled = jobState && !TERMINAL.has(jobState) ? 'busy' : jobState
+  useEffect(() => {
+    api<Dataset>(`/datasets/${id}`, { tenant }).then((x) => {
+      setD(x)
+      if (x.latest) api<{ rows: Record<string, unknown>[]; total: number }>(`/datasets/${id}/rows?limit=500`, { tenant }).then((r) => { setRows(r.rows); setTotal(r.total) }, setError)
+    }, setError)
+  }, [tenant, id, settled])
+  const refresh = async () => {
+    try { await api(`/datasets/${id}/refresh`, { tenant, method: 'POST' }); onRefreshed() } catch (err) { setError(err) }
+  }
+  const schedule = async (v: string) => {
+    try {
+      const r = await api<{ every_hours: 1 | 6 | 24 | null; next_sync_at: string | null }>(`/datasets/${id}/schedule`, { tenant, method: 'PUT', body: JSON.stringify({ every_hours: v ? Number(v) : null }) })
+      setD((x) => x && { ...x, sync_every_hours: r.every_hours, next_sync_at: r.next_sync_at })
+    } catch (err) { setError(err) }
+  }
+  const remove = async () => {
+    if (!d || !window.confirm(`'${d.name}' 데이터셋과 모든 버전을 지울까요? 연결과 원본은 그대로예요.`)) return
+    try { await api(`/datasets/${id}`, { tenant, method: 'DELETE' }); onRefreshed() } catch (err) { setError(err) }
+  }
+  const csv = () => { setError(null); if (d) void download(`/datasets/${id}/export.csv`, tenant, `${d.name}.csv`).catch(setError) }
+  const fieldNames = d?.latest?.fields.map((f) => f.name) ?? []
+  const cols = allCols ? fieldNames : fieldNames.slice(0, MAX_COLS)
+  return (
+    <div className="mt-3 grid gap-4 rounded-2xl bg-grey-50 p-4">
+      <ErrorBox error={error} action={errorCode(error) === 'VAL.EXPORT_TOO_LARGE' && <button className={btn('grey', 'sm')} onClick={csv}>CSV로 받기</button>} />
+      {d && !d.latest && <Empty icon="table" title="아직 가져온 데이터가 없어요" body="가져오기를 실행하면 최신 버전과 행 수가 여기에 보여요." />}
+      {d?.latest && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="flex-1 text-[15px] text-sub">{d.latest.row_count.toLocaleString()}행 · 열 {d.latest.fields.length}개 · 버전 {d.versions.length}개</p>
+            <button className={btn('grey', 'sm')} onClick={csv}>CSV 받기</button>
+            <button className={btn('grey', 'sm')} onClick={() => { setError(null); void download(`/datasets/${id}/export.xlsx`, tenant, `${d.name}.xlsx`).catch(setError) }}>Excel 받기</button>
+            {edit && <button className={btn('grey', 'sm')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" />새로 가져오기</button>}
+            {edit && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
+              options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}
+          </div>
+          {d.next_sync_at && <p className="-mt-2 text-[13px] text-sub">다음 자동 새로고침: {new Date(d.next_sync_at).toLocaleString('ko-KR')}</p>}
+          <details className="rounded-xl border border-grey-200 bg-white px-4 py-3">
+            <summary className="cursor-pointer text-[14px] font-semibold">API로 쓰기 <span className="font-normal text-sub">· OpenAPI 3.1</span></summary>
+            <div className="mt-3 grid gap-2 text-[13px]">
+              <p className="text-sub">이 데이터셋의 최신 버전을 다른 서비스에서 바로 읽을 수 있어요. 데이터셋 권한이 있는 API 토큰을 만들어 Authorization 헤더에 넣으세요.</p>
+              <pre className="overflow-x-auto rounded-lg bg-grey-50 p-3 font-mono text-[12px] leading-relaxed">{curlExample(tenant, `${window.location.origin}/api/v1/datasets/${id}/rows?limit=100&offset=0`)}</pre>
+              <div className="flex flex-wrap gap-2">
+                <button className={btn('primary', 'sm')} onClick={() => navigate(`/app/api-docs?dataset=${id}`)}>API 문서 열기</button>
+                <button className={btn('grey', 'sm')} onClick={() => void download(`/datasets/${id}/openapi.json`, tenant, `${d.name}.openapi.json`).catch(setError)}>OpenAPI 문서 받기</button>
+                <button className={btn('weak', 'sm')} onClick={() => navigate('/app/billing?tab=tokens')}>API 토큰 만들기</button>
+              </div>
+            </div>
+          </details>
+          {d.latest.suggestions.length > 0 && <Advice items={d.latest.suggestions} />}
+          {rows && rows.length > 0 && <DatasetChart key={d.latest.id} rows={rows} fields={d.latest.fields} />}
+          {rows && rows.length > 0 && (
+            <div className="grid gap-1.5">
+            <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-sub tabular-nums">
+              <span>전체 {Math.max(total, d.latest.row_count).toLocaleString()}행{rows.length > PREVIEW ? ` · 차트는 처음 ${rows.length.toLocaleString()}행 기준` : ''}</span>
+              {fieldNames.length > MAX_COLS && (
+                <span>{fieldNames.length}개 열 중 {cols.length}개 표시 <button className="font-semibold text-primary-text hover:underline" onClick={() => setAllCols((v) => !v)}>{allCols ? `${MAX_COLS}개만 보기` : '모든 열 보기'}</button></span>
+              )}
+            </p>
+            <RowsTable key={d.latest.id} tenant={tenant} id={id} version={d.latest.id} columns={fieldNames} cols={cols} />
+            </div>
+          )}
+        </>
+      )}
+      <Runs key={jobState ?? ''} tenant={tenant} id={id} edit={edit} onChanged={onRefreshed} />
+      {edit && d && (
+        <div className="flex justify-end">
+          <button className={btn('danger', 'sm')} onClick={() => void remove()}>데이터셋 삭제</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Profile advice by kind: what to check first (warn), then suggestions (info), each group with its next step.
+const ADVICE: { key: string; title: string; about: string; codes: string[]; action?: [string, string] }[] = [
+  { key: 'privacy', title: '개인정보', about: '외부로 보내거나 공유하기 전에 확인하세요', codes: ['PII'], action: ['데이터 가공에서 빼기', '/app/pipelines'] },
+  { key: 'quality', title: '데이터 품질', about: '비어 있거나 값이 하나뿐인 열', codes: ['EMPTY', 'MOSTLY_EMPTY', 'CONSTANT'], action: ['자동 정리로 다듬기', '/app/pipelines'] },
+  { key: 'structure', title: '구조와 키', about: '행을 구분하는 열, 바뀐 열, 안에 든 목록', codes: ['NO_KEY', 'KEY', 'SCHEMA_DRIFT', 'NESTED_LIST'] },
+  { key: 'coverage', title: '수집 범위', about: '아직 다 가져오지 않은 데이터', codes: ['MORE_PAGES'] },
+  { key: 'use', title: '활용', about: '이 데이터로 바로 할 수 있는 일', codes: ['DATE'], action: ['데이터 가공에서 쓰기', '/app/pipelines'] },
+]
+
+function Advice({ items }: { items: { level: string; code: string; message: string; field?: string | null }[] }) {
+  const groups = ADVICE.map((g) => ({ ...g, list: items.filter((s) => g.codes.includes(s.code)) }))
+  const known = new Set(ADVICE.flatMap((g) => g.codes))
+  const other = items.filter((s) => !known.has(s.code))
+  if (other.length) groups.push({ key: 'other', title: '기타', about: '', codes: [], list: other })
+  const shown = groups.filter((g) => g.list.length).sort((a, b) => Number(b.list.some((s) => s.level === 'warn')) - Number(a.list.some((s) => s.level === 'warn')))
+  const warns = items.filter((s) => s.level === 'warn').length
+  return (
+    <section aria-label="데이터 점검 결과" className="grid gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-[15px] font-semibold">데이터 점검 결과</h3>
+        <p className="text-[13px] text-sub tabular-nums">확인 필요 {warns}건 · 제안 {items.length - warns}건</p>
+      </div>
+      <div className="grid gap-2 md:grid-cols-2">
+        {shown.map((g) => {
+          const warn = g.list.some((s) => s.level === 'warn')
+          return (
+            <div key={g.key} className={`grid content-start gap-2 rounded-xl border bg-white p-3.5 ${warn ? 'border-warn/40' : 'border-grey-200'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 text-[14px] font-semibold">{g.title} <span className="font-normal text-sub tabular-nums">{g.list.length}</span></p>
+                <Chip tone={warn ? 'warn' : 'blue'}>{warn ? '확인 필요' : '제안'}</Chip>
+              </div>
+              {g.about && <p className="-mt-1 text-[12px] text-sub">{g.about}</p>}
+              <ul className="grid gap-1.5">
+                {g.list.map((s) => (
+                  <li key={s.code + (s.field ?? '')} className="flex min-w-0 items-start gap-2 text-[14px] leading-relaxed">
+                    <span aria-hidden="true" className={`mt-2 size-1.5 shrink-0 rounded-full ${s.level === 'warn' ? 'bg-warn' : 'bg-primary'}`} />
+                    <span className="min-w-0 break-words">{s.message}</span>
+                  </li>
+                ))}
+              </ul>
+              {g.action && <button className={`${btn('weak', 'sm')} justify-self-start`} onClick={() => navigate(g.action![1])}>{g.action[0]}</button>}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}

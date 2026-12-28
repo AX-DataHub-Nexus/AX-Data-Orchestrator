@@ -25,6 +25,7 @@ from .connections import EDITORS, _take_test_slot, classify, unsealed
 from .db import tenant_session
 from .errors import UdcpError
 from .presets import PRESETS
+from .profile import PII, pii_column  # noqa: F401 - pii_column re-exported for pipelines/tuning
 
 router = APIRouter(prefix="/api/v1")
 
@@ -326,15 +327,6 @@ PURPOSES = [
 GENERIC = {"item", "items", "line", "lines", "detail", "details", "entry", "entries", "version", "versions", "history"}
 WORDS = {w: k for k, _, _, words in reversed(PURPOSES) for w in words.split()}
 LABEL = {k: (label, about) for k, label, about, _ in PURPOSES}
-PII = re.compile(r"(^|_)(e?mail|phone|mobile|tel|(first|last|full|real|given|family|person|customer|member|user|"
-                 r"employee|contact|patient|student|recipient|holder)_?name|address|birth|birthday|ssn|rrn|resident|passport|"
-                 r"ip(_?addr)?)($|_)", re.I)
-PEOPLE = re.compile(r"(^|_)(users?|customers?|members?|employees?|people|persons?|contacts?|patients?|students?|staff)($|_)", re.I)
-
-
-def pii_column(col: str, table: str = "") -> bool:
-    """A bare `name` is a person's name only in a table of people (a product or workspace name is not personal data)."""
-    return bool(PII.search(col)) or (col.lower() == "name" and bool(PEOPLE.search(table)))
 TIME = re.compile(r"(^|_)(created|updated|occurred|deleted|timestamp|time|date|at|ts)($|_)", re.I)
 MONEY = re.compile(r"(^|_)(amount|price|total|cost|fee|revenue|balance|paid|currency|tax)($|_)", re.I)
 FILES = {"csv": "data", "tsv": "data", "parquet": "data", "json": "data", "jsonl": "data", "xlsx": "data", "avro": "data",

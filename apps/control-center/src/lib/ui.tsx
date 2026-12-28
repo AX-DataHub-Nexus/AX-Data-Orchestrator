@@ -4,8 +4,8 @@ import { Icon, type IconName } from './icons'
 
 export const ROLE_KO = { owner: '소유자', admin: '관리자', editor: '편집자', viewer: '뷰어' } as const
 
-// onRetry: for load failures, so the page is not stuck on an error until a full reload.
-export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+// onRetry: for load failures, so the page is not stuck on an error until a full reload. action: another way forward.
+export function ErrorBox({ error, onRetry, action }: { error: unknown; onRetry?: () => void; action?: ReactNode }) {
   if (!error) return null
   const p = error instanceof ApiError ? error.problem : null
   const offline = !p && typeof navigator !== 'undefined' && !navigator.onLine
@@ -17,6 +17,7 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
         {p?.trace_id && <p className="mt-1 break-all text-[12px] text-sub">문의할 때 이 코드를 알려 주세요 · <span className="font-mono">{p.trace_id}</span></p>}
       </div>
       {onRetry && <button className={btn('grey', 'sm')} onClick={onRetry}>다시 시도</button>}
+      {action}
     </div>
   )
 }
@@ -124,4 +125,10 @@ export function EgressNote() {
       {ips.map((ip) => <code key={ip} className="mr-1 inline-block rounded-md bg-grey-100 px-1.5 py-0.5 font-mono text-[13px] text-ink">{ip}</code>)}
     </span>
   )
+}
+
+// Writes text to the clipboard and keeps saying so; give it a new key when the text changes.
+export function CopyButton({ text, size = 'md' }: { text: string; size?: keyof typeof SIZES }) {
+  const [copied, setCopied] = useState(false)
+  return <button type="button" className={btn('grey', size)} onClick={() => { void navigator.clipboard.writeText(text); setCopied(true) }}>{copied ? '복사됨' : '복사'}</button>
 }

@@ -7,21 +7,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from sqlalchemy import text
 
-import kc
+import idp
 from test_members import client, h, invite, invite_token, workspace
 from udcp import billing
 from udcp.db import tenant_session
 from udcp.errors import UdcpError
 from udcp.provisioning import system_engine
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 
 
 @pytest.fixture
 def ws(monkeypatch):
     monkeypatch.delenv("TOSS_SECRET_KEY", raising=False)
     monkeypatch.delenv("TOSS_CLIENT_KEY", raising=False)
-    u = kc.User()
+    u = idp.User()
     yield u, workspace(u)
     u.delete()
 
@@ -42,7 +42,7 @@ def test_mock_topup_adds_credits_once(ws):
     over = client.get("/api/v1/billing", headers=h(u, tid)).json()
     assert over["credits"] == 0 and over["free"]["quota"] == billing.FREE_MESSAGES and over["checkout"]["provider"] == "mock"
     t = start(u, tid)
-    assert t["mock"] and t["credits"] == 10000 and t["success_url"].endswith("/app/billing?topup=success")
+    assert t["mock"] and t["credits"] == 10000 and "/app/w/zz_test_" in t["success_url"] and t["success_url"].endswith("/billing?topup=success")
     assert confirm(u, tid, t, amount=1).json()["error_code"] == "VAL.INVALID_INPUT"  # the browser's amount is not trusted
     r = confirm(u, tid, t)
     assert r.status_code == 200 and r.json() == {"state": "DONE", "credits": 10000, "balance": 10000}
@@ -52,9 +52,24 @@ def test_mock_topup_adds_credits_once(ws):
     assert client.post("/api/v1/billing/topups", headers=h(u, tid), json={"amount": 1234}).json()["error_code"] == "VAL.INVALID_INPUT"
 
 
+def test_billing_off_refuses_top_ups_but_keeps_credits(ws, monkeypatch):
+    u, tid = ws
+    t = start(u, tid)  # started while on
+    from udcp import admin
+    admin.adjust_credits(client.get("/api/v1/tenants/current", headers=h(u, tid)).json()["slug"], 300, "베타 지급", "ops")
+    monkeypatch.setenv("UDCP_BILLING", "off")
+    over = client.get("/api/v1/billing", headers=h(u, tid)).json()
+    assert over["billing_enabled"] is False and over["packs"] == [] and over["checkout"]["provider"] is None
+    assert over["credits"] == 300 and over["free"]["quota"] == billing.FREE_MESSAGES
+    for r in (client.post("/api/v1/billing/topups", headers=h(u, tid), json={"amount": 5000}), confirm(u, tid, t)):
+        assert r.status_code == 409 and r.json()["error_code"] == "BILLING.DISABLED", r.text
+    monkeypatch.setenv("UDCP_BILLING", "yes")  # anything but "on" is off
+    assert client.get("/api/v1/billing", headers=h(u, tid)).json()["billing_enabled"] is False
+
+
 def test_only_managers_top_up(ws):
     u, tid = ws
-    editor = kc.User()
+    editor = idp.User()
     try:
         invite(u, tid, editor.email, "editor")
         client.post("/api/v1/invitations/accept", headers=h(editor), json={"token": invite_token(editor.email)})
@@ -207,12 +222,12 @@ def test_pending_toss_topups_are_reconciled_by_order_id(ws, monkeypatch):
                    dropped["order_id"]: (404, {"code": "NOT_FOUND_PAYMENT", "message": "x"}),
                    waiting["order_id"]: (200, {"status": "IN_PROGRESS", "orderId": waiting["order_id"]})}
         monkeypatch.setattr(billing, "_toss", _fake_by_order(billing._toss, replies))
-        assert billing.reconcile_topups() >= 2
+        assert billing.reconcile_topups(system_engine()) >= 2
         with system_engine().connect() as s:
             got = dict(s.execute(text("select order_id, state from platform.topups where tenant_id = :t"), {"t": tid}).all())
         assert got == {paid["order_id"]: "DONE", dropped["order_id"]: "FAILED", waiting["order_id"]: "PENDING"}
         assert billing.balance(tid) == 5000
-        assert billing.reconcile_topups() == 0 or billing.balance(tid) == 5000  # a second pass never credits twice
+        assert billing.reconcile_topups(system_engine()) == 0 or billing.balance(tid) == 5000  # a second pass never credits twice
     finally:
         srv.shutdown()
 

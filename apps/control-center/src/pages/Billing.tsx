@@ -1,100 +1,24 @@
+import { day } from '../lib/labels'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type AiModels, type ApiToken, type Billing as B, type Role, type TopupStart } from '../lib/api'
+import { api, type AiModels, type Billing as B, type Role, type TopupStart } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
-import { Select } from '../lib/select'
 import { Tabs } from '../lib/tabs'
-import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton } from '../lib/ui'
+import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { ApiTokens } from '../components/ApiTokens'
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
+
 const num = (n: number) => n.toLocaleString('ko-KR')
-const day = (s: string) => new Date(s).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
+
 const REASON: Record<string, string> = { topup: '충전', ai_message: 'AI 사용', grant: '지급', refund: '환불' }
+const reason = (l: { reason: string; delta: number }) => l.reason === 'grant' && l.delta < 0 ? '조정' : REASON[l.reason] ?? l.reason // an operator's negative grant is an adjustment
+
 const TABS = [['credits', '크레딧'], ['prices', 'AI 가격'], ['topups', '충전 내역'], ['ledger', '사용 내역'], ['tokens', 'API 토큰']] as const
-
-// Workspace API tokens for scripts and servers (owners and admins). The token itself is shown once, right after making it.
-const SCOPE_KO: Record<string, string> = { datasets: '데이터셋', pipelines: '가공', connections: '연결', briefs: '니즈', assistant: '에이전트' }
-
-function ApiTokens({ tenant }: { tenant: string }) {
-  const [list, setList] = useState<ApiToken[] | null>(null)
-  const [error, setError] = useState<unknown>(null)
-  const [form, setForm] = useState<{ name: string; role: string; days: string; scope: string } | null>(null)
-  const [made, setMade] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const load = useCallback(() => api<ApiToken[]>('/api-tokens', { tenant }).then(setList, setError), [tenant])
-  useEffect(() => { void load() }, [load])
-  const create = async () => {
-    if (busy) return // two tokens from one double click: the second secret would never be shown
-    setBusy(true); setError(null)
-    try {
-      const t = await api<ApiToken & { token: string }>('/api-tokens', { tenant, method: 'POST', body: JSON.stringify({ name: form!.name, role: form!.role, days: Number(form!.days), scopes: form!.scope ? form!.scope.split(',') : [] }) })
-      setForm(null)
-      setCopied(false)
-      setMade(t.token)
-      void load()
-    } catch (err) { setError(err) } finally { setBusy(false) }
-  }
-  const revoke = async (id: string, name: string) => {
-    if (!window.confirm(`'${name}' 토큰을 폐기할까요? 이 토큰을 쓰는 스크립트는 바로 멈춰요.`)) return
-    try { await api(`/api-tokens/${id}`, { tenant, method: 'DELETE' }); void load() } catch (err) { setError(err) }
-  }
-  const live = list?.filter((t) => !t.revoked_at && new Date(t.expires_at) > new Date()) ?? []
-  const newBtn = <button className={btn()} onClick={() => setForm({ name: '', role: 'viewer', days: '90', scope: '' })}>토큰 만들기</button>
-  return (
-    <>
-      <ErrorBox error={error} />
-      {list === null ? <Skeleton className="h-40" count={1} /> : live.length === 0
-        ? <Empty icon="key" title="API 토큰이 없어요" body="스크립트나 다른 서버가 이 워크스페이스의 API를 부를 때 써요. 토큰은 편집자나 보기 전용 권한만 가질 수 있어요." action={newBtn} />
-        : <Card title="API 토큰" action={newBtn}>
-          <ul className="divide-y divide-grey-100">
-            {live.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-[15px]">
-                <span className="min-w-0"><b>{t.name}</b><span className="ml-2 font-mono text-[13px] text-sub">{t.prefix}…</span>
-                  <span className="block text-[13px] text-sub">{day(t.expires_at)}까지 · {t.last_used_at ? `마지막 사용 ${day(t.last_used_at)}` : '아직 안 씀'}</span></span>
-                <span className="flex items-center gap-2">
-                  <Chip tone="grey">{t.role === 'editor' ? '편집자' : '보기 전용'}</Chip>
-                  {t.scopes && <Chip tone="blue">{t.scopes.map((x) => SCOPE_KO[x] ?? x).join('·')}만</Chip>}
-                  <button className={btn('grey', 'sm')} onClick={() => void revoke(t.id, t.name)}>폐기</button>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-3 text-[13px] text-sub">요청 헤더에 <code className="font-mono">Authorization: Bearer 토큰</code>을 넣어요. 만든 사람이 워크스페이스를 나가면 그 토큰도 멈춰요.</p>
-        </Card>}
-      <Dialog open={!!form} onClose={() => setForm(null)} title="API 토큰 만들기">
-        {form && <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void create() }}>
-          <Field label="이름" hint="어디에 쓰는 토큰인지 알아보기 쉽게 적어요.">
-            <input className={input} required maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="예: 매일 밤 적재 스크립트" />
-          </Field>
-          <Select label="권한" value={form.role} onChange={(v) => setForm({ ...form, role: v })}
-            options={[{ value: 'viewer', label: '보기 전용', hint: '읽기만 해요' }, { value: 'editor', label: '편집자', hint: '연결·데이터셋을 만들고 바꿔요' }]} />
-          <Select label="쓸 수 있는 곳" value={form.scope} onChange={(v) => setForm({ ...form, scope: v })}
-            options={[{ value: '', label: '워크스페이스 API 전체' }, { value: 'datasets', label: '데이터셋만', hint: '목록·행·내보내기' },
-              { value: 'datasets,pipelines', label: '데이터셋과 데이터 가공' }, { value: 'connections', label: '연결만' }]} />
-          <Select label="유효 기간" value={form.days} onChange={(v) => setForm({ ...form, days: v })}
-            options={[['30', '30일'], ['90', '90일'], ['365', '1년']].map(([value, label]) => ({ value, label }))} />
-          <div className={dialogFooter}>
-            <button type="button" className={btn('grey')} onClick={() => setForm(null)}>취소</button>
-            <button className={btn()} disabled={busy || !form.name.trim()}>만들기</button>
-          </div>
-          <ErrorBox error={error} />
-        </form>}
-      </Dialog>
-      <Dialog open={!!made} onClose={() => setMade(null)} title="토큰을 복사해 두세요">
-        <p className="text-[15px] text-body">이 창을 닫으면 다시 볼 수 없어요. 비밀번호처럼 안전한 곳에 보관하세요.</p>
-        <code className="mt-3 block break-all rounded-xl border border-grey-200 bg-grey-50 p-4 font-mono text-[14px]">{made}</code>
-        <div className={dialogFooter}>
-          <button className={btn('grey')} onClick={() => { void navigator.clipboard.writeText(made!); setCopied(true) }}>{copied ? '복사됨' : '복사'}</button>
-          <button className={btn()} onClick={() => setMade(null)}>다 했어요</button>
-        </div>
-      </Dialog>
-    </>
-  )
-}
 
 // Toss Payments one-time payment (SDK v2). The page leaves for Toss and comes back with paymentKey.
 type TossWindow = { TossPayments?: (key: string) => { payment: (o: { customerKey: string }) => {
   requestPayment: (o: { method: 'CARD'; amount: { currency: 'KRW'; value: number }; orderId: string; orderName: string; successUrl: string; failUrl: string }) => Promise<void> } } }
+
 async function openToss(t: TopupStart) {
   const w = window as unknown as TossWindow
   if (!w.TossPayments) {
@@ -139,7 +63,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
     handled.current = true
     const q = new URLSearchParams(window.location.search)
     if (!q.get('topup')) return
-    window.history.replaceState(null, '', '/app/billing') // paymentKey is single-use; keep it out of history
+    window.history.replaceState(null, '', window.location.pathname) // paymentKey is single-use; keep it out of history
     const [order, key, amount] = [q.get('orderId'), q.get('paymentKey'), Number(q.get('amount'))]
     if (q.get('topup') === 'success' && order && key && amount > 0) void confirm(order, key, amount)
     else setNotice('결제를 마치지 않았어요. 다시 시도할 수 있어요.')
@@ -162,6 +86,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
   if (!b) return <><PageTitle title="설정" /><ErrorBox error={error} onRetry={() => { setError(null); void load() }} />{!error && <Skeleton className="h-80" count={1} />}</>
   const freeLeft = Math.max(0, b.free.quota - b.free.used)
   const unitPrice = b.prices.find((p) => p.model === defModel)?.credits ?? null  // after the month's tokens: the default model's price per use
+  const paid = b.billing_enabled === true
   const pct = b.free.quota ? Math.min(100, Math.round((b.free.used / b.free.quota) * 100)) : 0
   return (
     <>
@@ -169,7 +94,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       <ErrorBox error={error} />
       <Tabs label="설정" tabs={TABS.filter(([k]) => manager || k !== 'tokens')} value={tab} onChange={setTab}>
       {notice && <p role="status" className="rise rounded-xl border border-primary/15 bg-primary-weak px-4 py-3 text-[14px] text-primary-text">{notice}</p>}
-      {b.checkout.provider === 'mock' && (
+      {paid && b.checkout.provider === 'mock' && (
         <p className="rounded-xl border border-warn/20 bg-warn-weak px-4 py-3 text-[14px] text-warn">개발 환경이라 결제사 키가 없어요. 충전은 실제 돈이 오가지 않는 모의 결제로 처리돼요.</p>
       )}
 
@@ -190,7 +115,8 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
         </Card>
       </div>
 
-      <Card title="충전하기">
+      <Card title={paid ? '충전하기' : '유료 충전'}>
+        {!paid ? <p className="text-[14px] text-sub">무료 베타 기간에는 유료 충전을 받지 않아요. 매달 무료 사용량은 그대로 쓸 수 있어요.</p> : <>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {b.packs.map((p) => (
             <div key={p.amount} className="grid content-start gap-2 rounded-xl border border-grey-200 p-4 transition-colors hover:border-grey-300">
@@ -201,6 +127,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
           ))}
         </div>
         {!manager && <p className="mt-3 text-[13px] text-sub">충전은 워크스페이스 소유자와 관리자만 할 수 있어요.</p>}
+        </>}
       </Card>
       </>}
 
@@ -222,7 +149,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       </Card>}
 
       {tab === 'topups' && (b.topups.length === 0
-        ? <Empty icon="layers" title="아직 충전 내역이 없어요" body="크레딧 탭에서 묶음을 골라 충전하면 여기에 결제와 영수증이 남아요." action={<button className={btn()} onClick={() => setTab('credits')}>충전하러 가기</button>} />
+        ? <Empty icon="layers" title="아직 충전 내역이 없어요" body={paid ? '크레딧 탭에서 묶음을 골라 충전하면 여기에 결제와 영수증이 남아요.' : '무료 베타 기간에는 유료 충전을 받지 않아요.'} action={paid ? <button className={btn()} onClick={() => setTab('credits')}>충전하러 가기</button> : undefined} />
         : <Card title="충전 내역">
           <ul className="divide-y divide-grey-100">
             {b.topups.map((t) => (
@@ -245,7 +172,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
           <ul className="divide-y divide-grey-100">
             {b.ledger.map((l, i) => (
               <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[15px]">
-                <span className="min-w-0 tabular-nums">{day(l.created_at)}<span className="ml-2 text-[13px] text-sub">{REASON[l.reason]}{l.ref && l.reason === 'ai_message' ? ` · ${l.ref}` : ''}</span></span>
+                <span className="min-w-0 tabular-nums">{day(l.created_at)}<span className="ml-2 text-[13px] text-sub">{reason(l)}{l.ref && l.reason === 'ai_message' ? ` · ${l.ref}` : ''}</span></span>
                 <b className={`text-right tabular-nums ${l.delta > 0 ? 'text-primary-text' : ''}`}>{l.delta > 0 ? '+' : ''}{num(l.delta)}</b>
               </li>
             ))}

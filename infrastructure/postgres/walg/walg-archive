@@ -1,0 +1,7 @@
+#!/bin/sh
+# archive_command (compose.prod.yaml). Not configured: exit 0 so Postgres recycles WAL; backup.py reports PITR SKIPPED.
+# Configured: a non-zero exit makes Postgres keep the segment and retry, so an unreachable target never loses WAL
+# (it fills the disk instead, and the disk alert fires).
+[ -n "$WALG_S3_PREFIX" ] || exit 0
+[ -n "$WALG_LIBSODIUM_KEY" ] || { echo "walg-archive: BACKUP_KEY missing, refusing to send WAL unencrypted" >&2; exit 1; }
+exec wal-g wal-push "$1"
