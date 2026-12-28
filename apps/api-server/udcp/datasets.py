@@ -277,8 +277,39 @@ def rows(did: uuid.UUID, limit: int = Query(PREVIEW_ROWS, ge=1, le=500), offset:
     return {"rows": data, "total": total, "offset": offset}
 
 
+@router.get("/datasets/{did}/openapi.json")
+def dataset_openapi(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+    """An OpenAPI 3.1 document for this one dataset's rows endpoint, typed from its latest profile, so the result can
+    be used from any OpenAPI client with an API token. Members only, like the data itself."""
+    d = get_dataset(ctx, did)
+    fields = (d.get("latest") or {}).get("fields") or []
+    props = {f["name"]: {"type": [f["type"], "null"]} | ({"format": "date"} if f.get("format") == "date" else {})
+             for f in fields if f.get("type") in ("string", "integer", "number", "boolean", "array", "object")}
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": f"Nexus 데이터셋: {d['name']}", "version": str((d.get("latest") or {}).get("id") or "none"),
+                 "description": "최신 버전의 행을 페이지로 읽습니다. 데이터셋 읽기 권한이 있는 API 토큰이 필요합니다."},
+        "servers": [{"url": str(request.base_url).rstrip("/") + "/api/v1"}],
+        "security": [{"token": []}],
+        "components": {"securitySchemes": {"token": {"type": "http", "scheme": "bearer", "description": "워크스페이스 API 토큰"}},
+                       "schemas": {"Row": {"type": "object", "properties": props}}},
+        "paths": {f"/datasets/{did}/rows": {"get": {
+            "operationId": "listRows", "summary": d["name"],
+            "parameters": [
+                {"name": "X-Tenant-Id", "in": "header", "required": True, "schema": {"type": "string", "const": str(ctx.tenant_id)}},
+                {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": PREVIEW_ROWS}},
+                {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}],
+            "responses": {"200": {"description": "행 한 페이지", "content": {"application/json": {"schema": {
+                "type": "object", "required": ["rows", "total", "offset"],
+                "properties": {"rows": {"type": "array", "items": {"$ref": "#/components/schemas/Row"}},
+                               "total": {"type": "integer"}, "offset": {"type": "integer"}}}}}},
+                          "401": {"description": "토큰 없음 또는 만료"}, "403": {"description": "권한 없음"},
+                          "404": {"description": "데이터셋 또는 데이터 없음"}}}}},
+    }
+
+
 RUNS = 20
-WAITING = ("QUEUED", "RETRYING")  # a run that has not started can be cancelled; a running one finishes (no safe stop)
+WAITING =("QUEUED", "RETRYING")  # a run that has not started can be cancelled; a running one finishes (no safe stop)
 
 
 @router.get("/datasets/{did}/runs")
@@ -420,6 +451,10 @@ _LINK_NEXT = re.compile(r'<([^>]+)>\s*;[^,]*\brel="?next"?', re.IGNORECASE)
 
 def _get(preset: dict, url: str, headers: dict, budget: int) -> tuple[bytes, str | None]:
     """(body, the Link header's rel="next" URL if any)."""
+    if preset.get("robots"):  # web pages: the site's robots.txt decides, before any page is read
+        from . import webtable
+        if not webtable.allowed(url):
+            raise UdcpError("DATA.ROBOTS_DISALLOWED", "robots.txt disallows this page")
     try:
         reply = egress.get(url, headers, max_body=budget)
     except Exception as e:  # classified to a catalog code; the message may carry hosts or IPs

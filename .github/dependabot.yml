@@ -1,0 +1,49 @@
+# Daily dependency and security updates (Asia/Seoul). Minor+patch grouped per ecosystem;
+# security updates get their own grouped PR. Majors stay as single PRs and are never auto-merged.
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /apps/api-server
+    schedule: &daily
+      interval: daily
+      time: "06:00"
+      timezone: Asia/Seoul
+    groups: &groups
+      minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+    labels: [dependencies, security, python]
+
+  - package-ecosystem: npm
+    directory: /apps/control-center
+    schedule: *daily
+    groups: *groups
+    open-pull-requests-limit: 5
+    labels: [dependencies, security, javascript]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: *daily
+    groups: *groups
+    open-pull-requests-limit: 3
+    labels: [dependencies, security, github-actions]
+
+  # Dockerfiles: apps/api-server/Dockerfile, infrastructure/docker/web.Dockerfile
+  - package-ecosystem: docker
+    directories: [/apps/api-server, /infrastructure/docker]
+    schedule: *daily
+    groups: *groups
+    open-pull-requests-limit: 3
+    labels: [dependencies, security, docker]
+
+  - package-ecosystem: docker-compose
+    directory: /infrastructure/docker
+    schedule: *daily
+    groups: *groups
+    open-pull-requests-limit: 3
+    labels: [dependencies, security, docker]

@@ -43,7 +43,8 @@ export const AI_BRAND: Record<string, string> = { anthropic: 'Anthropic', openai
 // what one message costs, shown next to each model in the picker
 export function hint(p: AiModels['providers'][number], m: string, free?: AiModels['free']) {
   if (p.source === 'workspace') return `${p.name} · 내 키`
-  if (free && free.model === `${p.id}:${m}` && free.left > 0) return `${p.name} · 무료 ${free.left}건 남음`
+  // the operator's model is the product: shown as Nexus agent tokens, not as the provider behind it
+  if (free && free.model === `${p.id}:${m}`) return free.left > 0 ? `Nexus 에이전트 · 이번 달 토큰 ${free.left.toLocaleString('ko-KR')}개 남음` : 'Nexus 에이전트 · 이번 달 토큰을 다 썼어요'
   const c = p.prices[m]
-  return c == null ? p.name : c === 0 ? `${p.name} · 무료` : `${p.name} · ${c.toLocaleString('ko-KR')} 크레딧/건`
+  return c == null ? 'Nexus 에이전트' : c === 0 ? 'Nexus 에이전트 · 무료' : `Nexus 에이전트 · ${c.toLocaleString('ko-KR')} 크레딧/건`
 }

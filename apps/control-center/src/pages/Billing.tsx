@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type ApiToken, type Billing as B, type Role, type TopupStart } from '../lib/api'
+import { api, type AiModels, type ApiToken, type Billing as B, type Role, type TopupStart } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Select } from '../lib/select'
 import { Tabs } from '../lib/tabs'
@@ -82,7 +82,7 @@ function ApiTokens({ tenant }: { tenant: string }) {
       </Dialog>
       <Dialog open={!!made} onClose={() => setMade(null)} title="토큰을 복사해 두세요">
         <p className="text-[15px] text-body">이 창을 닫으면 다시 볼 수 없어요. 비밀번호처럼 안전한 곳에 보관하세요.</p>
-        <code className="mt-3 block break-all rounded-2xl bg-grey-50 p-4 font-mono text-[14px]">{made}</code>
+        <code className="mt-3 block break-all rounded-xl border border-grey-200 bg-grey-50 p-4 font-mono text-[14px]">{made}</code>
         <div className={dialogFooter}>
           <button className={btn('grey')} onClick={() => { void navigator.clipboard.writeText(made!); setCopied(true) }}>{copied ? '복사됨' : '복사'}</button>
           <button className={btn()} onClick={() => setMade(null)}>다 했어요</button>
@@ -117,7 +117,9 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
   const [busy, setBusy] = useState(false)
   const [mock, setMock] = useState<TopupStart | null>(null)
   const [notice, setNotice] = useState('')
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>('credits')
+  const [defModel, setDefModel] = useState<string | null>(null)
+  useEffect(() => { api<AiModels>('/assistant/models', { tenant }).then((m) => setDefModel(m.default), () => setDefModel(null)) }, [tenant])
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>(() => (new URLSearchParams(window.location.search).get('tab') === 'tokens' ? 'tokens' : 'credits'))
   const manager = role === 'owner' || role === 'admin'
   const handled = useRef(false)
   const load = useCallback(() => api<B>('/billing', { tenant }).then(setB, setError), [tenant])
@@ -159,30 +161,31 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
 
   if (!b) return <><PageTitle title="설정" /><ErrorBox error={error} onRetry={() => { setError(null); void load() }} />{!error && <Skeleton className="h-80" count={1} />}</>
   const freeLeft = Math.max(0, b.free.quota - b.free.used)
+  const unitPrice = b.prices.find((p) => p.model === defModel)?.credits ?? null  // after the month's tokens: the default model's price per use
   const pct = b.free.quota ? Math.min(100, Math.round((b.free.used / b.free.quota) * 100)) : 0
   return (
     <>
       <PageTitle title="설정" sub="AI를 쓸 때만 크레딧이 빠져요. 1 크레딧은 1원이고, 구독료는 없어요." />
       <ErrorBox error={error} />
       <Tabs label="설정" tabs={TABS.filter(([k]) => manager || k !== 'tokens')} value={tab} onChange={setTab}>
-      {notice && <p role="status" className="rise rounded-2xl bg-primary-weak px-4 py-3 text-[15px] text-primary-text">{notice}</p>}
+      {notice && <p role="status" className="rise rounded-xl border border-primary/15 bg-primary-weak px-4 py-3 text-[14px] text-primary-text">{notice}</p>}
       {b.checkout.provider === 'mock' && (
-        <p className="rounded-2xl bg-warn-weak px-4 py-3 text-[14px] text-warn">개발 환경이라 결제사 키가 없어요. 충전은 실제 돈이 오가지 않는 모의 결제로 처리돼요.</p>
+        <p className="rounded-xl border border-warn/20 bg-warn-weak px-4 py-3 text-[14px] text-warn">개발 환경이라 결제사 키가 없어요. 충전은 실제 돈이 오가지 않는 모의 결제로 처리돼요.</p>
       )}
 
       {tab === 'credits' && <>
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="남은 크레딧">
-          <p className="text-[32px] font-bold tracking-tight">{num(b.credits)}<span className="ml-1 text-[15px] font-medium text-sub">크레딧</span></p>
+          <p className="text-[32px] font-bold tracking-tight tabular-nums">{num(b.credits)}<span className="ml-1 text-[15px] font-medium text-sub">크레딧</span></p>
           <p className="mt-1 text-[13px] text-sub">워크스페이스 AI 키를 등록하면 그 키로 쓰는 AI는 크레딧이 빠지지 않아요.</p>
         </Card>
-        <Card title="이번 달 무료 사용량">
+        <Card title="이번 달 Nexus 에이전트 토큰">
           <div className="grid gap-2">
-            <p className="text-[15px]"><b className="text-[20px]">{num(freeLeft)}</b>건 남음 <span className="text-sub">/ {num(b.free.quota)}건</span></p>
+            <p className="text-[15px] tabular-nums"><b className="text-[20px]">{num(freeLeft)}</b>개 남음 <span className="text-sub">/ {num(b.free.quota)}개</span></p>
             <div className="h-2 overflow-hidden rounded-full bg-grey-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="무료 사용량">
               <div className={`h-full rounded-full transition-[width] duration-500 ${pct >= 90 ? 'bg-warn' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
             </div>
-            <p className="text-[13px] text-sub">무료 모델(Gemini)에만 쓰여요. 매달 1일에 초기화돼요.</p>
+            <p className="text-[13px] text-sub">에이전트에 한 번 물을 때마다 토큰 1개가 쓰여요. 매달 1일에 다시 채워져요.</p>
           </div>
         </Card>
       </div>
@@ -190,9 +193,9 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       <Card title="충전하기">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {b.packs.map((p) => (
-            <div key={p.amount} className="grid content-start gap-2 rounded-2xl border border-grey-200 p-4">
-              <p className="text-[20px] font-bold">{num(p.credits)}<span className="ml-1 text-[13px] font-medium text-sub">크레딧</span></p>
-              <p className="flex flex-wrap items-center gap-2 text-[14px] text-sub">{won(p.amount)}</p>
+            <div key={p.amount} className="grid content-start gap-2 rounded-xl border border-grey-200 p-4 transition-colors hover:border-grey-300">
+              <p className="text-[20px] font-bold tabular-nums">{num(p.credits)}<span className="ml-1 text-[13px] font-medium text-sub">크레딧</span></p>
+              <p className="flex flex-wrap items-center gap-2 text-[14px] tabular-nums text-sub">{won(p.amount)}</p>
               {manager && <button className={btn()} disabled={busy || !b.checkout.provider} onClick={() => void topup(p.amount)}>{b.checkout.provider ? '충전' : '결제 준비 중'}</button>}
             </div>
           ))}
@@ -201,15 +204,21 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       </Card>
       </>}
 
-      {tab === 'prices' && <Card title="AI 1건당 가격">
-        <ul className="divide-y divide-grey-100">
-          {b.prices.map((p) => (
-            <li key={p.model} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[15px]">
-              <span className="min-w-0 break-all">{p.model}</span>
-              <b>{num(p.credits)} 크레딧 / 건</b>
-            </li>
-          ))}
-        </ul>
+      {tab === 'prices' && <Card title="Nexus 에이전트 사용 요금">
+        {/* priced by what people do, not by the model behind it: one ask or one AI step = one Nexus agent token */}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-[14px]">
+            <thead className="text-[12px] text-sub"><tr><th className="py-2 font-semibold">쓰는 곳</th><th className="font-semibold">1회 기준</th><th className="text-right font-semibold">이번 달 토큰 안에서</th><th className="text-right font-semibold">토큰을 다 쓴 뒤</th></tr></thead>
+            <tbody className="divide-y divide-grey-100">
+              {[['에이전트 대화', '질문 한 번(답과 출처 조사 포함)'], ['데이터 가공 AI 단계', 'AI 단계 실행 한 번'], ['내 AI 키로 쓸 때', '에이전트 대화·가공 모두']].map(([where, unit], i) => (
+                <tr key={where}><td className="py-2.5 font-semibold">{where}</td><td className="text-sub">{unit}</td>
+                  <td className="text-right tabular-nums">{i === 2 ? '차감 없음' : '토큰 1개'}</td>
+                  <td className="text-right tabular-nums">{i === 2 ? '차감 없음' : unitPrice != null ? `${num(unitPrice)} 크레딧` : '-'}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-[13px] text-sub">이번 달 토큰은 {num(b.free.quota)}개이고 매달 1일에 다시 채워져요. 내 AI 키를 연결하면 그 AI로 대화하고 토큰과 크레딧이 빠지지 않아요(요금은 그 AI 회사에서 청구돼요).</p>
       </Card>}
 
       {tab === 'topups' && (b.topups.length === 0
@@ -218,12 +227,12 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
           <ul className="divide-y divide-grey-100">
             {b.topups.map((t) => (
               <li key={t.order_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-[15px]">
-                <span className="min-w-0">{day(t.created_at)}<span className="ml-2 text-[13px] text-sub">{t.state === 'DONE' ? `${num(t.credits)} 크레딧` : t.failure_code ?? ''}</span></span>
+                <span className="min-w-0 tabular-nums">{day(t.created_at)}<span className="ml-2 text-[13px] text-sub">{t.state === 'DONE' ? `${num(t.credits)} 크레딧` : t.failure_code ?? ''}</span></span>
                 <span className="flex items-center gap-2">
                   {t.mock && <Chip tone="warn">모의</Chip>}
                   <Chip tone={t.state === 'DONE' ? 'ok' : 'err'}>{t.state === 'DONE' ? '충전 완료' : '실패'}</Chip>
                   {t.receipt_url && <a className="text-[13px] font-medium text-primary-text underline-offset-2 hover:underline" href={t.receipt_url} target="_blank" rel="noreferrer noopener">영수증</a>}
-                  <b>{won(t.amount)}</b>
+                  <b className="min-w-[6.5rem] text-right tabular-nums">{won(t.amount)}</b>
                 </span>
               </li>
             ))}
@@ -236,8 +245,8 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
           <ul className="divide-y divide-grey-100">
             {b.ledger.map((l, i) => (
               <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[15px]">
-                <span className="min-w-0">{day(l.created_at)}<span className="ml-2 text-[13px] text-sub">{REASON[l.reason]}{l.ref && l.reason === 'ai_message' ? ` · ${l.ref}` : ''}</span></span>
-                <b className={l.delta > 0 ? 'text-primary-text' : ''}>{l.delta > 0 ? '+' : ''}{num(l.delta)}</b>
+                <span className="min-w-0 tabular-nums">{day(l.created_at)}<span className="ml-2 text-[13px] text-sub">{REASON[l.reason]}{l.ref && l.reason === 'ai_message' ? ` · ${l.ref}` : ''}</span></span>
+                <b className={`text-right tabular-nums ${l.delta > 0 ? 'text-primary-text' : ''}`}>{l.delta > 0 ? '+' : ''}{num(l.delta)}</b>
               </li>
             ))}
           </ul>

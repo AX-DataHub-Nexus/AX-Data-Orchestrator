@@ -441,6 +441,8 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
         headers[p.get("key_header") or cfg["header_name"]] = p.get("key_prefix", "") + secret["value"]
     elif a == "bearer":
         headers["Authorization"] = "Bearer " + secret["value"]
+    elif a == "basic" and p.get("pair_query"):  # e.g. KAMIS: the ID and the key as two query parameters
+        url += ("&" if urlsplit(url).query else "?") + urlencode(dict(zip(p["pair_query"], (secret["username"], secret["password"]))))
     elif a == "basic" and p.get("pair_headers"):  # e.g. Naver: the ID and the secret in two headers of their own
         headers[p["pair_headers"][0]], headers[p["pair_headers"][1]] = secret["username"], secret["password"]
     elif a == "basic":

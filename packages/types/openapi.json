@@ -186,6 +186,17 @@
     }
    }
   },
+  "/api/v1/auth/dev-login": {
+   "post": {
+    "summary": "Dev Login",
+    "operationId": "dev_login_api_v1_auth_dev_login_post",
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     }
+    }
+   }
+  },
   "/api/v1/me": {
    "get": {
     "summary": "Me",
@@ -2355,6 +2366,78 @@
        "minimum": 0,
        "default": 0,
        "title": "Offset"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/datasets/{did}/openapi.json": {
+   "get": {
+    "summary": "Dataset Openapi",
+    "description": "An OpenAPI 3.1 document for this one dataset's rows endpoint, typed from its latest profile, so the result can\nbe used from any OpenAPI client with an API token. Members only, like the data itself.",
+    "operationId": "dataset_openapi_api_v1_datasets__did__openapi_json_get",
+    "parameters": [
+     {
+      "name": "did",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Did"
       }
      },
      {
@@ -5222,6 +5305,7 @@
        "join",
        "union",
        "ai",
+       "tidy",
        "output"
       ],
       "title": "Type"

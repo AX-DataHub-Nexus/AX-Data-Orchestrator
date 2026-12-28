@@ -69,12 +69,12 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
           </form>
           {sent && <p role="status" className="mt-3 text-[14px] font-medium text-ok">{sent}님에게 초대 메일을 보냈어요.</p>}
           {invites.length > 0 && (
-            <ul className="mt-6 border-t border-grey-100 pt-4">
+            <ul className="mt-6 divide-y divide-grey-100 border-t border-grey-200 pt-1">
               {invites.map((i) => (
                 <li key={i.id} className="flex items-center gap-3 py-2.5">
                   <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{i.email}</span>
                   <Chip>{ROLE_KO[i.role]}</Chip>
-                  <span className="hidden text-[13px] text-sub sm:inline">{new Date(i.expires_at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}까지</span>
+                  <span className="hidden text-[13px] tabular-nums text-sub sm:inline">{new Date(i.expires_at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}까지</span>
                   <button className={btn('grey', 'sm')} onClick={() => run(() => api(`/invitations/${i.id}`, { tenant, method: 'DELETE' }))}>취소</button>
                 </li>
               ))}
@@ -85,17 +85,17 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
 
       <Card title={members ? `멤버 ${members.length}명` : '멤버'}>
         {!members && !error && <Skeleton className="h-16" count={3} />}
-        {members?.length === 1 && manager && <p className="mb-3 rounded-2xl bg-grey-50 px-4 py-3 text-[14px] text-sub">아직 혼자예요. 위에서 팀원을 초대하면 데이터 연결과 에이전트를 함께 쓸 수 있어요.</p>}
-        <ul className="-mx-2">
+        {members?.length === 1 && manager && <p className="mb-3 rounded-xl border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] text-sub">아직 혼자예요. 위에서 팀원을 초대하면 데이터 연결과 에이전트를 함께 쓸 수 있어요.</p>}
+        <ul className="-mx-2 divide-y divide-grey-100">
           {(members ?? []).map((m) => {
             const self = m.user_sub === me
             const editable = ASSIGNABLE[role].includes(m.role)
             return (
-              <li key={m.user_sub} className="flex items-center gap-3.5 rounded-2xl px-2 py-3">
+              <li key={m.user_sub} className="flex items-center gap-3 px-2 py-3">
                 <Avatar text={m.email ?? '?'} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[16px] font-semibold">{m.email ?? m.user_sub}{self && <span className="ml-1.5 text-[14px] font-medium text-sub">(나)</span>}</span>
-                  <span className="block text-[13px] text-sub">{new Date(m.created_at).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })} 참여</span>
+                  <span className="block truncate text-[15px] font-semibold">{m.email ?? m.user_sub}{self && <span className="ml-1.5 text-[14px] font-medium text-sub">(나)</span>}</span>
+                  <span className="block text-[13px] tabular-nums text-sub">{new Date(m.created_at).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })} 참여</span>
                 </span>
                 {editable ? (
                   <Select label={`${m.email} 역할`} size="sm" className="w-28" value={m.role}
@@ -143,7 +143,7 @@ function DeleteWorkspace({ tenant, slug, onDone }: { tenant: string; slug: strin
   }
   return (
     <>
-      <Card className="border border-err/20">
+      <Card className="border-err/25!">
         <div className="flex flex-wrap items-center gap-4">
           <div className="min-w-0 flex-1">
             <p className="text-[16px] font-bold text-ink">워크스페이스 삭제</p>

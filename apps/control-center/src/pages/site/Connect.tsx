@@ -33,10 +33,10 @@ export function Connect(p: SiteProps) {
 
       <section className="bg-grey-50">
         <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-24 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
-          <div>
-            <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:sticky md:top-28 md:text-[42px]">결과는<br />있는 그대로 알려 드려요</h2>
-            <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body md:sticky md:top-[15.5rem]">‘연결됨’은 실제 접속에 성공했을 때만 보여 드려요. 실패하면 무엇을 고치면 되는지 같이 알려 드려요.</p>
-          </div>
+          <div><div className="md:sticky md:top-28">
+            <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[42px]">결과는<br />있는 그대로 알려 드려요</h2>
+            <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body">‘연결됨’은 실제 접속에 성공했을 때만 보여 드려요. 실패하면 무엇을 고치면 되는지 같이 알려 드려요.</p>
+          </div></div>
           <ul className="grid gap-2">
             {RESULTS.map((r, n) => (
               <li key={r} data-reveal style={{ '--i': n } as CSSProperties} className="flex flex-col gap-2 rounded-2xl bg-white px-5 py-4 ring-1 ring-grey-200 sm:flex-row sm:items-center sm:gap-4">

@@ -68,6 +68,13 @@ PRESETS: dict[str, dict] = {
                    auth=["none"], key_label="", key_placeholder="", docs_url=None,
                    note="실제 서비스 없이 둘러볼 수 있는 가상 주문·고객 데이터예요. 데이터셋 경로는 /orders(주문 200건), "
                         "/customers(고객 50명)이고, 레코드 위치는 data예요. 외부로 나가는 호출은 없어요."),
+    # crawling: any public site; datasets read the page at `path` and take its n-th HTML table (records_path table.N)
+    "web_page": dict(name="웹 페이지 (표 수집)", category="수집", endpoint=None, test_path="", endpoint_only=True,
+                     robots=True, auth=["none"], key_label="", key_placeholder="", hints={"endpoint": "https://www.example.go.kr"},
+                     headers={"User-Agent": "NexusDataBot/1 (data platform; honours robots.txt)", "Accept": "text/html,*/*;q=0.5"},
+                     docs_url="https://www.rfc-editor.org/rfc/rfc9309",
+                     note="사이트 주소만 넣으세요. 데이터셋 경로에 페이지 경로를, 레코드 위치에 table.0(첫 번째 표)처럼 넣으면 그 표를 "
+                          "행으로 가져와요. robots.txt가 막은 페이지는 읽지 않아요. 사이트 이용약관도 확인해 주세요."),
     # inbound: the sender posts signed JSON to /api/v1/hooks/{id}; nothing is called out (udcp/webhooks.py)
     "webhook": dict(name="웹훅 (받기)", category="REST API", kind="webhook", endpoint=None, test_path=None, auth=["api_key"],
                     key_label="서명 비밀값 (24자 이상)", key_placeholder="", docs_url="https://docs.github.com/webhooks/using-webhooks/validating-webhook-deliveries",

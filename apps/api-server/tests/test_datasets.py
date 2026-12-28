@@ -100,6 +100,17 @@ class Provider(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body.encode())
             return
+        if u.path == "/robots.txt":  # public pages: no key, like a website
+            body = b"User-agent: *\nDisallow: /private\n"
+        elif u.path in ("/prices.html", "/private/p.html"):  # a web page: a layout table, then the data table
+            body = ("<html><head><title>도매가격</title><style>td{}</style></head><body><table><tr><td>메뉴</td></tr></table>"
+                    "<table><tr><th>품목</th><th>단위</th><th>가격</th></tr><tr><td>배추</td><td>10kg</td><td>8,400</td></tr>"
+                    "<tr><td>무<br>(세척)</td><td>20kg</td><td>12,000</td></tr></table><a href='/prices.html?p=2'>다음</a></body></html>").encode()
+        if u.path in ("/robots.txt", "/prices.html", "/private/p.html"):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if GOOD not in self.headers.get("Authorization", ""):
             self.send_response(401)
             self.end_headers()
@@ -612,3 +623,26 @@ def test_the_link_header_leads_to_the_next_page(ws, base):
         "connection_id": cid, "name": "g", "path": "/gh", "next_path": "@link", "max_pages": 10}).json()
     job = drain(d["job_id"])
     assert job["state"] == "COMPLETED" and job["result"]["rows"] == 3 and job["result"]["truncated"] is False
+
+
+def test_a_web_page_table_becomes_a_dataset_and_robots_txt_is_honoured(ws, base):
+    u, tid = ws()
+    r = client.post("/api/v1/connections", headers=h(u, tid), json={
+        "preset": "web_page", "name": "w-" + uuid.uuid4().hex[:6], "auth_type": "none", "config": {"endpoint": base}})
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    d = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "prices", "path": "/prices.html", "records_path": "table.1"}).json()
+    job = drain(d["job_id"])
+    assert job["state"] == "COMPLETED" and job["result"]["rows"] == 2, job
+    rows = client.get(f"/api/v1/datasets/{d['id']}/rows", headers=h(u, tid)).json()["rows"]
+    assert rows == [{"품목": "배추", "단위": "10kg", "가격": 8400}, {"품목": "무 (세척)", "단위": "20kg", "가격": 12000}]
+    # the result as an OpenAPI document: typed from the profile, members only
+    spec = client.get(f"/api/v1/datasets/{d['id']}/openapi.json", headers=h(u, tid)).json()
+    assert spec["openapi"] == "3.1.0" and f"/datasets/{d['id']}/rows" in spec["paths"]
+    assert spec["components"]["schemas"]["Row"]["properties"]["가격"]["type"] == ["integer", "null"]
+    assert client.get(f"/api/v1/datasets/{d['id']}/openapi.json").status_code == 401
+    bad = client.post("/api/v1/datasets", headers=h(u, tid), json={
+        "connection_id": cid, "name": "private", "path": "/private/p.html", "records_path": "table.1"}).json()
+    job = drain(bad["job_id"])
+    assert job["state"] == "FAILED" and job["result"]["error_code"] == "DATA.ROBOTS_DISALLOWED"

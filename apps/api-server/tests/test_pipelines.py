@@ -195,3 +195,15 @@ def test_a_pipeline_result_is_stored_as_a_dataset_and_refreshes_like_one(base, m
         assert len(client.get(f"/api/v1/datasets/{d['id']}/rows", headers=h(u, tid)).json()["rows"]) == 2
     finally:
         u.delete()
+
+
+def test_tidy_types_values_derives_date_parts_dedupes_and_orders_like_an_index():
+    from udcp.pipelines import tidy
+    rows = [{"가격": "1,200원", "일자": "2026.12.02", "시장": " 가락 ", "비고": "", "번호": "B"},
+            {"가격": "900", "일자": "20261201", "시장": "강서", "비고": None, "번호": "A"},
+            {"가격": "900", "일자": "20261201", "시장": "강서", "비고": None, "번호": "A"}]  # duplicate
+    got = tidy(rows)
+    assert got == [
+        {"번호": "A", "일자": "2026-12-01", "일자_연": 2026, "일자_월": "2026-12", "시장": "강서", "가격": 900},
+        {"번호": "B", "일자": "2026-12-02", "일자_연": 2026, "일자_월": "2026-12", "시장": "가락", "가격": 1200}]
+    assert tidy([]) == []

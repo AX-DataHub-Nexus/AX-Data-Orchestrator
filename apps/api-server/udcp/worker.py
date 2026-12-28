@@ -266,7 +266,7 @@ def prune_audit(only=None) -> int:
     return pruned
 
 
-KEEP_CONVERSATIONS = "180 days"  # answers can quote connected data: not kept forever
+KEEP_CONVERSATIONS = "30 days"  # since the last message; answers can quote connected data: not kept forever
 
 
 BATCH = 5000  # rows per table per sweep: a backlog drains over sweeps instead of one long transaction
@@ -279,7 +279,7 @@ def _prune(table: str, where: str) -> int:
 
 
 def expire_conversations() -> int:
-    """Agent conversations nobody opened or continued for KEEP_CONVERSATIONS (their messages go by FK cascade)."""
+    """Agent conversations nobody continued for KEEP_CONVERSATIONS (their messages go by FK cascade)."""
     return _prune("conversations", f"updated_at < now() - interval '{KEEP_CONVERSATIONS}'")
 
 

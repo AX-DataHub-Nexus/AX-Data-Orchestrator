@@ -556,5 +556,11 @@
   "retryable": false,
   "recovery_action": "FIX_INPUT",
   "ko": "먼저 키를 입력하세요."
+ },
+ "DATA.ROBOTS_DISALLOWED": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이 사이트의 robots.txt가 이 주소의 자동 수집을 허용하지 않습니다. 사이트가 제공하는 API나 다른 페이지를 쓰세요."
  }
 }

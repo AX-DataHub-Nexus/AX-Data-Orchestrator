@@ -847,3 +847,30 @@
 - 네이버 검색 프리셋: Client ID/Secret을 두 헤더로(pair_headers). 실제 openapi.naver.com에 틀린 키 → 401 AUTH_FAILED 확인, 맞는 키는 SKIPPED(키 없음).
 - 검증: make test 427 PASS(1 SKIPPED), make e2e 7 PASS(웹훅 버튼 locator를 '웹훅 (받기)'로 좁힘), ruff·tsc·build·make types 통과.
 - 하지 않음(이유): SQL Server·ClickHouse·Oracle 데이터셋 적재(로컬에 실제 DB가 없어 읽기 전용 경로를 검증할 수 없음), JSON-stat/SDMX 디코더(쓰는 프리셋 없음), Parquet(pyarrow 의존성 추가 필요), 4-eyes 연결 승인(상태 기계 변경, 정책 결정 필요), 레시피 URL·체크포인트/DLQ 화면·여러 제안 일괄 승인(다음 배치), STAGING→STANDARD 품질 규칙(리뷰에서 "소비자 없음"으로 보류).
+
+## (49) 2026-12-28 f136451 푸시 후속
+- 레시피 링크(파이프라인): 블록 구성을 URL 해시(#recipe=, base64url JSON)에 담아 복사. 해시는 서버로 가지 않음. 연 사람에게는 저장 전 새 파이프라인으로 열리고(저장 안 한 작업이 있으면 먼저 확인), 실행·저장은 그 사람 권한으로 서버가 다시 검사. 깨진 링크는 안내만. E2E 추가(8 PASS).
+- 소개 사이트 스크롤 겹침 수정: 섹션 제목과 설명/링크가 각각 sticky라 섹션 끝에서 같은 자리에 포개짐(Home 보안 섹션, Shell 공통 섹션, Connect) → 하나의 sticky 묶음으로. 10개 페이지 × 1440/900px 스캔에서 sticky끼리 겹침 0(헤더 아래로 지나가는 것만 남음, 정상).
+- 그대로 둠: DLQ 화면(데이터셋 실행 이력이 실패 원인·시도·취소·재가져오기로 이미 담당), 여러 제안 일괄 승인(SQL은 한 건씩 확인이 의도).
+
+## (50) 2026-12-28 농수산 데이터·웹 표 수집·출처 카드·무료 모델 라우터
+- 데이터셋 차트(Chart.tsx): 처음 500행 기준 선(날짜·숫자 가로축)/막대(상위 20), 계산 합계·평균·행 수, 나눠 보기 상위 3계열, 호버 툴팁.
+- 웹 표 수집 엔진(webtable.py): robots.txt 준수(1시간 캐시, 5xx·접속 불가는 금지로 간주), UTF-8→선언 charset→cp949, 표→행(records_path table.N). web_page 프리셋, DATA.ROBOTS_DISALLOWED(422).
+- 키 없는 농수산 소스: World Bank 3종, UN Comtrade HS03·HS10 실호출 통과(36/108/36, 108, 63행). KAMIS(p_cert_id/p_cert_key 쿼리)·data.go.kr 농수산 샘플 3종 추가(키 필요, 미검증).
+- AI 비서: web_search(Gemini 검색 → 무료 키 429면 공공데이터포털 목록 검색), read_web_page. find_sources·web_search 결과는 채팅에 "출처 카드"(설명, 키 필요 여부, 키 발급·API 안내·원문 링크, https만, 실행 없음)로 표시.
+- 무료 모델 라우터: freellmapi(자체 호스팅, MIT) provider 추가. UDCP_AI_FREE_MODEL=freellmapi:auto + UDCP_AI_FREELLMAPI_URL + FREELLMAPI_API_KEY로 켬. 워크스페이스 BYOK 대상 아님. 라우터 미실행이라 실호출 SKIPPED.
+- Dependabot(매일 06:00 KST, 보안 별도 그룹, patch/minor 자동 병합). GitHub 설정(자동 병합 허용, main 규칙)은 사용자 몫.
+- 막힘: .env 82행 SMTP 자리표시자 → make 계열과 초대 메일 테스트 실패. 서울 가락시장 API는 http만이라 제외.
+
+## (51) 2026-12-28 에이전트 대화 보관 30일
+- 대화 보관을 180일에서 마지막 메시지 후 30일로 줄임(worker.KEEP_CONVERSATIONS, 기존 스윕 expire_conversations 재사용, 새 스케줄러·마이그레이션 없음). 테스트: 29일 유지, 31일 삭제(메시지는 FK cascade).
+- 답이 끝나기 전에 화면을 떠나면(페이지 이동·새 대화·다른 대화 열기 → 스트림 중단) 질문이 저장되지 않아 지난 대화에서 사라지던 문제 수정: 질문과 "답이 끝나기 전에 화면을 떠났어요" 안내를 저장.
+- 남은 화면 쪽 원인(다른 에이전트가 Assistant.tsx 재설계 중이라 미수정): 에이전트 화면에 다시 들어오면 항상 빈 화면(cid가 컴포넌트 상태에만 있음), 지난 대화 목록을 불러오는 동안 "저장된 대화가 없어요"가 먼저 보임(setConvs([])).
+
+## (52) 2026-12-28 연결 → 가공 → API 흐름, 에이전트 컨설팅, 보안 보강
+- 결과 API: GET /datasets/{id}/openapi.json(OpenAPI 3.1, 프로필 기반 열 형식, 멤버만), 콘솔 /app/api-docs(Swagger 형식 문서·실행해 보기, 외부 스크립트 없음). 데이터셋 'API로 쓰기', 레시피 링크 복사 시 저장된 결과의 API 문서 주소 함께 복사.
+- 데이터 가공: '자동 정리'(tidy) 단계(숫자·날짜 표준화, <날짜>_연/_월 생성, 빈 열·중복 제거, 키→날짜→글자→숫자 열 순서, 키/날짜 정렬). 데이터를 고르면 데이터 → 자동 정리 → AI → 결과로 자동 연결. 데이터셋 없는 API 연결은 '가져오기'로 안내. AI 단계 추천 문장을 실제 열 프로필로 만들고 열 이름은 쉬운 한국어로.
+- DB 인덱스 자동 생성은 하지 않음: 결과는 파일(JSONL)이고, 연결된 DB의 인덱스는 기존 튜닝 제안(승인 후 실행, 규칙 3)으로.
+- 에이전트: 여러 무료 모델(freellmapi) 검색 + 주소 실검증, 출처 카드(이미 연결됨·키 발급·API 안내), offer_choices 버튼과 질문형 답의 기본 다음 단계 버튼, 워크스페이스 AI 키가 있으면 그 AI로 대화·가공, Nexus 에이전트 토큰 표기.
+- 보안 리뷰 반영: 웹 표 파서 크기 상한(열 200, 셀 20만), robots 캐시 상한, 수집 오류를 공통 코드로, web_search/read_web_page 편집자 이상, read_web_page는 사용자·검색 결과에 나온 주소만, AI 추천 발급 링크는 같은 호스트만, dev-login은 로컬 CONSOLE_URL·로컬 접속만.
+- 남은 보안 항목(결정 필요): 가입 허용 범위(HIGH-1), API 토큰 scope가 도구 경유 데이터 접근까지 막지 못함(MEDIUM-4), 재초대 시 옛 토큰 부활, CSP 보강.

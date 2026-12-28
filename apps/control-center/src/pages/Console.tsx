@@ -10,6 +10,7 @@ import { Audit } from './Audit'
 import { Billing } from './Billing'
 import { CreateWorkspace } from './CreateWorkspace'
 import { Data } from './Data'
+import { ApiDocs } from './ApiDocs'
 import { Members } from './Members'
 import { Overview } from './Overview'
 import { Pipelines } from './Pipelines'
@@ -22,7 +23,7 @@ const TENANT_KEY = 'udcp.tenant'
 // Pages with work in progress (a running chat, an unsaved pipeline) stay mounted once opened, hidden while you are
 // elsewhere, so moving between pages never cuts them off. Switching workspace starts them fresh.
 const KEEP = ['/app/assistant', '/app/pipelines']
-const PATHS = ['/app', '/app/sources', '/app/data', '/app/pipelines', '/app/assistant', '/app/members', '/app/audit', '/app/billing', '/app/security']
+const PATHS = ['/app', '/app/sources', '/app/data', '/app/pipelines', '/app/assistant', '/app/members', '/app/audit', '/app/billing', '/app/security', '/app/api-docs']
 
 // A render error in one page must not blank the whole console. Keyed by path, so moving to another page resets it.
 class PageGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -70,12 +71,13 @@ function NavLink({ item, path, compact = false }: { item: Item; path: string; co
   }
   return (
     <a href={item.to} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
-      className={`flex shrink-0 items-center gap-3 rounded-xl px-3 transition-colors ${compact ? 'h-11' : 'py-2'} ${
-        active ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
-      <Icon name={item.icon} className={`size-5 shrink-0 ${active ? 'text-primary' : ''}`} />
+      className={`relative flex shrink-0 items-center gap-3 rounded-lg px-3 transition-colors duration-150 ${compact ? 'h-11' : 'min-h-11 py-1.5'} ${
+        active ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink active:bg-grey-100'}`}>
+      {active && <span aria-hidden="true" className={`absolute rounded-full bg-primary ${compact ? 'inset-x-3 bottom-0 h-0.5' : 'inset-y-2.5 left-0 w-[3px]'}`} />}
+      <Icon name={item.icon} className={`size-[18px] shrink-0 ${active ? 'text-primary' : 'text-sub'}`} />
       <span className="min-w-0">
-        <span className="block whitespace-nowrap text-[15px] font-semibold">{item.label}</span>
-        {!compact && <span className="block truncate text-[12px] font-medium text-sub">{item.hint}</span>}
+        <span className={`block whitespace-nowrap text-[14px] ${active ? 'font-semibold' : 'font-medium'}`}>{item.label}</span>
+        {!compact && <span className="block truncate text-[12px] text-sub">{item.hint}</span>}
       </span>
     </a>
   )
@@ -136,39 +138,39 @@ export function Console({ path }: { path: string }) {
 
   return (
     <div className="flex min-h-screen bg-grey-50">
-      <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col border-r border-grey-100 bg-white md:flex">
-        <a href="/" className="flex h-[72px] items-center px-6" aria-label="Nexus 홈"><Wordmark /></a>
+      <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 flex-col border-r border-grey-200 bg-white md:flex">
+        <a href="/" className="flex h-16 items-center border-b border-grey-100 px-6" aria-label="Nexus 홈"><Wordmark /></a>
         {me && me.memberships.length > 0 && (
-          <div className="px-4 pb-3">
+          <div className="px-4 pb-2 pt-4">
             <Select label="워크스페이스" tone="filled" value={current ?? ''} onChange={(v) => { localStorage.setItem(TENANT_KEY, v); setCurrent(v) }}
               options={me.memberships.map((m) => ({ value: m.tenant_id, label: m.name, hint: ROLE_KO[m.role] }))} />
-            {membership && <p className="mt-2 px-1 text-[13px] text-sub">내 역할 · {ROLE_KO[membership.role]}</p>}
+            {membership && <p className="mt-2 px-1 text-[12px] text-sub">내 역할 · <span className="font-semibold text-body">{ROLE_KO[membership.role]}</span></p>}
           </div>
         )}
-        <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-4 overflow-y-auto px-3 py-2">
+        <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-5 overflow-y-auto px-3 py-3">
           {menu.map((g) => (
             <div key={g.title}>
-              <p className="px-3 pb-1 text-[12px] font-semibold tracking-wide text-grey-400">{g.title}</p>
+              <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-wide text-sub">{g.title}</p>
               <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={path} /></li>)}</ul>
             </div>
           ))}
         </nav>
         <div className="border-t border-grey-100 p-3">
-          <p className="truncate px-3 py-2 text-[13px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
+          <p className="truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
           {ACCOUNT.map((n) => (
             <a key={n.to} href={n.to} aria-current={path === n.to ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(n.to!) }}
-              className={`flex h-10 items-center gap-3 rounded-xl px-3 text-[14px] font-medium ${path === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50'}`}>
-              <Icon name={n.icon} className={`size-[18px] ${path === n.to ? 'text-primary' : ''}`} />{n.label}
+              className={`flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors ${path === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
+              <Icon name={n.icon} className={`size-[18px] ${path === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
             </a>
           ))}
-          <button className="flex h-10 w-full items-center gap-3 rounded-xl px-3 text-[14px] font-medium text-body hover:bg-grey-50" onClick={() => void logout()}>
-            <Icon name="logout" className="size-[18px]" />로그아웃
+          <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
+            <Icon name="logout" className="size-[18px] text-sub" />로그아웃
           </button>
         </div>
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-10 border-b border-grey-100 bg-white/95 backdrop-blur md:hidden">
+        <header className="sticky top-0 z-10 border-b border-grey-200 bg-white/95 backdrop-blur md:hidden">
           <div className="flex h-14 items-center justify-between gap-3 px-4">
             <Wordmark />
             {me && me.memberships.length > 1 && (  // the sidebar switcher is desktop-only
@@ -176,13 +178,13 @@ export function Console({ path }: { path: string }) {
                 onChange={(v) => { localStorage.setItem(TENANT_KEY, v); setCurrent(v) }}
                 options={me.memberships.map((m) => ({ value: m.tenant_id, label: m.name, hint: ROLE_KO[m.role] }))} />
             )}
-            <button className="shrink-0 text-[14px] font-semibold text-body" onClick={() => void logout()}>로그아웃</button>
+            <button className="-mr-2 h-11 shrink-0 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" onClick={() => void logout()}>로그아웃</button>
           </div>
-          <nav aria-label="콘솔 메뉴 (모바일)" className="no-scrollbar flex gap-1 overflow-x-auto px-3 pb-2">
+          <nav aria-label="콘솔 메뉴 (모바일)" className="no-scrollbar flex gap-1 overflow-x-auto px-3">
             {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={path} compact />)}
           </nav>
         </header>
-        <main className={`mx-auto grid ${path === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-5 py-8 md:px-8 md:py-12`}>
+        <main className={`mx-auto grid ${path === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
           {me && <ErrorBox error={error} />}
           {inviting ? <AcceptInvite onJoined={joined} onCancel={stopInviting} />
             : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>)
@@ -193,6 +195,7 @@ export function Console({ path }: { path: string }) {
               : path === '/app/audit' && !manager ? <Empty icon="lock" title="관리자만 볼 수 있어요" body="활동 기록은 소유자와 관리자에게만 보여요. 필요하면 워크스페이스 소유자에게 역할 변경을 요청하세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button>} />
               : path === '/app/sources' ? <Sources tenant={membership.tenant_id} role={membership.role} />
               : path === '/app/data' ? <Data tenant={membership.tenant_id} role={membership.role} />
+              : path === '/app/api-docs' ? <ApiDocs key={window.location.search} tenant={membership.tenant_id} />
               : path === '/app/members' ? <Members tenant={membership.tenant_id} role={membership.role} me={me.sub} slug={membership.slug} onChanged={() => void refresh()} />
               : path === '/app/audit' && manager ? <Audit tenant={membership.tenant_id} />
               : path === '/app/billing' ? <Billing tenant={membership.tenant_id} role={membership.role} />

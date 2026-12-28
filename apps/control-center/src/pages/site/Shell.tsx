@@ -209,10 +209,10 @@ export function Features({ title, lead, items, grey = false }: { title: ReactNod
   return (
     <section className={grey ? 'bg-grey-50' : undefined}>
       <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-24 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
-        <div>
-          <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:sticky md:top-28 md:text-[42px]">{title}</h2>
-          {lead && <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body md:sticky md:top-[15.5rem]">{lead}</p>}
-        </div>
+        <div><div className="md:sticky md:top-28">
+          <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">{title}</h2>
+          {lead && <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body">{lead}</p>}
+        </div></div>
         <dl className="border-b border-grey-200">
           {items.map(([i, t, d], n) => (
             <div key={t} data-reveal style={{ '--i': n % 3 } as CSSProperties} className="grid grid-cols-[auto_1fr] gap-x-5 border-t border-grey-200 py-8 md:gap-x-7 md:py-10">

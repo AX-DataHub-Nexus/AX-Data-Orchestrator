@@ -109,7 +109,7 @@ export type Dataset = DatasetSummary & {
   latest: { id: string; row_count: number; fields: FieldSpec[]; profile: Record<string, unknown>; suggestions: Suggestion[]; created_at: string } | null
   versions: { id: string; row_count: number; created_at: string }[]
 }
-export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql' | 'connection'; input: Record<string, unknown> }
+export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql' | 'connection' | 'sources' | 'choices'; input: Record<string, unknown> }
 export type SqlResult = { ok: boolean; status?: string; rowcount?: number; columns?: string[]; rows?: Record<string, unknown>[]; error_code: string | null }
 export type ChatTurn = { role: 'user' | 'assistant'; text: string }
 export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }

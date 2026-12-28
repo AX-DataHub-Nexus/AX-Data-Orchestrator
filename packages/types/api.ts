@@ -95,6 +95,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/dev-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dev Login */
+        post: operations["dev_login_api_v1_auth_dev_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -558,6 +575,27 @@ export interface paths {
          * @description A page of the latest version: rows offset..offset+limit, and total to page through it (API tokens, scripts).
          */
         get: operations["rows_api_v1_datasets__did__rows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/{did}/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dataset Openapi
+         * @description An OpenAPI 3.1 document for this one dataset's rows endpoint, typed from its latest profile, so the result can
+         *     be used from any OpenAPI client with an API token. Members only, like the data itself.
+         */
+        get: operations["dataset_openapi_api_v1_datasets__did__openapi_json_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1265,7 +1303,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "source.dataset" | "source.table" | "source.sql" | "filter" | "select" | "rename" | "sort" | "limit" | "aggregate" | "join" | "union" | "ai" | "output";
+            type: "source.dataset" | "source.table" | "source.sql" | "filter" | "select" | "rename" | "sort" | "limit" | "aggregate" | "join" | "union" | "ai" | "tidy" | "output";
             /**
              * Config
              * @default {}
@@ -1534,6 +1572,24 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+        };
+    };
+    dev_login_api_v1_auth_dev_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2661,6 +2717,40 @@ export interface operations {
                 limit?: number;
                 offset?: number;
             };
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                did: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dataset_openapi_api_v1_datasets__did__openapi_json_get: {
+        parameters: {
+            query?: never;
             header?: {
                 "x-tenant-id"?: string | null;
                 authorization?: string | null;

@@ -42,14 +42,14 @@ export function Security() {
         {devices && sessions.length === 0 && <p className="text-[15px] text-sub">로그인된 기기 정보를 받지 못했어요. 잠시 후 다시 열어 주세요.</p>}
         <ul className="grid gap-2">
           {sessions.map(({ d, s }, i) => (
-            <li key={s.id} style={{ '--i': i } as React.CSSProperties} className="rise flex flex-wrap items-center gap-3 rounded-2xl border border-grey-100 p-4">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-grey-50 text-body"><Icon name={d.mobile ? 'key' : 'box'} className="size-5" /></span>
+            <li key={s.id} style={{ '--i': i } as React.CSSProperties} className="rise flex flex-wrap items-center gap-3 rounded-xl border border-grey-200 p-4">
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-grey-200 bg-grey-50 text-body"><Icon name={d.mobile ? 'key' : 'box'} className="size-5" /></span>
               <div className="min-w-0 flex-1">
                 <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
                   <span className="min-w-0 break-words">{name(d)}</span>{s.current && <Chip tone="blue">지금 이 기기</Chip>}
                 </p>
-                <p className="break-words text-[13px] text-sub">{browser(s.browser)} · IP {s.ip ?? '-'} · 마지막 사용 {when(s.last_access)}</p>
-                <p className="text-[13px] text-sub">로그인 {when(s.started)} · 만료 {when(s.expires)}</p>
+                <p className="break-words text-[13px] tabular-nums text-sub">{browser(s.browser)} · IP {s.ip ?? '-'} · 마지막 사용 {when(s.last_access)}</p>
+                <p className="text-[13px] tabular-nums text-sub">로그인 {when(s.started)} · 만료 {when(s.expires)}</p>
               </div>
               <button className={btn(s.current ? 'grey' : 'weak', 'sm')} onClick={() => setEnd({ id: s.id, label: name(d), current: s.current })}>로그아웃</button>
             </li>
@@ -97,7 +97,7 @@ function DeleteAccount() {
   }
   return (
     <>
-      <Card className="border border-err/20">
+      <Card className="border-err/25!">
         <div className="flex flex-wrap items-center gap-4">
           <div className="min-w-0 flex-1">
             <p className="text-[16px] font-bold text-ink">계정 삭제</p>

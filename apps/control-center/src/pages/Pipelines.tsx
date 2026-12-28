@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState,
   type Connection as Wire, type Edge, type Node, type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { api, download, type AiModels, type Catalog, type Connection, type DatasetSummary, type Preset, type Role } from '../lib/api'
+import { api, download, type AiModels, type Catalog, type Connection, type Dataset, type DatasetSummary, type FieldSpec, type Preset, type Role } from '../lib/api'
 import { Icon, type IconName } from '../lib/icons'
 import { navigate } from '../lib/nav'
 import { Select } from '../lib/select'
@@ -12,7 +12,7 @@ import { btn, Chip, Empty, ErrorBox, PageTitle } from '../lib/ui'
 
 // Data pipelines (udcp/pipelines.py): sources -> transforms -> one output, previewed here or downloaded as CSV.
 type StepType = 'source.dataset' | 'source.table' | 'source.sql' | 'filter' | 'select' | 'rename' | 'sort' | 'limit'
-  | 'aggregate' | 'join' | 'union' | 'ai' | 'output'
+  | 'aggregate' | 'join' | 'union' | 'ai' | 'tidy' | 'output'
 type Cfg = Record<string, unknown>
 type NodeState = { state: 'ok' | 'error' | 'skipped'; rows?: number; truncated?: boolean; code?: string; message?: string; plan?: AiPlan }
 type AiPlan = { steps: { type: StepType; config: Cfg; why: string }[]; summary: string; model: string; for: [string, string | null] }
@@ -34,11 +34,65 @@ const KINDS: Record<StepType, { label: string; icon: IconName; inputs: number; a
   aggregate: { label: '묶어서 집계', icon: 'table', inputs: 1, about: '그룹별 개수·합계·평균' },
   sort: { label: '정렬', icon: 'arrow', inputs: 1, about: '한 열 기준으로 정렬해요' },
   limit: { label: '개수 제한', icon: 'box', inputs: 1, about: '앞에서 N행만 남겨요' },
+  tidy: { label: '자동 정리', icon: 'check', inputs: 1, about: '값을 보고 숫자·날짜를 맞추고, 연·월 열을 만들고, 빈 열·중복을 지우고 열 순서와 정렬까지 정리해요' },
   ai: { label: 'AI Agent', icon: 'spark', inputs: 1, about: '원하는 결과를 말로 적으면 AI가 알맞게 가공해요' },
   output: { label: '최종 결과', icon: 'check', inputs: 1, about: '미리보기와 CSV로 나갈 결과' },
 }
-const MANUAL: StepType[] = ['filter', 'select', 'rename', 'join', 'union', 'aggregate', 'sort', 'limit']
+const MANUAL: StepType[] = ['tidy', 'filter', 'select', 'rename', 'join', 'union', 'aggregate', 'sort', 'limit']
 const EXAMPLES = ['지역별 매출 합계를 큰 순으로', '최근 30일 주문만 남겨 줘', '이메일·전화번호 열은 빼 줘', '상위 10개만 보여 줘']
+const NUM = new Set(['integer', 'number', 'numeric', 'bigint', 'int', 'int4', 'int8', 'float8', 'double precision', 'real', 'decimal', 'smallint'])
+// English column-name words -> plain Korean, so suggestions read like a request, not a schema. Unknown words: no label.
+const WORD: Record<string, string> = {
+  primary: '', value: '금액', val: '값', amount: '금액', amt: '금액', price: '가격', cost: '비용', sales: '매출', revenue: '매출',
+  net: '순', gross: '총', wgt: '중량', weight: '중량', qty: '수량', quantity: '수량', volume: '물량', count: '건수', cnt: '건수',
+  total: '합계', avg: '평균', fob: '본선인도', cif: '운임포함', date: '날짜', dt: '날짜', day: '일', month: '월', year: '연도', yr: '연도',
+  period: '기간', ref: '기준', reporter: '신고국', partner: '상대국', partner2: '경유국', country: '국가', region: '지역', city: '도시',
+  area: '지역', item: '품목', cmd: '품목', commodity: '품목', product: '상품', category: '분류', kind: '품종', type: '유형', desc: '이름',
+  name: '이름', nm: '이름', flow: '거래 구분', market: '시장', unit: '단위', rank: '순위', rate: '비율', ratio: '비율', pct: '비율',
+  temp: '기온', order: '주문', customer: '고객', user: '사용자', status: '상태', grade: '등급', origin: '원산지', trade: '거래', import: '수입',
+  export: '수출', indicator: '지표', population: '인구', gdp: 'GDP', mot: '운송수단', customs: '세관', alt: '보조', last: '최근', first: '처음',
+}
+const SKIP = /(^|_)(id|code|cd|seq|no|key|uuid|is|has|flag|estimated|aggr(level)?|level|typecode|classification)$|^(is|has)[A-Z_]|Code$|Id$/i
+const hasHangul = (x: string) => /[가-힣]/.test(x)
+function label(name: string): string | null {
+  if (hasHangul(name)) return name
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  if (!words.length || words.some((w) => !(w in WORD))) return null
+  const ko = words.map((w) => WORD[w]).filter(Boolean)
+  return ko.length ? [...new Set(ko)].join(' ').replace('순 중량', '순중량').replace('총 중량', '총중량') : null
+}
+const METRIC = [/value|amount|amt|sales|revenue|금액|매출/i, /price|cost|가격|비용/i, /wgt|weight|qty|quantity|volume|수량|물량|중량/i]
+const metricRank = (n: string) => { const i = METRIC.findIndex((r) => r.test(n)); return i < 0 ? 9 : i }
+// 이/가: by whether the last Hangul syllable has a final consonant
+const ga = (w: string) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return w + (c >= 0 && c < 11172 && c % 28 ? '이' : '가') }
+
+// Requests that fit the chosen data, from its column profile (types, distinct counts, personal-data flags), worded for
+// people rather than schemas. Local and free: nothing is sent anywhere to make them.
+function suggest(fields: FieldSpec[]): string[] {
+  const usable = fields.filter((f) => String(f.type) !== 'boolean' && !SKIP.test(f.name)).map((f) => ({ ...f, ko: label(f.name) }))
+    .filter((f): f is FieldSpec & { ko: string } => !!f.ko)
+  const isNum = (f: FieldSpec) => NUM.has(String(f.type).toLowerCase())
+  const yearish = (f: FieldSpec) => /year|yr|연도|년도/i.test(f.name)
+  const timeish = (f: FieldSpec) => yearish(f) || /period|month|기간|월$/i.test(f.name)
+  const num = usable.filter((f) => isNum(f) && !timeish(f)).sort((a, b) => metricRank(a.name) - metricRank(b.name))
+  const date = usable.find((f) => f.format === 'date' || /timestamp|date/i.test(String(f.type)))
+  const year = usable.find(yearish)
+  const cats = usable.filter((f) => !isNum(f) && f !== date && !timeish(f) && !f.pii && (f.distinct == null || (f.distinct > 1 && f.distinct <= 60)))
+  const c0 = cats.find((f) => /desc|name|nm|이름|명$/i.test(f.name)) ?? cats[0]
+  const cat = c0 && { ...c0, ko: c0.ko.replace(/ 이름$/, '') }  // "신고국 이름별" reads as "신고국별"
+  const pii = fields.filter((f) => f.pii)
+  const out: string[] = []
+  if (cat && num[0]) out.push(`${cat.ko}별 ${num[0].ko} 합계를 큰 순으로 보여 줘`)
+  if (date && num[0]) out.push(`월별 ${num[0].ko} 추이를 보여 줘`)
+  else if (year && num[0]) out.push(`연도별 ${num[0].ko} 추이를 보여 줘`)
+  if (date) out.push('최근 30일 데이터만 남겨 줘')
+  if (cat && num[1]) out.push(`${cat.ko}별 ${num[1].ko} 평균을 보여 줘`)
+  if (pii.length) out.push('개인정보(이메일·전화번호 등) 열은 빼 줘')
+  if (num[0]) out.push(`${ga(num[0].ko)} 큰 상위 10개만 보여 줘`)
+  if (fields.some((f) => (f.null_rate ?? 0) > 0.2)) out.push('빈 값이 많은 행은 빼 줘')
+  return out.slice(0, 5)
+}
+
 const OPS = [['eq', '같음'], ['ne', '다름'], ['gt', '보다 큼'], ['gte', '이상'], ['lt', '보다 작음'], ['lte', '이하'],
   ['contains', '포함'], ['empty', '비어 있음'], ['not_empty', '값 있음']] as const
 const AGG = [['count', '개수'], ['sum', '합계'], ['avg', '평균'], ['min', '최솟값'], ['max', '최댓값']] as const
@@ -68,16 +122,16 @@ function StepNode({ data, selected }: NodeProps<Step>) {
   const k = KINDS[data.type]
   const s = data.status
   return (
-    <div className={`w-[200px] rounded-xl border bg-white px-3 py-2.5 shadow-sm ${selected ? 'border-primary ring-2 ring-primary/20' : 'border-grey-200'}`}>
+    <div className={`w-[220px] rounded-xl border bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-shadow ${selected ? 'border-primary ring-2 ring-primary/20' : s?.state === 'error' ? 'border-err/40' : 'border-grey-200'}`}>
       {data.type === 'join'
         ? <><Handle type="target" id="left" position={Position.Left} style={{ top: '35%' }} /><Handle type="target" id="right" position={Position.Left} style={{ top: '72%' }} /></>
         : k.inputs > 0 && <Handle type="target" position={Position.Left} />}
-      <div className="flex items-center gap-1.5 text-[13px] font-bold text-ink"><Icon name={k.icon} className="size-3.5 text-primary" />{k.label}</div>
-      <div className="mt-0.5 truncate text-[12px] text-sub">{summary(data)}</div>
+      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-bold text-ink"><Icon name={k.icon} className="size-3.5 shrink-0 text-primary" /><span className="min-w-0 truncate">{k.label}</span></div>
+      <div className="mt-0.5 truncate text-[12px] text-sub" title={summary(data)}>{summary(data)}</div>
       {data.type === 'join' && <div className="mt-1 text-[11px] text-sub">위 점: 왼쪽 · 아래 점: 오른쪽</div>}
-      {s && <div className="mt-1.5 text-[12px] font-semibold">
-        {s.state === 'ok' ? <span className="text-ok">{s.rows?.toLocaleString()}행{s.truncated ? ' (잘림)' : ''}</span>
-          : s.state === 'error' ? <span className="text-err">{s.message}</span> : <span className="text-sub">앞 단계 오류로 건너뜀</span>}
+      {s && <div className="mt-1.5 border-t border-grey-100 pt-1.5 text-[12px] font-semibold">
+        {s.state === 'ok' ? <span className="tabular-nums text-ok">{s.rows?.toLocaleString('ko-KR')}행{s.truncated ? ' (잘림)' : ''}</span>
+          : s.state === 'error' ? <span className="line-clamp-2 text-err" title={s.message}>{s.message}</span> : <span className="text-sub">앞 단계 오류로 건너뜀</span>}
       </div>}
       {data.type !== 'output' && <Handle type="source" position={Position.Right} />}
     </div>
@@ -93,6 +147,19 @@ const fromGraph = (g: GraphJson): [Step[], Edge[]] => [
   g.nodes.map((n, i) => ({ id: n.id, type: 'step', position: n.position ?? { x: 40 + i * 240, y: 80 }, data: { type: n.type, config: n.config } })),
   g.edges.map((e) => ({ id: `${e.source}-${e.target}-${e.targetHandle ?? ''}`, source: e.source, target: e.target, targetHandle: e.targetHandle ?? undefined })),
 ]
+
+// Recipe link: the graph in the URL hash (never sent to a server). Opened as an unsaved copy; running or saving goes
+// through the normal endpoints, so the opener's own role and data decide what works.
+const RECIPE = '#recipe='
+const toB64 = (s: string) => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }
+const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))
+const readRecipe = (hash: string): { name: string; graph: GraphJson } | null => {
+  if (!hash.startsWith(RECIPE)) return null
+  try {
+    const r = JSON.parse(fromB64(hash.slice(RECIPE.length)))
+    return typeof r?.name === 'string' && Array.isArray(r?.graph?.nodes) && Array.isArray(r?.graph?.edges) ? { name: r.name.slice(0, 80), graph: r.graph } : null
+  } catch { return null }
+}
 
 export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
   const canEdit = role !== 'viewer'
@@ -110,6 +177,8 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
   const [error, setError] = useState<unknown>(null)
   const [saved, setSaved] = useState(true)
   const [models, setModels] = useState<AiModels | null>(null)
+  const [recipe, setRecipe] = useState<'opened' | 'bad' | 'copied' | null>(null)
+  const [apiDocs, setApiDocs] = useState<string | null>(null)  // the saved result's API reference, given with a copied recipe
 
   const load = useCallback(() => api<{ items: Pipeline[] }>('/pipelines', { tenant }).then((r) => setItems(r.items), setError), [tenant])
   const sources = useCallback(() => Promise.all([api<Connection[]>('/connections', { tenant }), api<DatasetSummary[]>('/datasets', { tenant }), api<Preset[]>('/connection-presets')])
@@ -136,15 +205,41 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
     setPicked(null); setResult(null); setSaved(true)
   }
 
+  const dirty = useRef(false)
+  dirty.current = !saved && nodes.length > 0
+  useEffect(() => {  // a recipe link (on load, or pasted while here): open it as a new, unsaved pipeline
+    const take = () => {
+      const hash = window.location.hash
+      if (!hash.startsWith(RECIPE)) return
+      history.replaceState(null, '', window.location.pathname + window.location.search)
+      const r = readRecipe(hash)
+      if (!r) { setRecipe('bad'); return }
+      if (dirty.current && !window.confirm('저장하지 않은 변경이 있어요. 버리고 레시피를 열까요?')) return
+      const [n, e] = fromGraph(r.graph)
+      setNodes(n); setEdges(e); setCurrent(null); setName(r.name || '새 파이프라인'); setPicked(null); setResult(null); setSaved(false); setRecipe('opened')
+    }
+    take()
+    window.addEventListener('hashchange', take)
+    return () => window.removeEventListener('hashchange', take)
+  }, [setNodes, setEdges])
+  const copyRecipe = async () => {
+    const url = `${window.location.origin}/app/pipelines${RECIPE}${toB64(JSON.stringify({ name, graph: toGraph(nodes, edges) }))}`
+    const out = current ? datasets.find((d) => d.source.pipeline_id === current) : undefined
+    const docs = out ? `${window.location.origin}/app/api-docs?dataset=${out.id}` : null
+    setApiDocs(docs)
+    try { await navigator.clipboard.writeText(docs ? `레시피: ${url}\nAPI 문서: ${docs}` : url); setRecipe('copied') } catch (err) { setError(err) }
+  }
+
   const newId = (type: StepType) => `${type.split('.').pop()}_${Math.random().toString(36).slice(2, 7)}`
   const spot = (i: number) => ({ x: 40 + (i % 4) * 240, y: 40 + Math.floor(i / 4) * 150 })  // wraps, so new blocks stay in view
   const add = (type: StepType, config: Cfg = {}) => {
     if (nodes.length === 0 && type.startsWith('source.')) {  // first data picked: lay out data -> AI -> result at once
-      const ids = [newId(type), newId('ai'), newId('output')]
-      const types: StepType[] = [type, 'ai', 'output']
-      setNodes(ids.map((id, i) => ({ id, type: 'step', position: spot(i), selected: i === 1, data: { type: types[i], config: i === 0 ? config : {} } })))
-      setEdges([{ id: `${ids[0]}-${ids[1]}`, source: ids[0], target: ids[1] }, { id: `${ids[1]}-${ids[2]}`, source: ids[1], target: ids[2] }])
-      setPicked(ids[1]); setSaved(false)
+      // data -> auto clean -> AI -> result: values and types are fixed before the AI plans on them
+      const types: StepType[] = [type, 'tidy', 'ai', 'output']
+      const ids = types.map(newId)
+      setNodes(ids.map((id, i) => ({ id, type: 'step', position: spot(i), selected: i === 2, data: { type: types[i], config: i === 0 ? config : {} } })))
+      setEdges(ids.slice(1).map((id, i) => ({ id: `${ids[i]}-${id}`, source: ids[i], target: id })))
+      setPicked(ids[2]); setSaved(false)
       return
     }
     const id = newId(type)
@@ -210,77 +305,123 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
 
   const sel = nodes.find((n) => n.id === picked) ?? null
   const hasOutput = nodes.some((n) => n.data.type === 'output')
+  // the nearest source block feeding a step (first input at each hop), for column-aware suggestions
+  const upstream = (id: string): Step['data'] | null => {
+    for (let at = id, hops = 0; hops < 20; hops++) {
+      const from = edges.find((e) => e.target === at)?.source
+      const n = nodes.find((x) => x.id === from)
+      if (!n) return null
+      if (String(n.data.type).startsWith('source.')) return n.data
+      at = n.id
+    }
+    return null
+  }
   // only data that is connected right now: a failed or unconfigured connection would only fail on run
   const live = new Set(conns.filter((c) => c.state === 'CONNECTED').map((c) => c.id))
   const pgConns = conns.filter((c) => c.kind === 'postgres' && live.has(c.id))
   const liveSets = datasets.filter((d) => d.version_id && (d.connection_id === null || live.has(d.connection_id)))  // a pipeline's stored result has no connection
-  const rowBtn = 'flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-grey-100 disabled:opacity-50'
+  // an API connection becomes pipeline input once its data is fetched into a dataset; offer that step instead of hiding it
+  const apiConns = conns.filter((c) => c.kind !== 'postgres' && !datasets.some((d) => d.connection_id === c.id && d.version_id))
+  const rowBtn = 'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-body transition-colors hover:bg-grey-100 disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11'
+  const rows = result?.result
+  // right-align and tabular-figure columns whose every value is a number
+  const numCols = new Set((rows?.columns ?? []).filter((c) => rows!.rows.some((r) => r[c] != null) && rows!.rows.every((r) => r[c] == null || typeof r[c] === 'number')))
+  const cell = (v: unknown) => (v == null ? '' : typeof v === 'number' ? v.toLocaleString('ko-KR') : typeof v === 'object' ? JSON.stringify(v) : String(v))
 
   return (
-    <div className="grid gap-6">
+    <div className="grid min-w-0 gap-6">
       <PageTitle title="데이터 가공" sub="연결된 DB와 데이터셋을 블록으로 이어, 목적에 맞는 결과 데이터로 뽑아내요." />
       <ErrorBox error={error} />
       {models && models.credits === 0 && !models.providers.some((p) => p.source === 'workspace') && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-primary/5 px-4 py-3">
-          <p className="text-[14px]"><Chip tone="blue">무료</Chip> <span className="ml-1">Gemini로 이번 달 {models.free.left}건 더 무료로 쓸 수 있어요. 다 쓰면 크레딧으로 이어서 쓸 수 있어요.</span></p>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-primary/15 bg-primary/5 px-4 py-3">
+          <p className="min-w-0 flex-1 text-[14px] text-body">Nexus 에이전트 토큰이 이번 달 <b className="font-semibold tabular-nums text-ink">{models.free.left.toLocaleString('ko-KR')}</b>개 남았어요. 다 쓰면 크레딧으로 이어서 쓸 수 있어요.</p>
           <button className={btn('primary', 'sm')} onClick={() => navigate('/app/billing')}>크레딧 충전</button>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] bg-white p-3">
-        <Select size="sm" className="w-56" value={current ?? ''} placeholder={items?.length ? '저장된 파이프라인' : '저장된 파이프라인 없음'}
-          options={(items ?? []).map((p) => ({ value: p.id, label: p.name }))}
-          onChange={(v) => open(items?.find((p) => p.id === v) ?? null)} />
-        <button className={btn('grey', 'sm')} onClick={() => open(null)}><Icon name="plus" />새로 만들기</button>
-        <input aria-label="파이프라인 이름" className={`${field} w-56`} value={name} maxLength={80} disabled={!canEdit}
-          onChange={(e) => { setName(e.target.value); setSaved(false) }} />
-        <div className="ml-auto flex flex-wrap gap-2">
-          {current && canEdit && <button className={btn('danger', 'sm')} onClick={() => void remove()}><Icon name="trash" />삭제</button>}
+      <div role="toolbar" aria-label="파이프라인" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-card)] border border-grey-200 bg-white p-2.5">
+        <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center gap-2">
+          <Select size="sm" className="w-full min-w-0 sm:w-52" value={current ?? ''} placeholder={items?.length ? '저장된 파이프라인' : '저장된 파이프라인 없음'}
+            options={(items ?? []).map((p) => ({ value: p.id, label: p.name }))}
+            onChange={(v) => open(items?.find((p) => p.id === v) ?? null)} />
+          <input aria-label="파이프라인 이름" className={`${field.replace('h-10', 'h-9')} min-w-0 flex-1 font-semibold sm:max-w-72`} value={name} maxLength={80} disabled={!canEdit}
+            onChange={(e) => { setName(e.target.value); setSaved(false) }} />
+          {!saved && canEdit && nodes.length > 0 && <span role="status"><Chip tone="warn">저장 안 됨</Chip></span>}
+          <button className={btn('grey', 'sm')} onClick={() => open(null)}><Icon name="plus" />새로 만들기</button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {current && canEdit && <button className={btn('danger', 'sm')} onClick={() => void remove()} title="파이프라인 삭제"><Icon name="trash" />삭제</button>}
           {canEdit && <button className={btn('grey', 'sm')} disabled={busy || (saved && !!current)} onClick={() => void save()}>{saved && current ? '저장됨' : '저장'}</button>}
+          <button className={btn('weak', 'sm')} disabled={nodes.length === 0} onClick={() => void copyRecipe()}
+            title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크</button>
           <button className={btn('weak', 'sm')} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV</button>
           <button className={btn('weak', 'sm')} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel</button>
           {canEdit && <button className={btn('weak', 'sm')} disabled={busy || !hasOutput || stored === current} onClick={() => void saveAsDataset()}><Icon name="table" />{stored === current && current ? '데이터셋에 저장함' : '데이터셋으로 저장'}</button>}
-          <button className={btn('primary', 'sm')} disabled={busy || !hasOutput} onClick={() => void run()}>{busy ? '실행 중…' : '실행'}</button>
+          <span aria-hidden="true" className="mx-1 hidden h-6 w-px bg-grey-200 sm:block" />
+          <button className={`${btn('primary', 'sm')} min-w-20`} disabled={busy || !hasOutput} onClick={() => void run()}
+            title={hasOutput ? undefined : "'최종 결과' 블록이 있어야 실행할 수 있어요"}>{busy ? '실행 중…' : '실행'}</button>
         </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-[200px_minmax(0,1fr)_280px]">
-        <aside aria-label="블록" className="grid content-start gap-5 rounded-[var(--radius-card)] bg-white p-4">
-          <div className="grid gap-1">
-            <h2 className="text-[13px] font-bold text-ink">1. 데이터 고르기</h2>
-            {liveSets.length === 0 && pgConns.length === 0 && <p className="text-[12px] leading-relaxed text-sub">지금 연결된 데이터가 없어요. '데이터 연결'에서 연결 확인을 먼저 해 주세요.</p>}
+      {recipe && (
+        <p role="status" className="rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">
+          {recipe === 'opened' ? '링크로 받은 레시피를 열었어요. 아직 저장되지 않았어요. 블록과 SQL을 확인한 뒤 실행하거나 저장해 주세요. 이 워크스페이스에 없는 데이터를 쓰는 블록은 실행할 때 찾을 수 없다고 나와요.'
+            : recipe === 'bad' ? '레시피 링크를 읽지 못했어요. 링크가 잘렸는지 확인해 주세요.'
+            : '레시피 링크를 복사했어요. 블록 구성만 담기고 데이터는 담기지 않아요. 받는 사람은 자기 권한으로만 실행할 수 있어요.'}
+          {recipe === 'copied' && (apiDocs
+            ? <span className="mt-2 flex flex-wrap items-center gap-2">결과 데이터의 API 문서 주소도 함께 복사했어요.
+                <button className={btn('weak', 'sm')} onClick={() => navigate(apiDocs.slice(window.location.origin.length))}>API 문서 열기</button></span>
+            : <span className="mt-2 block">결과를 '데이터셋으로 저장'하면 API 문서(Swagger) 주소도 함께 드려요.</span>)}
+        </p>
+      )}
+
+      {/* 3 columns only from xl: next to the 256px app sidebar, lg leaves too little room for the canvas */}
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_300px]">
+        <aside aria-label="블록" className="grid min-w-0 content-start divide-y divide-grey-100 rounded-[var(--radius-card)] border border-grey-200 bg-white">
+          <div className="grid min-w-0 gap-1 p-3">
+            <StepHead n={1}>데이터 고르기</StepHead>
+            {liveSets.length === 0 && pgConns.length === 0 && apiConns.length === 0 && <p className="px-2 text-[12px] leading-relaxed text-sub">지금 연결된 데이터가 없어요. '데이터 연결'에서 연결 확인을 먼저 해 주세요.</p>}
             {liveSets.map((d) => (
-              <button key={d.id} disabled={!canEdit} className={rowBtn} onClick={() => add('source.dataset', { dataset_id: d.id, label: d.name })}>
-                <Icon name="table" className="size-3.5 shrink-0 text-sub" /><span className="truncate">{d.name}</span></button>
+              <button key={d.id} disabled={!canEdit} className={rowBtn} title={d.name} onClick={() => add('source.dataset', { dataset_id: d.id, label: d.name })}>
+                <Icon name="table" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">{d.name}</span></button>
             ))}
             {pgConns.map((c) => (
-              <button key={c.id} disabled={!canEdit} className={rowBtn} onClick={() => add('source.table', { connection_id: c.id, label: c.name })}>
-                <Icon name="db" className="size-3.5 shrink-0 text-sub" /><span className="truncate">{c.name}</span></button>
+              <button key={c.id} disabled={!canEdit} className={rowBtn} title={c.name} onClick={() => add('source.table', { connection_id: c.id, label: c.name })}>
+                <Icon name="db" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">{c.name}</span></button>
+            ))}
+            {apiConns.length > 0 && <p className="mt-2 px-2 text-[11px] font-semibold text-sub">가져오기가 필요한 연결</p>}
+            {apiConns.map((c) => (
+              <button key={c.id} className={rowBtn} title={`${c.name} · ${live.has(c.id) ? '데이터를 데이터셋으로 먼저 가져와요' : '연결 확인이 끝나야 쓸 수 있어요'}`}
+                onClick={() => navigate(live.has(c.id) ? `/app/data?connection=${c.id}` : '/app/sources')}>
+                <Icon name="link" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 flex-1 truncate">{c.name}</span>
+                <span className="shrink-0 text-[11px] font-semibold text-primary-text">{live.has(c.id) ? '가져오기' : '연결 확인'}</span></button>
             ))}
           </div>
-          <div className="grid gap-1.5">
-            <h2 className="text-[13px] font-bold text-ink">2. 가공하기</h2>
-            <button disabled={!canEdit} className={btn('weak', 'sm')} onClick={() => add('ai')}><Icon name="spark" />AI Agent</button>
+          <div className="grid min-w-0 gap-1 p-3">
+            <StepHead n={2}>가공하기</StepHead>
+            <button disabled={!canEdit} className={`${btn('weak', 'sm')} w-full`} onClick={() => add('ai')}><Icon name="spark" />AI Agent</button>
             <details className="group">
-              <summary className="cursor-pointer list-none rounded-lg px-2 py-1.5 text-[12px] font-semibold text-sub hover:bg-grey-100">다른 옵션 <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span></summary>
+              <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between rounded-lg px-2 text-[12px] font-semibold text-sub hover:bg-grey-100 pointer-coarse:min-h-11">다른 옵션 <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span></summary>
               <div className="mt-1 grid gap-0.5">
                 {MANUAL.map((t) => (
                   <button key={t} disabled={!canEdit} title={KINDS[t].about} className={rowBtn} onClick={() => add(t)}>
-                    <Icon name={KINDS[t].icon} className="size-3.5 shrink-0 text-sub" />{KINDS[t].label}</button>
+                    <Icon name={KINDS[t].icon} className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">{KINDS[t].label}</span></button>
                 ))}
               </div>
             </details>
           </div>
-          <div className="grid gap-1">
-            <h2 className="text-[13px] font-bold text-ink">3. 결과</h2>
-            <button disabled={!canEdit} className={rowBtn} onClick={() => add('output')}><Icon name="check" className="size-3.5 shrink-0 text-sub" />최종 결과</button>
+          <div className="grid min-w-0 gap-1 p-3">
+            <StepHead n={3}>결과</StepHead>
+            <button disabled={!canEdit} className={rowBtn} onClick={() => add('output')}><Icon name="check" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">최종 결과</span></button>
           </div>
         </aside>
 
-        <div className="h-[560px] overflow-hidden rounded-[var(--radius-card)] border border-grey-100 bg-white">
+        <div className="h-[420px] min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 sm:h-[520px] xl:h-[600px]">
           {nodes.length === 0 ? (
-            <Empty icon="layers" title="왼쪽에서 쓸 데이터를 하나 고르세요"
-              body="데이터를 고르면 'AI Agent'와 '최종 결과'가 자동으로 이어져요. 원하는 결과를 말로 적고 실행만 누르면 돼요." />
+            <div className="grid h-full place-items-center overflow-auto p-4">
+              <Empty icon="layers" title="왼쪽에서 쓸 데이터를 하나 고르세요"
+                body="데이터를 고르면 'AI Agent'와 '최종 결과'가 자동으로 이어져요. 원하는 결과를 말로 적고 실행만 누르면 돼요." />
+            </div>
           ) : (
             <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ maxZoom: 1 }} proOptions={{ hideAttribution: true }}
               onNodesChange={(c) => { onNodesChange(c); if (c.some((x) => x.type === 'remove' || (x.type === 'position' && x.dragging === false))) setSaved(false) }}
@@ -293,44 +434,65 @@ export function Pipelines({ tenant, role }: { tenant: string; role: Role }) {
           )}
         </div>
 
-        <aside aria-label="블록 설정" className="grid content-start gap-3 rounded-[var(--radius-card)] bg-white p-4">
-          {!sel ? <p className="text-[13px] leading-relaxed text-sub">블록을 누르면 여기서 설정해요. 블록끼리는 오른쪽 점을 다음 블록 왼쪽 점으로 끌어 이어요.</p> : (
+        <aside aria-label="블록 설정" className="grid min-w-0 content-start rounded-[var(--radius-card)] border border-grey-200 bg-white lg:col-span-2 xl:col-span-1 xl:max-h-[600px] xl:overflow-y-auto">
+          {!sel ? (
+            <div className="grid gap-2 p-4">
+              <p className="text-[12px] font-semibold text-sub">블록 설정</p>
+              <p className="text-[13px] leading-relaxed text-sub">블록을 누르면 여기서 설정해요. 블록끼리는 오른쪽 점을 다음 블록 왼쪽 점으로 끌어 이어요.</p>
+            </div>
+          ) : (
             <>
-              <div className="flex items-center gap-2"><Icon name={KINDS[sel.data.type].icon} className="size-4 text-primary" /><h2 className="text-[15px] font-bold">{KINDS[sel.data.type].label}</h2></div>
-              <p className="text-[12px] text-sub">{KINDS[sel.data.type].about}</p>
-              <Config key={sel.id} step={sel} tenant={tenant} columns={columns} disabled={!canEdit} onChange={(p) => setConfig(sel.id, p)} />
-              <button className={btn('grey', 'sm')} disabled={busy} onClick={() => void run(sel.id)}>이 단계까지 미리보기</button>
+              <header className="grid gap-1 border-b border-grey-100 p-4">
+                <div className="flex min-w-0 items-center gap-2"><Icon name={KINDS[sel.data.type].icon} className="size-4 shrink-0 text-primary" /><h2 className="min-w-0 truncate text-[15px] font-bold text-ink">{KINDS[sel.data.type].label}</h2></div>
+                <p className="text-[12px] leading-relaxed text-sub">{KINDS[sel.data.type].about}</p>
+              </header>
+              <div className="grid min-w-0 gap-3 p-4">
+                <Config key={sel.id} step={sel} tenant={tenant} columns={columns} disabled={!canEdit} onChange={(p) => setConfig(sel.id, p)} source={upstream(sel.id)} />
+                <button className={`${btn('grey', 'sm')} w-full`} disabled={busy} onClick={() => void run(sel.id)}>{busy ? '실행 중…' : '이 단계까지 미리보기'}</button>
+              </div>
             </>
           )}
         </aside>
       </div>
 
       {result && (
-        <section className="rounded-[var(--radius-card)] bg-white p-6">
-          <header className="mb-4 flex flex-wrap items-center gap-2">
-            <h2 className="text-[17px] font-bold">미리보기</h2>
+        <section aria-label="미리보기" className="min-w-0 rounded-[var(--radius-card)] border border-grey-200 bg-white p-4 md:p-5">
+          <header className="mb-3 flex flex-wrap items-center gap-2">
+            <h2 className="text-[16px] font-semibold tracking-tight text-ink">미리보기</h2>
             <Chip tone="grey">{KINDS[nodes.find((n) => n.id === result.target)?.data.type ?? 'output'].label}</Chip>
-            {result.result && <span className="text-[13px] text-sub">전체 {result.result.total.toLocaleString()}행 중 {result.result.rows.length}행</span>}
+            {rows && <span className="ml-auto text-[13px] tabular-nums text-sub">전체 {rows.total.toLocaleString('ko-KR')}행 중 {rows.rows.length.toLocaleString('ko-KR')}행 · 열 {rows.columns.length}개</span>}
           </header>
-          {!result.result ? <p className="text-[14px] text-err">앞 단계에서 오류가 나서 결과가 없어요. 빨간 글씨가 보이는 블록의 설정을 확인하세요.</p>
-            : result.result.rows.length === 0 ? <Empty icon="search" title="조건에 맞는 행이 없어요" body="필터 조건을 넓히거나 앞 단계의 설정을 확인해 보세요." /> : (
-              <div className="max-h-[420px] overflow-auto rounded-xl border border-grey-100">
-                <table className="w-full text-left text-[13px]">
-                  <thead className="sticky top-0 bg-grey-50"><tr>{result.result.columns.map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-semibold text-body">{c}</th>)}</tr></thead>
-                  <tbody>{result.result.rows.map((r, i) => (
-                    <tr key={i} className="border-t border-grey-100">{result.result!.columns.map((c) => <td key={c} className="max-w-[240px] truncate whitespace-nowrap px-3 py-1.5">{r[c] == null ? '' : typeof r[c] === 'object' ? JSON.stringify(r[c]) : String(r[c])}</td>)}</tr>
+          {!rows ? <p className="rounded-xl bg-err-weak px-4 py-3 text-[14px] text-err">앞 단계에서 오류가 나서 결과가 없어요. 빨간 글씨가 보이는 블록의 설정을 확인하세요.</p>
+            : rows.rows.length === 0 ? <Empty icon="search" title="조건에 맞는 행이 없어요" body="필터 조건을 넓히거나 앞 단계의 설정을 확인해 보세요." /> : (
+              <div className="max-h-[440px] max-w-full overflow-auto overscroll-x-contain rounded-xl border border-grey-200">
+                <table className="min-w-full text-left text-[13px]">
+                  <thead className="sticky top-0 z-[1] bg-grey-50 shadow-[inset_0_-1px_0_var(--color-grey-200)]">
+                    <tr>{rows.columns.map((c) => <th key={c} scope="col" title={c} className={`max-w-[240px] truncate whitespace-nowrap px-3 py-2 text-[12px] font-semibold text-body ${numCols.has(c) ? 'text-right' : ''}`}>{c}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-grey-100">{rows.rows.map((r, i) => (
+                    <tr key={i} className="hover:bg-grey-50">{rows.columns.map((c) => {
+                      const v = cell(r[c])
+                      return <td key={c} title={v.length > 30 ? v : undefined} className={`max-w-[240px] truncate whitespace-nowrap px-3 py-1.5 ${numCols.has(c) ? 'text-right tabular-nums' : ''}`}>{v}</td>
+                    })}</tr>
                   ))}</tbody>
                 </table>
               </div>
             )}
         </section>
       )}
-      {!saved && canEdit && nodes.length > 0 && <p className="text-[13px] text-sub">저장하지 않은 변경이 있어요.</p>}
     </div>
   )
 }
 
-function Config({ step, tenant, columns, disabled, onChange }: { step: Step; tenant: string; columns: string[]; disabled: boolean; onChange: (p: Cfg) => void }) {
+function StepHead({ n, children }: { n: number; children: string }) {
+  return (
+    <h2 className="mb-1 flex items-center gap-2 px-2 text-[13px] font-semibold text-ink">
+      <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-md bg-grey-100 text-[11px] font-bold tabular-nums text-body">{n}</span>{children}
+    </h2>
+  )
+}
+
+function Config({ step, tenant, columns, disabled, onChange, source }: { step: Step; tenant: string; columns: string[]; disabled: boolean; onChange: (p: Cfg) => void; source: Step['data'] | null }) {
   const c = step.data.config
   const dl = `cols-${step.id}`
   const col = (key: string, label: string) => (
@@ -346,7 +508,7 @@ function Config({ step, tenant, columns, disabled, onChange }: { step: Step; ten
   )
   const body = (() => {
     switch (step.data.type) {
-      case 'ai': return <AiConfig cfg={c} disabled={disabled} onChange={onChange} />
+      case 'ai': return <AiConfig cfg={c} disabled={disabled} onChange={onChange} tenant={tenant} source={source} />
       case 'source.table': return <TablePick tenant={tenant} cfg={c} disabled={disabled} onChange={onChange} />
       case 'source.sql': return (
         <label className={labelCls}>읽기 전용 쿼리
@@ -382,6 +544,7 @@ function Config({ step, tenant, columns, disabled, onChange }: { step: Step; ten
       case 'limit': return (
         <label className={labelCls}>남길 행 수
           <input type="number" min={1} max={20000} className={small} disabled={disabled} value={Number(c.n ?? 100)} onChange={(e) => onChange({ n: Number(e.target.value) })} /></label>)
+      case 'tidy': return <p className="text-[13px] leading-relaxed text-sub">설정할 것이 없어요. 실제 값을 보고 숫자("1,200원" → 1200)·날짜("2026.12.01" → 2026-12-01)를 맞추고, 날짜 열마다 연·월 열을 만들고, 빈 열과 중복 행을 지운 뒤 키 → 날짜 → 글자 → 숫자 순으로 열을 놓고 키(없으면 날짜) 기준으로 정렬해요.</p>
       default: return null
     }
   })()
@@ -409,8 +572,24 @@ function TablePick({ tenant, cfg, disabled, onChange }: { tenant: string; cfg: C
   )
 }
 
-function AiConfig({ cfg, disabled, onChange }: { cfg: Cfg; disabled: boolean; onChange: (p: Cfg) => void }) {
+function AiConfig({ cfg, disabled, onChange, tenant, source }: { cfg: Cfg; disabled: boolean; onChange: (p: Cfg) => void; tenant: string; source: Step['data'] | null }) {
   const ask = String(cfg.instruction ?? '')
+  const [picks, setPicks] = useState<{ from: string; items: string[] } | null>(null)
+  const sc = source?.config ?? {}
+  const key = source ? `${source.type}:${String(sc.dataset_id ?? sc.connection_id ?? '')}:${String(sc.schema ?? '')}.${String(sc.table ?? '')}` : ''
+  useEffect(() => {
+    let live = true
+    const done = (from: string, f: FieldSpec[]) => { if (live) setPicks({ from, items: suggest(f) }) }
+    if (source?.type === 'source.dataset' && sc.dataset_id) {
+      api<Dataset>(`/datasets/${String(sc.dataset_id)}`, { tenant }).then((d) => done(d.name, d.latest?.fields ?? []), () => done('', []))
+    } else if (source?.type === 'source.table' && sc.connection_id && sc.table) {
+      api<Catalog>(`/connections/${String(sc.connection_id)}/catalog`, { tenant }).then((c) => {
+        const it = c.groups.find((g) => g.name === (sc.schema ?? 'public'))?.items.find((i) => i.name === sc.table)
+        done(String(sc.table), (it?.columns ?? []).map((x) => ({ name: x.name, type: x.type })))
+      }, () => done('', []))
+    } else setPicks(null)
+    return () => { live = false }
+  }, [key, tenant])  // eslint-disable-line react-hooks/exhaustive-deps -- key covers the source fields read here
   const plan = cfg.plan as AiPlan | undefined
   const fresh = plan && plan.for?.[0] === ask.trim() && (plan.for?.[1] ?? null) === ((cfg.model as string) || null)
   return (
@@ -419,20 +598,21 @@ function AiConfig({ cfg, disabled, onChange }: { cfg: Cfg; disabled: boolean; on
         <textarea className="min-h-24 rounded-[12px] border border-grey-200 p-3 text-[14px] font-normal leading-relaxed focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15"
           disabled={disabled} maxLength={1000} placeholder="예: 지역별 매출 합계를 큰 순으로 보여 줘" value={ask} onChange={(e) => onChange({ instruction: e.target.value })} />
       </label>
-      <div className="flex flex-wrap gap-1">
-        {EXAMPLES.map((x) => <button key={x} disabled={disabled} className="rounded-full bg-grey-100 px-2.5 py-1 text-[12px] text-body hover:bg-grey-200" onClick={() => onChange({ instruction: x })}>{x}</button>)}
+      <div className="flex min-w-0 flex-wrap gap-1.5">
+        {picks && picks.items.length > 0 && <span className="w-full text-[12px] text-sub">{picks.from ? `'${picks.from}'` : '고른 데이터'}의 열을 보고 고른 추천이에요</span>}
+        {(picks?.items.length ? picks.items : EXAMPLES).map((x) => <button key={x} disabled={disabled} className="min-h-7 max-w-full rounded-lg border border-grey-200 bg-white px-2.5 py-1 text-left text-[12px] text-body transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-40 pointer-coarse:min-h-11" onClick={() => onChange({ instruction: x })}>{x}</button>)}
       </div>
       <div className="grid gap-1 text-[13px] font-semibold text-body">
         <span className="font-normal text-[12px] leading-relaxed text-sub">AI에는 열 이름과 가린 예시 몇 줄만 보내고, 실제 가공은 Nexus 안에서 해요.</span>
       </div>
       {plan && (
-        <div className={`grid gap-1.5 rounded-xl p-3 text-[13px] ${fresh ? 'bg-primary-weak/60' : 'bg-grey-100'}`}>
+        <div className={`grid min-w-0 gap-1.5 rounded-xl border p-3 text-[13px] ${fresh ? 'border-primary/15 bg-primary-weak/60' : 'border-grey-200 bg-grey-50'}`}>
           <span className="font-semibold">{fresh ? 'AI가 이렇게 가공해요' : '요청이 바뀌어 실행하면 다시 만들어요'}</span>
           {plan.summary && <span className="text-body">{plan.summary}</span>}
           <ol className="grid gap-0.5 pl-4 text-[12px] text-body [list-style:decimal]">
             {plan.steps.map((st, i) => <li key={i}>{KINDS[st.type]?.label ?? st.type}{st.why ? ` · ${st.why}` : ''}</li>)}
           </ol>
-          <span className="text-[11px] text-sub">{plan.model}</span>
+          <span className="truncate text-[11px] text-sub" title={plan.model}>{plan.model}</span>
         </div>
       )}
     </div>

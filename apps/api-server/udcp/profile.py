@@ -86,6 +86,14 @@ def flatten(rec, prefix: str = "", depth: int = 0) -> dict:
 
 
 def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
+    from . import webtable
+    m = webtable.TABLE_PATH.match(path or "")
+    if m and body.lstrip()[:1] == b"<":  # a web page: the n-th HTML table (JSON never starts with <)
+        ts = webtable.tables(body)
+        i = int(m.group(1) or 0)
+        if i >= len(ts):
+            raise UdcpError("DATA.NO_RECORDS", f"the page has {len(ts)} tables")
+        return ts[i][:MAX_ROWS], None
     try:
         doc = json.loads(body)
     except (ValueError, RecursionError):

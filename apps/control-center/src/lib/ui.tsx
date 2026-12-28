@@ -10,10 +10,11 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
   const p = error instanceof ApiError ? error.problem : null
   const offline = !p && typeof navigator !== 'undefined' && !navigator.onLine
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-err-weak px-4 py-3.5 text-[15px] text-err">
+    <div role="alert" className="flex flex-wrap items-start gap-3 rounded-xl border border-err/20 bg-err-weak px-4 py-3 text-[14px] text-err">
+      <Icon name="x" className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{p?.error_message ?? (offline ? '인터넷 연결이 끊겼어요. 연결을 확인해 주세요.' : '문제가 생겼어요. 잠시 후 다시 시도해 주세요.')}</p>
-        {p?.trace_id && <p className="mt-1 break-all text-[13px] text-sub">문의할 때 이 코드를 알려 주세요 · {p.trace_id}</p>}
+        <p className="font-semibold leading-relaxed">{p?.error_message ?? (offline ? '인터넷 연결이 끊겼어요. 연결을 확인해 주세요.' : '문제가 생겼어요. 잠시 후 다시 시도해 주세요.')}</p>
+        {p?.trace_id && <p className="mt-1 break-all text-[12px] text-sub">문의할 때 이 코드를 알려 주세요 · <span className="font-mono">{p.trace_id}</span></p>}
       </div>
       {onRetry && <button className={btn('grey', 'sm')} onClick={onRetry}>다시 시도</button>}
     </div>
@@ -24,7 +25,7 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
 export function Skeleton({ className = 'h-14', count = 1 }: { className?: string; count?: number }) {
   return (
     <div className="grid gap-2" aria-hidden="true">
-      {Array.from({ length: count }, (_, i) => <div key={i} className={`animate-pulse rounded-2xl bg-grey-100 ${className}`} />)}
+      {Array.from({ length: count }, (_, i) => <div key={i} className={`animate-pulse rounded-xl bg-grey-100 ${className}`} />)}
     </div>
   )
 }
@@ -32,11 +33,11 @@ export function Skeleton({ className = 'h-14', count = 1 }: { className?: string
 /** Nothing here yet: say why, and offer the next step. */
 export function Empty({ icon = 'box', title, body, action }: { icon?: IconName; title: string; body?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="rise grid justify-items-center gap-3 rounded-2xl border border-dashed border-grey-200 px-6 py-10 text-center">
-      <span className="grid size-12 place-items-center rounded-2xl bg-grey-50 text-sub"><Icon name={icon} className="size-6" /></span>
-      <p className="text-[17px] font-bold">{title}</p>
-      {body && <p className="max-w-[440px] text-[15px] leading-relaxed text-sub">{body}</p>}
-      {action && <div className="mt-1 flex flex-wrap justify-center gap-2">{action}</div>}
+    <div className="rise grid justify-items-center gap-2 rounded-[var(--radius-card)] border border-dashed border-grey-300 bg-white px-6 py-12 text-center">
+      <span className="mb-1 grid size-11 place-items-center rounded-xl border border-grey-200 bg-grey-50 text-sub"><Icon name={icon} className="size-5" /></span>
+      <p className="text-[16px] font-semibold text-ink">{title}</p>
+      {body && <p className="max-w-[440px] text-[14px] leading-relaxed text-sub">{body}</p>}
+      {action && <div className="mt-3 flex flex-wrap justify-center gap-2">{action}</div>}
     </div>
   )
 }
@@ -44,10 +45,10 @@ export function Empty({ icon = 'box', title, body, action }: { icon?: IconName; 
 export function Card({ title, children, action, className = '' }:
   { title?: string; children: ReactNode; action?: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-[var(--radius-card)] bg-white p-6 md:p-7 ${className}`}>
+    <section className={`rounded-[var(--radius-card)] border border-grey-200 bg-white p-5 md:p-6 ${className}`}>
       {(title || action) && (
-        <header className="mb-5 flex items-center justify-between gap-4">
-          {title && <h2 className="text-[19px] font-bold">{title}</h2>}
+        <header className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {title && <h2 className="text-[16px] font-semibold tracking-tight text-ink">{title}</h2>}
           {action}
         </header>
       )}
@@ -57,27 +58,28 @@ export function Card({ title, children, action, className = '' }:
 }
 
 const TONES = {
-  ok: 'bg-ok-weak text-ok', warn: 'bg-warn-weak text-warn', err: 'bg-err-weak text-err',
-  blue: 'bg-primary-weak text-primary-text', grey: 'bg-grey-100 text-body',
+  ok: 'bg-ok-weak text-ok ring-ok/15', warn: 'bg-warn-weak text-warn ring-warn/15', err: 'bg-err-weak text-err ring-err/15',
+  blue: 'bg-primary-weak text-primary-text ring-primary/15', grey: 'bg-grey-50 text-body ring-grey-200',
 } as const
 export type Tone = keyof typeof TONES
 export function Chip({ tone = 'grey', children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={`inline-flex h-7 items-center whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold ${TONES[tone]}`}>{children}</span>
+  return <span className={`inline-flex h-6 items-center whitespace-nowrap rounded-md px-2 text-[12px] font-semibold tabular-nums ring-1 ring-inset ${TONES[tone]}`}>{children}</span>
 }
 
-const base = 'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-[background-color,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40'
-const SIZES = { lg: 'h-14 rounded-2xl px-6 text-[17px]', md: 'h-12 rounded-[14px] px-5 text-base', sm: 'h-9 rounded-[10px] px-3.5 text-[14px]' }
+const base = 'relative inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-[background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40'
+// sm stays 36px tall but reaches 44px for fingers: the ::before extends the hit area on touch screens.
+const SIZES = { lg: 'h-14 rounded-2xl px-6 text-[17px]', md: 'h-12 rounded-[14px] px-5 text-base', sm: 'h-9 rounded-[10px] px-3.5 text-[14px] pointer-coarse:before:absolute pointer-coarse:before:-inset-y-1 pointer-coarse:before:inset-x-0' }
 const KINDS = {
   primary: 'bg-primary text-white hover:bg-primary-press',
   weak: 'bg-primary-weak text-primary-text hover:bg-[#dcebfd]',
-  grey: 'bg-grey-100 text-body hover:bg-grey-200',
+  grey: 'bg-grey-100 text-grey-800 hover:bg-grey-200',
   danger: 'bg-err-weak text-err hover:bg-[#ffe0e0]',
 }
 export const btn = (kind: keyof typeof KINDS = 'primary', size: keyof typeof SIZES = 'md') => `${base} ${SIZES[size]} ${KINDS[kind]}`
 
 export const input =
   'h-14 w-full rounded-2xl border border-grey-200 bg-white px-4 text-[17px] text-ink placeholder:text-sub ' +
-  'transition-colors focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15'
+  'transition-[border-color,box-shadow] hover:border-grey-300 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15'
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -91,19 +93,19 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 export function PageTitle({ title, sub, action }: { title: string; sub?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-[26px] font-bold leading-tight">{title}</h1>
-        {sub && <p className="mt-1.5 text-[15px] text-sub">{sub}</p>}
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-grey-200 pb-5">
+      <div className="min-w-0">
+        <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink md:text-[26px]">{title}</h1>
+        {sub && <p className="mt-1.5 max-w-[64ch] text-[14px] leading-relaxed text-sub md:text-[15px]">{sub}</p>}
       </div>
-      {action}
+      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
     </div>
   )
 }
 
 export function Avatar({ text }: { text: string }) {
   return (
-    <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-grey-100 text-[15px] font-bold text-body">
+    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full border border-grey-200 bg-grey-50 text-[14px] font-semibold text-body">
       {text.slice(0, 1).toUpperCase()}
     </span>
   )

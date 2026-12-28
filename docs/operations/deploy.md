@@ -17,23 +17,47 @@
 ## 0b. 사용자가 직접 할 일 (계정·결제·법적 정보: 에이전트가 대신하지 않는다)
 | 무엇 | 비용 | 메모 |
 |---|---|---|
-| Oracle Cloud 가입(카드 인증), 서울 홈 리전, A1 VM 생성·고정 IP | 무료 | 홈 리전은 바꿀 수 없다 |
+| Google Cloud 무료 체험 가입(카드 인증, $300·90일), gcloud 설치·로그인 | 무료(체험 계정을 유료로 올리지 않는 한 청구 없음) | §1b 명령. 90일 뒤에는 서버가 멈추니 그 전에 이전처를 정한다 |
 | 도메인 구입 + Cloudflare DNS(`<도메인>`, `auth.<도메인>` A 레코드) | 연 약 $10(.com) | 임시로 `<IP>.nip.io`도 가능(인증서 발급 한도 공유 주의) |
 | Google OAuth 클라이언트(웹), 승인된 리디렉션 URI `https://auth.<도메인>/realms/udcp/broker/google/endpoint` | 무료 | `GOOGLE_CLIENT_ID/SECRET` |
 | 메일 릴레이(예: Brevo 무료), SPF·DKIM DNS 레코드 | 무료(일 300통) | `SMTP_*`, `GF_SMTP_*` |
 | 외부 백업 저장소(예: Cloudflare R2 무료 10GB), 백업 전용 키, 버전 관리 | 무료 | `BACKUP_S3_*`(운영에서 필수) |
 | Gemini API 키 | 무료 등급 | 무료 등급은 입력을 Google 제품 개선에 쓴다: 처리방침에 적거나 유료 등급 사용 |
 | 외부 상태 감시(예: UptimeRobot)로 `https://<도메인>/api/v1/health` | 무료 | 서버 자체가 죽으면 Grafana 알림도 못 보낸다 |
-| 사업자 정보(상호·대표자·사업자번호·주소·연락처), 개인정보 보호책임자, 국외 이전 항목(Oracle·Cloudflare·Brevo·Google) | — | `Legal.tsx`의 BIZ 상수. 비어 있으면 '준비 중'으로 나온다 |
+| 사업자 정보(상호·대표자·사업자번호·주소·연락처), 개인정보 보호책임자, 국외 이전 항목(Cloudflare·Brevo·Google; 서버는 서울 리전) | — | `Legal.tsx`의 BIZ 상수. 비어 있으면 '준비 중'으로 나온다 |
 | 유료 충전을 열 때: 통신판매업 신고, Toss 라이브 키, 환불 정책 | — | 그 전에는 충전을 끄거나 테스트 키로 둔다. 키는 **API 개별 연동 키**(`live_sk`/`live_ck`): 결제위젯 키(`gsk`)로는 워커의 PENDING 재조정(주문번호 조회)이 안 된다 |
 | 배포 승인(AGENTS.md 규칙 3) | — | 운영 DB 마이그레이션 포함 |
 
 ## 1. 서버 준비 (처음 한 번)
-1. VM을 만든다(예: Oracle Cloud Always Free, Ampere A1 2 OCPU/12GB(2026년 무료 한도)). compose 메모리 한도 합계는 약 9GiB다(core+observability+prod). 고정 공인 IP를 붙인다. 이 IP가 고객 방화벽에 넣을 출구 IP다(`.env`의 `EGRESS_IPS`).
+1. VM을 만든다(Google Cloud 무료 체험, 아래 §1b). compose 메모리 한도 합계는 약 9GiB다(core+observability+prod). 한도는 상한이라 실제 사용은 더 적지만, 8GB VM에는 스왑 4GB를 둔다. 고정 공인 IP를 붙인다. 이 IP가 고객 방화벽에 넣을 출구 IP다(`.env`의 `EGRESS_IPS`).
 2. 방화벽은 22(운영자 IP만), 80, 443만 연다.
 3. DNS에 `<도메인>`과 `auth.<도메인>` A 레코드를 이 IP로 둔다.
 4. Docker Engine과 compose 플러그인을 설치하고, 저장소를 받아 둔다.
 5. 컨테이너 로그가 디스크를 채우지 않게 `/etc/docker/daemon.json`에 `{"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}}`를 넣고 Docker를 재시작한다. Loki 7일, Tempo 7일, Prometheus 15일 보존은 compose에 들어 있다.
+
+## 1b. Google Cloud: 무료 체험 안에서 (2026-12-28 결정)
+- 비용 한도: 체험 크레딧 $300·90일. **체험 결제 계정을 유료로 올리지 않으면 청구되지 않는다**(크레딧이 끝나거나 90일이 지나면 리소스가 멈춘다). 예산 알림은 알림만 하고 지출을 막지 않으므로, 진짜 한도는 '유료 전환 안 함'이다.
+- 크기: 서울(asia-northeast3) e2-standard-2(2 vCPU/8GB) 약 $0.086/시간 ≈ 90일 $186, pd-balanced 50GB와 고정 IP를 더해 약 $220(조사 기준, Compute Engine 가격 페이지에서 재확인). 영구 무료 e2-micro(1GB, 미국 리전만)로는 이 스택이 뜨지 않는다.
+- **Gemini 키는 결제 계정이 연결되지 않은 별도 프로젝트에 둔다.** 같은 프로젝트에 체험 결제를 연결하면 Gemini가 유료 등급으로 바뀌어 크레딧을 쓴다.
+- 운영자가 자기 PC에서 실행(gcloud 설치: https://cloud.google.com/sdk/docs/install):
+```bash
+gcloud auth login
+P=nexus-prod-$RANDOM; gcloud projects create $P && gcloud config set project $P
+gcloud billing accounts list                          # 체험 결제 계정 ID 확인
+gcloud billing projects link $P --billing-account=<ID>
+gcloud services enable compute.googleapis.com billingbudgets.googleapis.com
+gcloud billing budgets create --billing-account=<ID> --display-name=nexus --budget-amount=300USD \
+  --threshold-rule=percent=0.5 --threshold-rule=percent=0.8 --threshold-rule=percent=1.0   # 메일 알림만
+gcloud compute addresses create nexus-ip --region=asia-northeast3
+gcloud compute instances create nexus --zone=asia-northeast3-a --machine-type=e2-standard-2 \
+  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
+  --boot-disk-size=50GB --boot-disk-type=pd-balanced --address=nexus-ip --tags=nexus
+gcloud compute firewall-rules delete default-allow-ssh default-allow-rdp --quiet   # 기본 규칙은 전 세계에 22·3389를 연다
+gcloud compute firewall-rules create nexus-web --allow=tcp:80,tcp:443 --target-tags=nexus
+gcloud compute firewall-rules create nexus-ssh --allow=tcp:22 --source-ranges=<내 공인 IP>/32 --target-tags=nexus
+```
+- VM 안에서 스왑 4GB: `sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`. 그다음 §1의 2~5.
+- 90일 이후: 유료 전환(e2-standard-2 약 월 $63) 또는 다른 곳으로 백업 복원 이전. 전환 전에 사용자 승인.
 
 ## 2. 설정 (.env)
 `make env`로 만든 뒤 운영 값으로 바꾼다. `.env`는 커밋하지 않고 서버 밖에 암호화한 사본을 둔다.

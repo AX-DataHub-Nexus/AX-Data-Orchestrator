@@ -10,6 +10,7 @@ import { Select } from '../lib/select'
 import { Tabs } from '../lib/tabs'
 import { TableView, TuningDialog } from './TableView'
 import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton, type Tone } from '../lib/ui'
+import { DatasetChart } from './Chart'
 
 // Need → research → dataset → result and suggestions (docs/architecture/12). Writes need an editor; viewers read.
 const JOB: Record<string, [string, Tone]> = {
@@ -58,7 +59,7 @@ function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; i
   useEffect(() => {
     api<Dataset>(`/datasets/${id}`, { tenant }).then((x) => {
       setD(x)
-      if (x.latest) api<{ rows: Record<string, unknown>[] }>(`/datasets/${id}/rows?limit=20`, { tenant }).then((r) => setRows(r.rows), setError)
+      if (x.latest) api<{ rows: Record<string, unknown>[] }>(`/datasets/${id}/rows?limit=500`, { tenant }).then((r) => setRows(r.rows), setError)
     }, setError)
   }, [tenant, id, jobState]) // a run that just finished brings a new version
   const refresh = async () => {
@@ -91,23 +92,29 @@ function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; i
               options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}
           </div>
           {d.next_sync_at && <p className="-mt-2 text-[13px] text-sub">다음 자동 새로고침: {new Date(d.next_sync_at).toLocaleString('ko-KR')}</p>}
-          {d.latest.suggestions.length > 0 && (
-            <div>
-              <p className="mb-2 text-[15px] font-semibold">더 나은 방향</p>
-              <ul className="grid gap-1.5">
-                {d.latest.suggestions.map((s) => (
-                  <li key={s.code + (s.field ?? '')} className="flex gap-2 text-[14px]"><Chip tone={s.level === 'warn' ? 'warn' : 'blue'}>{s.level === 'warn' ? '확인' : '제안'}</Chip><span className="pt-1">{s.message}</span></li>
-                ))}
-              </ul>
+          <details className="rounded-xl border border-grey-200 bg-white px-4 py-3">
+            <summary className="cursor-pointer text-[14px] font-semibold">API로 쓰기 <span className="font-normal text-sub">· OpenAPI 3.1</span></summary>
+            <div className="mt-3 grid gap-2 text-[13px]">
+              <p className="text-sub">이 데이터셋의 최신 버전을 다른 서비스에서 바로 읽을 수 있어요. 데이터셋 권한이 있는 API 토큰을 만들어 Authorization 헤더에 넣으세요.</p>
+              <pre className="overflow-x-auto rounded-lg bg-grey-50 p-3 font-mono text-[12px] leading-relaxed">{`curl -H "Authorization: Bearer <API 토큰>" \\
+  -H "X-Tenant-Id: ${tenant}" \\
+  "${window.location.origin}/api/v1/datasets/${id}/rows?limit=100&offset=0"`}</pre>
+              <div className="flex flex-wrap gap-2">
+                <button className={btn('primary', 'sm')} onClick={() => navigate(`/app/api-docs?dataset=${id}`)}>API 문서 열기</button>
+                <button className={btn('grey', 'sm')} onClick={() => void download(`/datasets/${id}/openapi.json`, tenant, `${d.name}.openapi.json`).catch(setError)}>OpenAPI 문서 받기</button>
+                <button className={btn('weak', 'sm')} onClick={() => navigate('/app/billing?tab=tokens')}>API 토큰 만들기</button>
+              </div>
             </div>
-          )}
+          </details>
+          {d.latest.suggestions.length > 0 && <Advice items={d.latest.suggestions} />}
+          {rows && rows.length > 0 && <DatasetChart key={d.latest.id} rows={rows} fields={d.latest.fields} />}
           {rows && rows.length > 0 && (
             <div className="overflow-x-auto rounded-xl bg-white">
               <table className="w-full text-left text-[13px]">
-                <caption className="sr-only">데이터 미리보기 (처음 {rows.length}행)</caption>
+                <caption className="sr-only">데이터 미리보기 (처음 {Math.min(rows.length, 20)}행)</caption>
                 <thead><tr>{cols.map((c) => <th key={c} scope="col" className="whitespace-nowrap border-b border-grey-100 px-3 py-2 font-semibold">{c}</th>)}</tr></thead>
                 {/* eslint-disable-next-line react/no-array-index-key -- preview rows have no id */}
-                <tbody>{rows.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c} className="max-w-[220px] truncate border-b border-grey-50 px-3 py-2">{cell(r[c])}</td>)}</tr>)}</tbody>
+                <tbody>{rows.slice(0, 20).map((r, i) => <tr key={i}>{cols.map((c) => <td key={c} className="max-w-[220px] truncate border-b border-grey-50 px-3 py-2">{cell(r[c])}</td>)}</tr>)}</tbody>
               </table>
             </div>
           )}
@@ -321,7 +328,7 @@ const PAGE_RE = /^[A-Za-z0-9_.[\]-]*$/
 const EMPTY_HTTP = { conn: '', name: '', path: '', records: '', page: '', next: '', pages: '1', size: '100' }
 
 function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: Connection[]; onCreated: () => void }) {
-  const [f, setF] = useState(EMPTY_HTTP)
+  const [f, setF] = useState(() => ({ ...EMPTY_HTTP, conn: new URLSearchParams(window.location.search).get('connection') ?? '' }))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const set = (k: keyof typeof EMPTY_HTTP) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
@@ -398,7 +405,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
   const edit = role !== 'viewer'
   const [conns, setConns] = useState<Connection[] | null>(null)
   const [presets, setPresets] = useState<Preset[]>([])
-  const [tab, setTab] = useState<'browse' | 'sets'>('browse')
+  const [tab, setTab] = useState<'browse' | 'sets'>(() => new URLSearchParams(window.location.search).has('connection') ? 'sets' : 'browse')
   const [sets, setSets] = useState<DatasetSummary[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -458,5 +465,54 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
       )}
       </Tabs>
     </>
+  )
+}
+
+// Profile advice by kind: what to check first (warn), then suggestions (info), each group with its next step.
+const ADVICE: { key: string; title: string; about: string; codes: string[]; action?: [string, string] }[] = [
+  { key: 'privacy', title: '개인정보', about: '외부로 보내거나 공유하기 전에 확인하세요', codes: ['PII'], action: ['데이터 가공에서 빼기', '/app/pipelines'] },
+  { key: 'quality', title: '데이터 품질', about: '비어 있거나 값이 하나뿐인 열', codes: ['EMPTY', 'MOSTLY_EMPTY', 'CONSTANT'], action: ['자동 정리로 다듬기', '/app/pipelines'] },
+  { key: 'structure', title: '구조와 키', about: '행을 구분하는 열, 바뀐 열, 안에 든 목록', codes: ['NO_KEY', 'KEY', 'SCHEMA_DRIFT', 'NESTED_LIST'] },
+  { key: 'coverage', title: '수집 범위', about: '아직 다 가져오지 않은 데이터', codes: ['MORE_PAGES'] },
+  { key: 'use', title: '활용', about: '이 데이터로 바로 할 수 있는 일', codes: ['DATE'], action: ['데이터 가공에서 쓰기', '/app/pipelines'] },
+]
+
+function Advice({ items }: { items: { level: string; code: string; message: string; field?: string | null }[] }) {
+  const groups = ADVICE.map((g) => ({ ...g, list: items.filter((s) => g.codes.includes(s.code)) }))
+  const known = new Set(ADVICE.flatMap((g) => g.codes))
+  const other = items.filter((s) => !known.has(s.code))
+  if (other.length) groups.push({ key: 'other', title: '기타', about: '', codes: [], list: other })
+  const shown = groups.filter((g) => g.list.length).sort((a, b) => Number(b.list.some((s) => s.level === 'warn')) - Number(a.list.some((s) => s.level === 'warn')))
+  const warns = items.filter((s) => s.level === 'warn').length
+  return (
+    <section aria-label="데이터 점검 결과" className="grid gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-[15px] font-semibold">데이터 점검 결과</h3>
+        <p className="text-[13px] text-sub tabular-nums">확인 필요 {warns}건 · 제안 {items.length - warns}건</p>
+      </div>
+      <div className="grid gap-2 md:grid-cols-2">
+        {shown.map((g) => {
+          const warn = g.list.some((s) => s.level === 'warn')
+          return (
+            <div key={g.key} className={`grid content-start gap-2 rounded-xl border bg-white p-3.5 ${warn ? 'border-warn/40' : 'border-grey-200'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 text-[14px] font-semibold">{g.title} <span className="font-normal text-sub tabular-nums">{g.list.length}</span></p>
+                <Chip tone={warn ? 'warn' : 'blue'}>{warn ? '확인 필요' : '제안'}</Chip>
+              </div>
+              {g.about && <p className="-mt-1 text-[12px] text-sub">{g.about}</p>}
+              <ul className="grid gap-1.5">
+                {g.list.map((s) => (
+                  <li key={s.code + (s.field ?? '')} className="flex min-w-0 items-start gap-2 text-[14px] leading-relaxed">
+                    <span aria-hidden="true" className={`mt-2 size-1.5 shrink-0 rounded-full ${s.level === 'warn' ? 'bg-warn' : 'bg-primary'}`} />
+                    <span className="min-w-0 break-words">{s.message}</span>
+                  </li>
+                ))}
+              </ul>
+              {g.action && <button className={`${btn('weak', 'sm')} justify-self-start`} onClick={() => navigate(g.action![1])}>{g.action[0]}</button>}
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }

@@ -57,20 +57,20 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
           action={<>{canEdit && <button className={btn()} onClick={() => setAdding(true)}>첫 데이터 연결하기</button>}
             <a className={btn('grey')} href="/docs" target="_blank" rel="noreferrer">연결 가이드 보기</a></>} />
       ) : (
-        <Card className="p-2 md:p-2">
-          <ul>
+        <Card className="p-0 md:p-0">
+          <ul className="divide-y divide-grey-100">
             {(list ?? []).map((c) => {
               const [label, tone] = STATE[c.state]
               const expanded = open === c.id
               const r = results[c.id]
               return (
-                <li key={c.id} className="rounded-[18px] transition-colors hover:bg-grey-50">
-                  <button className="flex w-full items-center gap-4 px-4 py-4 text-left" aria-expanded={expanded}
+                <li key={c.id} className="transition-colors first:rounded-t-[var(--radius-card)] last:rounded-b-[var(--radius-card)] hover:bg-grey-50/70">
+                  <button className="flex min-h-16 w-full items-center gap-4 rounded-[inherit] px-5 py-3.5 text-left" aria-expanded={expanded}
                     onClick={() => setOpen(expanded ? null : c.id)}>
                     <Mark name={presetName(c.preset)} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[17px] font-semibold">{c.name}</span>
-                      <span className="block truncate text-[14px] text-sub">
+                      <span className="block truncate text-[15px] font-semibold">{c.name}</span>
+                      <span className="block truncate text-[13px] tabular-nums text-sub">
                         {presetName(c.preset)}{c.secret_hint && ` · ${c.secret_hint}`}
                         {c.secret_expires_at && ` · ${expiryText(c.secret_expires_at, now)}`}
                         {c.last_test && ` · ${ago(c.last_test.at)} 확인`}
@@ -80,7 +80,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                     <Icon name="chevron" className={`size-5 text-grey-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
                   </button>
                   {expanded && (
-                    <div className="px-4 pb-5 pl-[72px]">
+                    <div className="px-5 pb-5 md:pl-[76px]">
                       {r && (
                         <p role="status" className={`mb-4 text-[15px] font-medium ${r.result === 'CONNECTED' ? 'text-ok' : 'text-err'}`}>
                           {r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : RESULT_TEXT[r.result]}

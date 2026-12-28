@@ -100,7 +100,7 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
     <Dialog open={!!full} onClose={onClose} title={full ?? ''} size="lg">
       {it && (
         <div key={full} className="rise grid grid-cols-[minmax(0,1fr)] gap-6">
-          <section className="flex flex-wrap items-start gap-3 rounded-2xl bg-grey-50 p-4">
+          <section className="flex flex-wrap items-start gap-3 rounded-xl border border-grey-200 bg-grey-50 p-4">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-weak text-primary"><Icon name="table" className="size-5" /></span>
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-2 text-[16px] font-bold">
@@ -108,7 +108,7 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
                 {it.purpose?.traits.map((t) => <Chip key={t} tone={t === '개인정보 가능' ? 'warn' : 'grey'}>{t}</Chip>)}
               </p>
               <p className="mt-1 text-[14px] text-body">{it.purpose?.about}</p>
-              <p className="mt-1 text-[12px] text-sub">이름과 열로 추정했어요{it.purpose?.why ? ` · 근거: ${it.purpose.why}` : ''}{it.rows != null ? ` · 약 ${it.rows.toLocaleString()}행` : ''}</p>
+              <p className="mt-1 text-[12px] tabular-nums text-sub">이름과 열로 추정했어요{it.purpose?.why ? ` · 근거: ${it.purpose.why}` : ''}{it.rows != null ? ` · 약 ${it.rows.toLocaleString()}행` : ''}</p>
             </div>
           </section>
 
@@ -132,7 +132,7 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
           )}
 
           <section aria-label="표 구조" className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem]">
-            <div className="overflow-hidden rounded-2xl border border-grey-200 bg-white shadow-[0_6px_28px_rgba(17,24,39,0.07)]">
+            <div className="overflow-hidden rounded-xl border border-grey-200 bg-white">
               <div className="flex items-center gap-2.5 bg-ink px-4 py-3 text-white">
                 <Icon name="table" className="size-4 shrink-0 opacity-70" />
                 <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{it.name}</span>
@@ -288,7 +288,7 @@ export function TuningDialog({ tenant, connId, name, open, onClose }: { tenant: 
             {GROUPS.map(([cat, title]) => {
               const list = recs.filter((r) => r.category === cat)
               const high = list.filter((r) => r.severity === 'high').length
-              return <li key={cat} className="rounded-2xl bg-grey-50 px-4 py-3"><p className="text-[13px] text-sub">{title}</p>
+              return <li key={cat} className="rounded-xl border border-grey-200 bg-white px-4 py-3"><p className="text-[13px] text-sub">{title}</p>
                 <p className="text-[20px] font-bold tabular-nums">{list.length}<span className="ml-1 text-[13px] font-medium text-sub">개</span></p>
                 {high > 0 && <p className="text-[12px] font-semibold text-err">높음 {high}</p>}</li>
             })}
@@ -302,7 +302,7 @@ export function TuningDialog({ tenant, connId, name, open, onClose }: { tenant: 
           if (!list.length) return null
           const kinds = [...new Set(list.map((r) => r.title))].map((t) => list.filter((r) => r.title === t))
           return (
-            <details key={cat} open className="group/cat rounded-2xl border border-grey-100">
+            <details key={cat} open className="group/cat rounded-xl border border-grey-200">
               <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3.5 [&::-webkit-details-marker]:hidden">
                 <span className="text-[16px] font-bold">{title}</span>
                 <span className="text-[13px] text-sub">{list.length}개 · {what}</span>

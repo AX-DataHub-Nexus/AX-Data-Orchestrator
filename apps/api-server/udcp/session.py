@@ -19,7 +19,7 @@ import re
 import secrets
 import time
 from base64 import urlsafe_b64encode
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -276,6 +276,10 @@ dev_router = APIRouter(prefix="/api/v1/auth")
 def dev_login(request: Request):
     if APP_ENV != "development" or not (pw := os.environ.get("DEV_LOGIN_PASSWORD")):
         raise UdcpError("VAL.NOT_FOUND", "dev login is off")
+    # a development build put on a public host must not hand out the dev account
+    if urlsplit(os.environ.get("CONSOLE_URL", "")).hostname not in ("localhost", "127.0.0.1") \
+            or (request.client and request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient")):
+        raise UdcpError("VAL.NOT_FOUND", "dev login is local only")
     t = _token({"grant_type": "password", "username": DEV_EMAIL, "password": pw, "scope": "openid email profile"},
                "udcp-dev-tests")
     resp = Response(status_code=204, headers=NO_STORE)

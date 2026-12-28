@@ -140,10 +140,10 @@ export function Home(p: SiteProps) {
 
       <section aria-labelledby="trust-title" className="bg-grey-50">
         <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-24 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
-          <div>
-            <h2 id="trust-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:sticky md:top-28 md:text-[42px]">키를 맡기는 일이라<br />처음부터 이렇게 만들었어요</h2>
-            <Link to="/security" className={`${more} mt-6 md:sticky md:top-[14.5rem]`}>보안 자세히 보기<Arrow /></Link>
-          </div>
+          <div><div className="md:sticky md:top-28">
+            <h2 id="trust-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">키를 맡기는 일이라<br />처음부터 이렇게 만들었어요</h2>
+            <Link to="/security" className={`${more} mt-6`}>보안 자세히 보기<Arrow /></Link>
+          </div></div>
           <dl className="grid gap-x-10 sm:grid-cols-2">
             {TRUST.map(([ic, t, d], n) => (
               <div key={t} data-reveal style={i(n % 2)} className="border-t border-grey-200 py-7">

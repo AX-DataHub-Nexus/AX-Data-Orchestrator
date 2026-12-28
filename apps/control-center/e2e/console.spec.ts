@@ -83,8 +83,25 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
   }).toPass({ timeout: 25_000 })
   await page.getByText(/SQL 조회 · \d+행/).click()
   await expect(page.getByText('실행 이력')).toBeVisible()
+  const chart = page.getByRole('img', { name: /별 / })  // the dataset chart draws from the imported rows
+  await expect(chart).toBeVisible()
+  await chart.screenshot({ path: 'test-results/dataset-chart.png' })
   await expect(page.getByRole('listitem').filter({ hasText: /\d+행$/, hasNot: page.getByRole('button') }).getByText('완료')).toBeVisible()  // a run row, not the dataset row around it
   page.once('dialog', (d) => void d.accept())
   await page.getByRole('button', { name: '데이터셋 삭제' }).click()
   await expect(page.getByText(/SQL 조회 · \d+행/)).toHaveCount(0)
+})
+
+test('a recipe link opens as an unsaved pipeline', async ({ page }) => {
+  const graph = { nodes: [{ id: 'sql_a', type: 'source.sql', config: { sql: 'select 1 as n' }, position: { x: 40, y: 40 } },
+    { id: 'out_a', type: 'output', config: {}, position: { x: 280, y: 40 } }], edges: [{ source: 'sql_a', target: 'out_a', targetHandle: null }] }
+  const enc = Buffer.from(JSON.stringify({ name: '받은 레시피', graph })).toString('base64url')
+  await page.goto(`/app/pipelines#recipe=${enc}`)
+  await expect(page.getByText('링크로 받은 레시피를 열었어요', { exact: false })).toBeVisible()
+  await expect(page.getByLabel('파이프라인 이름')).toHaveValue('받은 레시피')
+  await expect(page.getByRole('button', { name: '저장', exact: true })).toBeEnabled()
+  expect(page.url()).not.toContain('#recipe=')  // dropped from the address bar
+  page.once('dialog', (d) => void d.accept())  // the opened recipe is unsaved
+  await page.goto('/app/pipelines#recipe=not-json')
+  await expect(page.getByText('레시피 링크를 읽지 못했어요')).toBeVisible()
 })
