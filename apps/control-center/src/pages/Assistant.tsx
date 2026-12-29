@@ -21,6 +21,9 @@ const AiKeys = page(() => import('../components/assistant/AiKeys').then((m) => m
 // a pasted string that looks like a key: the only time the composer repeats the key warning
 const KEYISH = /\b(sk-|sk_live_|AIza|github_pat_|ghp_|hf_|xox[abp]-)|[A-Za-z0-9_-]{32,}/
 
+// phone toolbar under the composer: icon over label, thumb-sized
+const TOOL = 'flex h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-[12px] font-semibold text-body transition-colors active:bg-grey-100 disabled:text-grey-400'
+
 // The server's free model only (free:auto, the free-provider chain, when its keys are set, else Gemini; the server enforces it): a monthly free allowance, then credits; a workspace's own Gemini key costs no credits.
 // The AI proposes; a person approves through the normal endpoints.
 type Msg = ChatTurn & { proposals?: Proposal[] }
@@ -53,7 +56,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   // analysis failed: still offer the questions that need no connection data
   useEffect(() => { if (active) starters(tenant).then(setTips, () => setTips([{ title: '데이터셋 품질 점검', prompt: '지금 가진 데이터셋의 품질을 점검하고 개선점을 알려 줘', why: '연결 분석을 못 해서 기본 질문을 보여 드려요' }])) }, [tenant, active])
   // smooth only between turns: per streamed fragment it queues animations, and reduced motion means none
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: busy || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [msgs, busy])
+  useEffect(() => { if (msgs.length) end.current?.scrollIntoView({ block: 'end', behavior: busy || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [msgs, busy])
   // the free allowance changes with every message: refetch after each one and when the tab comes back, newest request wins
   const modelsReq = useRef<AbortController | null>(null)
   const loadModels = useCallback(() => {
@@ -132,13 +135,13 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   }
 
   return (
-    <section aria-labelledby="assistant-h" className="-my-8 flex h-[calc(100dvh-109px)] min-h-[28rem] flex-col md:-my-12 md:h-dvh">
+    <section aria-labelledby="assistant-h" className="flex h-full flex-col">
       <h1 id="assistant-h" className="sr-only">에이전트</h1>
-      <header className="mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 pt-4 md:pt-6">
+      <header className="mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 md:pt-3">
         <span className="inline-flex min-h-8 items-center gap-2 text-[13px] text-sub">
           {fp && <>{fp.source === 'workspace' ? <BrandMark name={AI_BRAND[fp.id]} className="size-5 rounded-md" /> : <Icon name="spark" className="size-4 text-primary" />}{hint(fp, models!.default.slice(fp.id.length + 1), models?.free)}</>}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 max-md:hidden">
           {manager && <button type="button" className={btn('grey', 'sm')} onClick={() => setKeysOpen(true)}><Icon name="key" />AI 키 연결</button>}
           <button type="button" className={btn('grey', 'sm')} disabled={busy} onClick={showHistory}><Icon name="log" />지난 대화</button>
           {msgs.length > 0 && <button type="button" className={btn('grey', 'sm')} disabled={busy} onClick={fresh}><Icon name="plus" />새 대화</button>}
@@ -146,13 +149,13 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
       </header>
       {/* announce start and end only: a live region over the streamed text would read every fragment */}
       <p className="sr-only" aria-live="polite">{said}</p>
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pt-4">
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pt-4 max-md:-mx-4 max-md:px-4 sm:max-md:-mx-5 sm:max-md:px-5">
         {msgs.length === 0 ? (
-          <div className="mx-auto grid max-w-[720px] gap-8 pt-[7vh]">
-            <div className="rise grid justify-items-center gap-4 text-center">
+          <div className="mx-auto grid max-w-[720px] gap-6 pt-2 md:gap-8 md:pt-[7vh]">
+            <div className="rise grid justify-items-center gap-3 text-center md:gap-4">
               <span className="grid size-12 place-items-center rounded-xl border border-grey-200 bg-white text-primary"><Icon name="spark" className="size-6" /></span>
               <div className="grid gap-2">
-                <h2 className="text-[26px] font-bold tracking-tight text-ink">Nexus 데이터 에이전트</h2>
+                <h2 className="text-[22px] font-bold tracking-tight text-ink md:text-[26px]">Nexus 데이터 에이전트</h2>
                 <p className="mx-auto max-w-[520px] text-[15px] leading-relaxed text-sub">필요한 데이터를 말하면 출처 조사, 연결, 가공, API 제공까지 단계별로 제안해요. 모든 실행은 승인한 뒤에만 이뤄져요.</p>
               </div>
               <ol className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[13px] text-sub" aria-label="진행 단계">
@@ -163,14 +166,15 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
             </div>
             <div className="grid gap-2.5" style={{ '--i': 1 } as React.CSSProperties}>
               <p className="rise text-[12px] font-semibold tracking-wide text-sub">지금 워크스페이스 기준 추천 작업</p>
-              <div className="grid w-full gap-2 sm:grid-cols-2">
+              {/* phones: one row to swipe, bleeding to the screen edge, instead of a tall stack */}
+              <div className="no-scrollbar grid w-full gap-2 max-sm:-mx-4 max-sm:w-auto max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-px-4 max-sm:auto-cols-[76%] max-sm:grid-flow-col max-sm:overflow-x-auto max-sm:px-4 sm:grid-cols-2">
                 {tips === null && [0, 1, 2, 3].map((i) => <div key={i} className="h-[72px] animate-pulse rounded-xl bg-grey-50" />)}
                 {tips?.map((t, i) => (
                   <button key={t.title} disabled={!ready} onClick={() => void send(t.prompt)} style={{ '--i': i + 2 } as React.CSSProperties}
-                    className="rise group flex items-center gap-3 rounded-xl border border-grey-200 bg-white px-4 py-3.5 text-left transition-colors hover:border-grey-300 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-grey-200">
+                    className="rise group flex snap-start items-center gap-3 rounded-xl border border-grey-200 bg-white px-4 py-3.5 text-left transition-colors hover:border-grey-300 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-grey-200">
                     <span className="grid min-w-0 flex-1 gap-0.5">
                       <span className="text-[15px] font-semibold text-ink">{t.title}</span>
-                      <span className="truncate text-[13px] text-sub">{t.why}</span>
+                      <span className="line-clamp-2 text-[13px] text-sub">{t.why}</span>
                     </span>
                     <Icon name="arrow" className="size-4 shrink-0 text-grey-300 transition-colors group-hover:text-primary" />
                   </button>
@@ -218,7 +222,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
         )}
         <div ref={end} />
       </div>
-      <div className="mx-auto w-full max-w-[760px] pb-5 pt-2">
+      <div className="mx-auto w-full max-w-[760px] pt-2 max-md:-mx-4 max-md:w-auto max-md:max-w-none max-md:border-t max-md:border-grey-200 max-md:bg-white max-md:px-3 max-md:pb-[env(safe-area-inset-bottom)] sm:max-md:-mx-5 md:pb-5">
         <ErrorBox error={error} />
         {models && !ready && (
           <div role="status" className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-grey-200 bg-grey-50 px-3 py-2.5 text-[13px] text-body">
@@ -240,14 +244,19 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
           <label htmlFor="ask" className="sr-only">메시지</label>
           <textarea id="ask" rows={1} maxLength={8000} value={text} disabled={!ready} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text) } }}
-            placeholder={ready ? '필요한 데이터와 쓰려는 곳을 적어 주세요' : models ? 'AI를 쓸 수 없어요' : 'AI를 준비하고 있어요'} className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] focus:outline-hidden disabled:cursor-not-allowed" />
+            placeholder={ready ? '필요한 데이터를 적어 주세요' : models ? 'AI를 쓸 수 없어요' : 'AI를 준비하고 있어요'} className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] focus:outline-hidden disabled:cursor-not-allowed" />
           <button aria-label="보내기" className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-white transition-colors hover:bg-primary-press disabled:bg-grey-200" disabled={busy || !text.trim() || !ready}>
             <Icon name="arrow" className="size-5 -rotate-90" />
           </button>
         </form>
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-sub">
-          <span className="inline-flex items-center gap-1"><Icon name="shield" className="size-3.5" />제안은 승인한 뒤에만 실행돼요</span><span aria-hidden="true" className="max-sm:hidden text-grey-300">|</span><span className="max-sm:hidden">Enter 보내기 · Shift+Enter 줄바꿈</span>
-          {KEYISH.test(text) && <span role="alert" className="basis-full text-center font-semibold text-err">키나 비밀번호처럼 보여요. 대화에 적지 말고 연결 카드의 입력란에 넣어 주세요.</span>}
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-sub max-md:mt-0">
+          <span className="inline-flex items-center gap-1 max-md:hidden"><Icon name="shield" className="size-3.5" />제안은 승인한 뒤에만 실행돼요</span><span aria-hidden="true" className="text-grey-300 max-md:hidden">|</span><span className="max-md:hidden">Enter 보내기 · Shift+Enter 줄바꿈</span>
+          {KEYISH.test(text) && <span role="alert" className="basis-full text-center font-semibold text-err max-md:pt-2">키나 비밀번호처럼 보여요. 대화에 적지 말고 연결 카드의 입력란에 넣어 주세요.</span>}
+        </div>
+        <div role="group" aria-label="대화 도구" className="grid auto-cols-fr grid-flow-col md:hidden">
+          <button type="button" className={TOOL} disabled={busy || msgs.length === 0} onClick={fresh}><Icon name="plus" className="size-5" />새 대화</button>
+          <button type="button" className={TOOL} disabled={busy} onClick={showHistory}><Icon name="log" className="size-5" />지난 대화</button>
+          {manager && <button type="button" className={TOOL} onClick={() => setKeysOpen(true)}><Icon name="key" className="size-5" />AI 키</button>}
         </div>
         <Dialog open={convs !== null} onClose={() => setConvs(null)} title="지난 대화">
           <p className="mb-3 flex items-center gap-1.5 text-[13px] text-sub"><Icon name="clock" className="size-3.5" />대화는 마지막 메시지 후 30일이 지나면 자동으로 지워져요.</p>

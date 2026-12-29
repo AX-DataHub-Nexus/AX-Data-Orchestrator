@@ -6,7 +6,7 @@ import { btn } from './ui'
 export const dialogFooter = 'sticky bottom-0 z-10 -mx-7 -mb-7 mt-6 grid grid-cols-2 gap-2 border-t border-grey-100 bg-white px-7 py-5'
 
 // Native <dialog>: focus trap, Esc to close and inert background come from the platform.
-// The header stays put; only the body scrolls (wheel/touch, no visible bar); put actions in a dialogFooter row.
+// On phones it is a bottom sheet, within reach of the thumb. The header stays put; only the body scrolls (wheel/touch, no visible bar); put actions in a dialogFooter row.
 export function Dialog({ open, onClose, title, children, size = 'md' }:
   { open: boolean; onClose: () => void; title: string; children: ReactNode; size?: 'md' | 'lg' }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -19,8 +19,9 @@ export function Dialog({ open, onClose, title, children, size = 'md' }:
   }, [open])
   return (
     <dialog ref={ref} onClose={onClose} aria-labelledby={titleId}
-      className={`m-auto max-h-[calc(100dvh-32px)] overflow-hidden rounded-[28px] bg-white p-0 text-ink shadow-[0_20px_60px_rgba(0,23,51,0.18)] backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col ${
-        size === 'lg' ? 'w-[min(960px,calc(100vw-32px))]' : 'w-[min(520px,calc(100vw-32px))]'}`}>
+      className={`sheet m-auto max-h-[calc(100dvh-32px)] overflow-hidden rounded-[28px] bg-white p-0 text-ink shadow-[0_20px_60px_rgba(0,23,51,0.18)] backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col ${
+        size === 'lg' ? 'sm:w-[min(960px,calc(100vw-32px))]' : 'sm:w-[min(520px,calc(100vw-32px))]'
+      } max-sm:mx-0 max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none`}>
       {open && (
         <>
           <div className="flex shrink-0 items-start justify-between gap-4 border-b border-transparent px-7 pb-4 pt-7">
