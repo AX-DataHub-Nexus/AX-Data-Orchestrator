@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .config import APP_ENV, EGRESS_IPS
-from . import freetier, metrics, ratelimit, storage, tracing
+from . import alerts, freetier, metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
 from .redact import install as install_redaction
@@ -92,6 +92,12 @@ app = FastAPI(title="UDCP Control Plane", version="0.1.0", lifespan=lifespan, re
 TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
 
 
+def _route(request: Request) -> str:
+    """Method and route template, never the real path (it can hold ids). "-": failed before a route matched."""
+    route = request.scope.get("route")
+    return f"{request.method} {route.path}" if route else getattr(request.state, "route", "-")
+
+
 @app.middleware("http")
 async def trace_id(request: Request, call_next):
     m = TRACEPARENT.match(request.headers.get("traceparent", ""))
@@ -101,6 +107,7 @@ async def trace_id(request: Request, call_next):
         response = await call_next(request)
     except Exception:  # the catch-all 500 handler answers outside this middleware
         metrics.count(500)
+        request.state.route = _route(request)  # that handler may see a copied scope without the route (OriginLock)
         raise
     metrics.count(response.status_code)
     response.headers["X-Trace-Id"] = request.state.trace_id
@@ -226,6 +233,8 @@ app.add_middleware(OriginLock)  # outermost: a refused request reaches nothing e
 
 
 def problem(request: Request, err: UdcpError) -> JSONResponse:
+    if err.entry["status"] == 500:  # our own fault; 502-504 name an outside system or a limit
+        alerts.report(err.code, _route(request), request.state.trace_id)
     # shortcut: technical detail shown in development only; gate on audit:read for operators later.
     body = err.to_problem(request.state.trace_id, show_detail=APP_ENV == "development")
     # X-Trace-Id set here too: the catch-all 500 handler runs outside the http middleware.

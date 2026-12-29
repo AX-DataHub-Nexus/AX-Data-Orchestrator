@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import text
 
-from . import billing, connectform, egress, freechain, moderation, ratelimit, research, vault, websearch
+from . import alerts, billing, connectform, egress, freechain, moderation, ratelimit, research, vault, websearch
 from .audit import MANAGERS, record, require_role
 from .config import APP_ENV
 from .auth import Principal, TenantCtx, caller, tenant
@@ -1212,6 +1212,7 @@ def stream_message(body: ChatIn, request: Request, ctx: TenantCtx = Depends(tena
             events.put(("error", e.to_problem(request.state.trace_id, show_detail=APP_ENV == "development")))
         except Exception:  # never a raw trace to the browser
             log.exception("assistant stream failed")
+            alerts.report("INTERNAL.UNEXPECTED", "POST /assistant/messages/stream", request.state.trace_id)
             events.put(("error", UdcpError("INTERNAL.UNEXPECTED").to_problem(request.state.trace_id, show_detail=False)))
         finally:
             _STREAMS.release()
