@@ -98,9 +98,11 @@ def send_invitation(to: str, workspace: str, inviter: str | None, role: str, tok
 def send(to: list[str], subject: str, body: str) -> None:
     """Mail to several people (udcp.notify). Recipients go in Bcc: no member sees another's address."""
     title = " ".join(subject.split()).removeprefix("[Nexus] ")
-    head, _, last = body.strip().rpartition("\n\n")  # notify puts the console link last: show it as the button
-    link = last.strip() if head and last.strip().startswith(CONSOLE_URL + "/") and "\n" not in last.strip() else None
-    _deliver(_message(MAIL_FROM, subject, body, _html(title, head if link else body, link, "Nexus에서 열기"), bcc=to))
+    # notify writes the console link on a line of its own (last, or before a closing note): that line becomes the button
+    lines = body.strip().split("\n")
+    i = next((n for n, ln in enumerate(lines) if ln.strip().startswith(CONSOLE_URL + "/") and " " not in ln.strip()), None)
+    link = lines.pop(i).strip() if i is not None else None
+    _deliver(_message(MAIL_FROM, subject, body, _html(title, "\n".join(lines), link, "Nexus에서 열기"), bcc=to))
 
 
 def _deliver(msg: EmailMessage) -> None:
