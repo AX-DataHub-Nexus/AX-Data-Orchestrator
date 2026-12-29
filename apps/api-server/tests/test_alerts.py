@@ -86,6 +86,10 @@ def test_known_errors_and_no_operator_send_nothing(sent, monkeypatch):
     monkeypatch.setattr(config, "PLATFORM_ADMINS", frozenset())
     hit()
     assert sent == []
+    monkeypatch.setattr(config, "PLATFORM_ADMINS", frozenset({"a@example.com", "stray@example.com"}))
+    monkeypatch.setattr(config, "PLATFORM_ADMINS_ALLOW_MANY", False)  # a stray second address: nobody is operator
+    hit()
+    assert sent == []
 
 
 def test_daily_cap_covers_all_fingerprints_and_keeps_the_count(sent, monkeypatch):

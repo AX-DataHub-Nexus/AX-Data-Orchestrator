@@ -21,7 +21,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY, PLATFORM_ADMINS
+from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY, operators
 from .errors import CATALOG, UdcpError
 from .mail import ROLE_KO, send
 from .provisioning import system_engine
@@ -146,9 +146,9 @@ def _deletion_mail(s, r) -> dict | None:
 
 def _blocked_mail(r, p: dict) -> dict | None:
     """moderation.block queued this (capped a day there): the platform operators learn of a new account block."""
-    if not PLATFORM_ADMINS:
+    if not operators():
         return None
-    return {"key": f"udcp:notify:outbox:{r.id}", "to": sorted(PLATFORM_ADMINS),
+    return {"key": f"udcp:notify:outbox:{r.id}", "to": sorted(operators()),
             "subject": "[Nexus] 보안 위반으로 계정 이용을 제한했어요",
             "body": f"에이전트 대화에서 높은 확신도의 보안 위반 신호가 감지되어 계정을 바로 제한했어요.\n\n"
                     f"계정: {p.get('who')}\n신호: {p.get('reason')}\n\n세션과 API 토큰은 해지했고 데이터는 그대로예요. "

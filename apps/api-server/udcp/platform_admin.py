@@ -39,10 +39,10 @@ Size = Annotated[int, Query(ge=1, le=200)]
 
 
 def is_admin(p: Principal) -> bool:
-    admins = config.PLATFORM_ADMINS
-    if len(admins) > 1 and not config.PLATFORM_ADMINS_ALLOW_MANY:  # fail closed: a stray second address grants nothing
+    admins = config.operators()
+    if not admins and config.PLATFORM_ADMINS:
         log.error("UDCP_PLATFORM_ADMINS lists %d addresses; refused (set UDCP_PLATFORM_ADMINS_ALLOW_MANY=1 to allow)",
-                  len(admins))
+                  len(config.PLATFORM_ADMINS))
         return False
     google = p.sub.startswith("google:") or config.APP_ENV == "development"  # the dev login exists only locally
     return p.grant is None and google and p.email_verified and bool(p.email) and p.email.lower() in admins
