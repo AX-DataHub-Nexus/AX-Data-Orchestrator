@@ -271,17 +271,28 @@ def livez():
     return {"status": "UP"}
 
 
+HEALTH_TTL = 300
+_HEALTH: dict = {"at": float("-inf"), "err": None}
+
+
 @app.get("/api/v1/health")
 def health():
-    try:
-        with engine.connect() as c:
-            c.execute(text("select 1"))
-    except Exception as e:
-        raise UdcpError("DB.CONNECTION_FAILED", type(e).__name__)
+    """Readiness. The DB verdict is cached HEALTH_TTL for every caller: anonymous probes must not keep Neon awake
+    (ADR-0016 §3). /livez never touches the DB."""
+    if time.monotonic() - _HEALTH["at"] >= HEALTH_TTL:
+        try:
+            with engine.connect() as c:
+                c.execute(text("select 1"))
+            err = None
+        except Exception as e:  # noqa: BLE001  (cached as a verdict, re-raised below)
+            err = type(e).__name__
+        _HEALTH.update(at=time.monotonic(), err=err)
+    if _HEALTH["err"]:
+        raise UdcpError("DB.CONNECTION_FAILED", _HEALTH["err"])
     return {"status": "HEALTHY", "environment": APP_ENV, "components": {"postgres": "HEALTHY"}}
 
 
-STATUS_TTL = 60
+STATUS_TTL = 300
 _STATUS: dict = {"at": 0.0, "body": None}
 _STATUS_LOCK = threading.Lock()
 

@@ -67,6 +67,21 @@ def test_failed_import_mails_managers_once_and_old_events_stay_quiet(tenant, mon
     assert len(inbox(owner)) == 1
 
 
+def test_deletion_mail_is_sent_once_per_schedule(tenant):
+    owner = f"zz-del-{uuid.uuid4().hex[:8]}@example.com"
+    inbox(owner)  # skips early without Mailpit
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tenant, "u": owner, "e": owner})
+        s.execute(text("update platform.tenants set delete_after = now() + interval '7 days' where id = :t"), {"t": tenant})
+        for _ in range(2):  # e.g. close, restore, close again the same day
+            s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                values (:t, 'tenant', :t, 'udcp.state.changed', '{"to": "DELETION_SCHEDULED"}')"""), {"t": tenant})
+    drain()
+    time.sleep(0.5)
+    assert [m["Subject"] for m in inbox(owner)] == ["[Nexus] 'test' 워크스페이스 삭제가 예약됐어요"]
+
+
 def test_a_newline_in_a_name_cannot_break_the_subject():
     addr = f"zz-nl-{uuid.uuid4().hex[:8]}@example.com"
     inbox(addr)
