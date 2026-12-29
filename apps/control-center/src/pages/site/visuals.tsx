@@ -129,33 +129,35 @@ export function FlowCanvas() {
 // Below md the 1000-unit canvas would shrink its text to ~5px, so the same flow is laid out vertically at real sizes.
 function MobileFlow({ src }: { src: readonly (readonly [string, string, number, boolean])[] }) {
   const box = 'rounded-2xl bg-white p-4 shadow-[0_2px_8px_rgba(0,23,51,0.06)]'
-  const join = <div className="mx-auto h-6 w-0.5 bg-grey-400" />
+  // Same staging as the desktop canvas: blocks rise in turn (.rv), then a dot keeps running down each connector.
+  const at = (i: number) => ({ '--i': i }) as CSSProperties
+  const join = (i: number) => <div className="rv relative mx-auto h-6 w-0.5 bg-grey-400" style={at(i)}><span className="join-dot" style={at((i - 3) / 2)} /></div>
   return (
     <div className="grid p-4 pb-16 md:hidden" aria-hidden="true">
       <div className="grid gap-2">
-        {src.map(([l, n, , live]) => (
-          <div key={n} className={`${box} flex items-center gap-3`}>
+        {src.map(([l, n, , live], i) => (
+          <div key={n} className={`rv ${box} flex items-center gap-3`} style={at(i)}>
             <span className="grid size-9 place-items-center rounded-[10px] bg-grey-100 text-[13px] font-bold text-body">{l}</span>
             <b className="text-[15px]">{n}</b>
             <span className={`ml-auto text-[13px] font-semibold ${live ? 'text-ok' : 'text-sub'}`}>{live ? '연결됨' : '곧 열려요'}</span>
           </div>
         ))}
       </div>
-      {join}
-      <div className={box}>
+      {join(3)}
+      <div className={`rv ${box}`} style={at(4)}>
         <p className="flex justify-between text-[15px] font-bold">에이전트</p>
         <p className="mt-3 w-fit rounded-[14px] bg-primary px-3 py-2 text-[14px] text-white">지난달 결제를 고객별로</p>
         <p className="mt-3 text-[14px] text-body">고객별 결제 합계 · 주별 추이</p>
       </div>
-      {join}
-      <div className={box}>
+      {join(5)}
+      <div className={`rv ${box}`} style={at(6)}>
         <p className="flex justify-between text-[15px] font-bold">결과 표</p>
         {[['가나상사', '124만'], ['다라마켓', '86만'], ['마바랩', '41만']].map(([a, b]) => (
           <p key={a} className="mt-2 flex justify-between border-t border-grey-100 pt-2 text-[14px] tabular-nums"><span>{a}</span><span className="text-body">{b}</span></p>
         ))}
       </div>
-      {join}
-      <div className="grid grid-cols-2 gap-2">
+      {join(7)}
+      <div className="rv grid grid-cols-2 gap-2" style={at(8)}>
         {['미리보기', 'CSV'].map((t) => <span key={t} className={`${box} p-3 text-center text-[14px] font-bold`}>{t}</span>)}
       </div>
     </div>

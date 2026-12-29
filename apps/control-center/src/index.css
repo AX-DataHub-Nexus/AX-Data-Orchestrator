@@ -64,7 +64,11 @@
 
 .flow-dot { offset-distance: 0%; animation: flow 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
 @keyframes flow { 0% { offset-distance: 0%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .flow-dot { display: none; } }
+/* Mobile flow (visuals.tsx MobileFlow): a dot runs down each connector, the phone version of .flow-dot. */
+.join-dot { position: absolute; left: 50%; top: 0; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 999px; background: var(--color-primary);
+  opacity: 0; animation: join-flow 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; animation-delay: calc(1.2s + var(--i, 0) * 0.45s); }
+@keyframes join-flow { 0% { transform: translateY(-3px); opacity: 0; } 20%, 80% { opacity: 1; } 100% { transform: translateY(20px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .flow-dot, .join-dot { display: none; } }
 
 /* Map labels ride cobe's CSS anchors; hidden where anchor positioning is unsupported. */
 .globe-pin {
@@ -115,7 +119,8 @@
 /* Live connectors drift past; hover holds them still. */
 .marquee { overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
 .marquee-track { display: flex; gap: 8px; width: max-content; animation: marquee var(--marquee-dur, 42s) linear infinite; }
-.marquee:hover .marquee-track { animation-play-state: paused; }
+/* hover: hover only — a tap on a phone leaves :hover stuck, which froze the rows until the next tap elsewhere. */
+@media (hover: hover) { .marquee:hover .marquee-track { animation-play-state: paused; } }
 @keyframes marquee { to { transform: translateX(calc(-50% - 4px)); } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -224,8 +229,6 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
   .splash-bar, .splash-glow { display: none; }
   .splash[data-done] .splash-lockup { transform: none; }
 }
-
-/* "애니메이션 멈춤" (site header): a choice that holds even without an OS reduced-motion setting (WCAG 2.2.2). */
 
 /* Pipeline canvas: connection points large enough to hit (WCAG 2.5.8). */
 .react-flow .react-flow__handle { width: 12px; height: 12px; }
