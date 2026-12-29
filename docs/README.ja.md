@@ -22,6 +22,7 @@ docs フォルダの目次です。詳細な設計書は元の言語(主に韓�
 | [10-ai-provider-capability-matrix.md](architecture/10-ai-provider-capability-matrix.md) | AI プロバイダーごとの実際の対応範囲 |
 | [11-multi-ai-orchestration.md](architecture/11-multi-ai-orchestration.md) | マルチ AI エージェントのオーケストレーション |
 | [12-data-assistant-flow.md](architecture/12-data-assistant-flow.md) | データアシスタントの流れ: ニーズ、調査、接続、データセット、提案 |
+| [13-five-modules.md](architecture/13-five-modules.md) | 5つのモジュール: 最初の版の範囲、リスク、無料プランでの実現性(提案) |
 | [roadmap.md](architecture/roadmap.md) | フェーズ別ロードマップ |
 | [test-plan.md](architecture/test-plan.md) | テスト計画と完了基準 |
 
@@ -44,6 +45,7 @@ docs フォルダの目次です。詳細な設計書は元の言語(主に韓�
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | サブスクリプションではなくクレジットチャージ |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro による無料分散ホスティング(ADR-0016 で置き換え、ファイル削除済み) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | カード不要のホスティング: Cloudflare Pages、Render、Neon、R2(作成中) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | オントロジー管理(提案) |
 
 ## database/
 
