@@ -69,7 +69,7 @@ const GROUPS: Group[] = [
     { q: '직접 조건을 고를 수도 있나요?', a: "'다른 옵션'에서 조건 거르기, 열 고르기, 이름 바꾸기, 정렬, 묶어서 합계, 합치기 같은 블록을 직접 이어 쓸 수 있어요." },
   ] },
   { id: 'agent', title: 'AI 에이전트', items: [
-    { q: '어떤 AI를 쓸 수 있나요?', a: 'AI 채팅과 데이터 가공은 Groq, Cerebras, OpenRouter, Mistral, Google Gemini, Cohere, NVIDIA의 무료 AI 중 지금 쓸 수 있는 곳으로 바로 보내져요(미국, 프랑스, 캐나다 회사). 무료 등급은 공급자가 입력을 학습에 쓸 수 있으니 민감한 내용은 적지 마세요. 모델을 고를 필요 없이 바로 쓰면 돼요.', tags: 'claude gpt openai grok perplexity gemini 모델' },
+    { q: '어떤 AI를 쓸 수 있나요?', a: 'AI 채팅과 데이터 가공은 Groq, Cerebras, OpenRouter, Mistral, Google Gemini, Cohere, NVIDIA의 무료 AI 중 지금 쓸 수 있는 곳으로 바로 보내져요(미국, 프랑스, 캐나다 회사). Groq와 Cerebras는 입력을 학습에 쓰지 않는다고 밝히지만, 나머지는 공급자나 연결된 모델 제공사가 학습·개선에 쓸 수 있으니 개인정보나 민감한 내용은 적지 마세요. 모델을 고를 필요 없이 바로 쓰면 돼요.', tags: 'claude gpt openai grok perplexity gemini 모델' },
     { q: '내 API 키를 넣으면 크레딧이 빠지나요?', a: '아니요. 에이전트 화면의 AI 키에 내 Gemini 키를 넣으면 크레딧이 빠지지 않고, 사용료는 그 AI 회사에서 키 주인에게 청구돼요. 키는 넣을 때 실제로 확인한 뒤 암호화해 보관하고, 끝 4자리만 보여요.', tags: 'byok api key' },
     { q: '키는 누가 넣을 수 있나요?', a: '워크스페이스 소유자와 관리자만 넣고 지울 수 있어요. 뷰어는 매달 주어지는 AI 사용 횟수만 쓸 수 있어요.' },
     { q: '에이전트가 DB를 바꿀 수도 있나요?', a: '에이전트는 SQL을 제안만 해요. 소유자나 관리자가 정확한 문장을 확인하고 승인해야 실행되고, 실행은 연결 계정의 권한 안에서만 돼요.', tags: 'sql 변경 승인' },
