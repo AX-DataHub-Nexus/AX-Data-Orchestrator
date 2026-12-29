@@ -183,6 +183,26 @@ export function Console({ path }: { path: string }) {
   const wsName = membership?.name
   useEffect(() => { document.title = `${pageName}${wsName ? ` · ${wsName}` : ''} — Nexus` }, [pageName, wsName])
 
+  // Sign-up steps (terms -> domain) stand alone: no sidebar or console header until a workspace exists.
+  if (me && !inviting && (me.consent_required || me.memberships.length === 0)) {
+    return (
+      <div className="flex min-h-screen flex-col bg-white">
+        <a href="#main" className={skip}>본문으로 건너뛰기</a>
+        <header className="flex h-16 items-center justify-between gap-4 px-5 md:px-8">
+          <a href="/" aria-label="Nexus 홈"><Wordmark /></a>
+          <span className="truncate text-[13px] text-sub">{me.email}</span>
+        </header>
+        <main id="main" tabIndex={-1} className="flex flex-1 justify-center px-4 pb-16 pt-4 outline-none sm:px-5 md:pt-10">
+          <div className="grid w-full max-w-[560px] content-start gap-6">
+            <ErrorBox error={error} />
+            {me.consent_required ? <Consent version={me.legal_version ?? ''} onDone={() => void refresh()} />
+              : <CreateWorkspace onCreated={(id) => void refresh(id)} />}
+          </div>
+        </main>
+      </div>
+    )
+  }
+
   return (
     <div className="flex min-h-screen bg-grey-50">
       <a href="#main" className={skip}>본문으로 건너뛰기</a>
