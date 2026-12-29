@@ -10,7 +10,8 @@ migrations and a udcp_backup created later (roles.psql) are covered too. Runs as
 - Missing policies are created; existing ones are left alone (no ACCESS EXCLUSIVE lock on every table each deploy).
 """
 BACKUP_FUNCS = ("platform.free_charge(text, text, bigint, boolean, bigint, uuid, bigint, text, bigint)",
-                "platform.free_used(text, text)", "platform.stored_bytes_of(uuid)", "platform.free_set_backup_level(bigint)")
+                "platform.free_used(text, text)", "platform.stored_bytes_of(uuid)", "platform.free_set_backup_level(bigint)",
+                "platform.ops_mark(text)")
 
 SQL = """
 do $$
