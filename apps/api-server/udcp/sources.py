@@ -282,22 +282,3 @@ def key_steps(src: dict) -> list[str]:
         label = f"{src['user_label']}와 {label}"
     return src.get("steps") or [f"'키 발급받기'로 {src['name']} 페이지를 열고 회원가입이나 로그인을 해요.",
                                 f"안내에 따라 신청하고 {label}을(를) 받아요.", "받은 값을 복사해 아래 칸에 붙여 넣어요."]
-
-
-def _words(q: str) -> list[str]:
-    return [w for w in q.lower().replace(",", " ").split() if len(w) > 1]
-
-
-def find(query: str, limit: int = 6) -> list[tuple[str, dict]]:
-    """Entries ranked by how many of their topics the query mentions (Korean compounds: substring both ways)."""
-    q = query.lower()
-    words = _words(q)
-    scored = []
-    for key, p in (SOURCES | GUIDES).items():
-        hay = [t.lower() for t in p.get("topics", ())] + [p["name"].lower()]
-        score = sum(len(t) if t in q else 1 for t in hay if t in q or any(w in t for w in words))  # longer = specific
-        score += sum(1 for w in words if w in p.get("description", "").lower())
-        if score:
-            scored.append((score, key))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    return [(k, (SOURCES | GUIDES)[k]) for _, k in scored[:limit]]

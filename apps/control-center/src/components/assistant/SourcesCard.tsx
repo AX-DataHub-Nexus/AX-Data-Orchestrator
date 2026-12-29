@@ -5,53 +5,61 @@ import { navigate } from '../../lib/nav'
 import { stripEmoji } from '../../lib/rich'
 import { btn, Chip } from '../../lib/ui'
 import { TAP, Ext } from './Ext'
-import { type Draft, type ConnectInput, ConnectionCard } from './ConnectionCard'
+import { type ConnectInput, ConnectionCard } from './ConnectionCard'
 
-// Where each found source comes from, what it holds and where its key is issued. Display only: nothing runs from here.
-type SourceItem = { name: string; description: string; preset: string | null; needs_key: boolean; signup_url: string | null; docs_url: string | null; page: string | null; approval: string | null; samples: string[]; format: string | null; host?: string | null; connection_id?: string | null; connect?: ConnectInput | null; draft?: Draft | null }
+// What the research found for the need (server: assistant._find_data): at most three, best first, each with why it fits
+// and what is missing. Cards saved before that have no kind, why, missing or searched.
+type Kind = 'dataset' | 'import' | 'reuse' | 'key' | 'guide' | 'link'
+type SourceItem = { name: string; description: string; kind?: Kind; why?: string; missing?: string[]; preset: string | null; needs_key: boolean | null; signup_url: string | null; docs_url: string | null; page: string | null; approval: string | null; cost?: string | null; host?: string | null; connection_id?: string | null; dataset_id?: string | null; connect?: ConnectInput | null }
+type Input = { items: SourceItem[]; query?: string; understood?: string; searched?: { queries: string[]; places: string[]; pages: number; partial: boolean } }
 
-export function SourcesCard({ p, tenant, edit, onPick }: { p: Proposal; tenant: string; edit: boolean; onPick: (prompt: string) => void }) {
-  const items = (p.input as { items: SourceItem[] }).items
-  const [opened, setOpened] = useState<number | null>(null)
+const CHIP: Record<Kind, [string, 'ok' | 'blue' | 'warn' | undefined]> = { dataset: ['이미 가진 데이터', 'ok'], import: ['키 없이 바로', 'ok'], reuse: ['이미 연결됨', 'ok'], key: ['키 필요', 'blue'], guide: ['직접 내려받기', 'warn'], link: ['공식 페이지에서 확인', undefined] }
+const kindOf = (s: SourceItem): Kind => s.kind ?? (!s.connect ? 'link' : s.connection_id ? 'reuse' : s.connect.form?.access === 'guide' ? 'guide' : s.needs_key ? 'key' : 'import')
+
+export function SourcesCard({ p, tenant, edit, onPick, onEdit }: { p: Proposal; tenant: string; edit: boolean; onPick: (prompt: string) => void; onEdit: (text: string) => void }) {
+  const { items, understood, searched } = p.input as Input
+  const [opened, setOpened] = useState<number | null>(0)  // the best match is ready to use; the others open on demand
   return (
     <section aria-label="데이터 출처" className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
-      <header className="flex items-center justify-between gap-3 border-b border-grey-100 bg-grey-50/60 px-4 py-2.5">
-        <h3 className="flex items-center gap-2 text-[13px] font-semibold text-body"><Icon name="db" className="size-4 text-sub" />데이터 출처 {items.length}곳</h3>
-        <span className="text-[12px] text-sub">발급 조건은 각 원문 기준</span>
+      <header className="grid gap-1.5 border-b border-grey-100 bg-grey-50/60 px-4 py-3">
+        <h3 className="flex items-center gap-2 text-[13px] font-semibold text-body"><Icon name="db" className="size-4 text-sub" />{items.length ? `조건에 맞는 데이터 ${items.length}개` : '조건에 맞는 데이터를 찾지 못했어요'}</h3>
+        {understood && (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-sub">
+            <span className="min-w-0 break-words"><span className="font-semibold text-body">이렇게 이해했어요</span> {stripEmoji(understood)}</span>
+            <button type="button" className={`${btn('grey', 'sm')} ${TAP}`} onClick={() => onEdit(`조건을 이렇게 바꿔 줘: ${understood}`)}>조건 고치기</button>
+          </p>
+        )}
       </header>
       <ul className="divide-y divide-grey-100">
         {items.map((s, n) => {
-          // the form this source connects with: its directory preset, or a custom REST draft from research
-          const form: ConnectInput | null = s.connect ?? (s.draft ? { preset: 'custom_rest', name: s.draft.name, source_name: s.name, needs_key: true, auth_type: s.draft.auth_type, draft: s.draft, signup_url: s.signup_url, approval: s.approval, key_label: null, note: null } : null)
+          const kind = kindOf(s)
+          const card = s.connect && { ...s.connect, connection_id: s.connection_id, cost: s.cost }
+          const direct = kind === 'import' || kind === 'reuse'  // one button, nothing to open first
           return (
-          <li key={s.name + (s.page ?? s.preset ?? '')} className="grid gap-2.5 px-4 py-4">
-            <div className="grid gap-1">
-              <p className="text-[15px] font-semibold leading-snug text-ink">{stripEmoji(s.name)}</p>
-              {s.description && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(s.description)}</p>}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {s.connection_id ? <Chip tone="ok">이미 연결됨</Chip> : <Chip tone={s.needs_key ? 'blue' : 'ok'}>{s.needs_key ? '키 필요' : '키 없이 사용'}</Chip>}
-              {s.host && <span className="text-[12px] text-sub">{s.host}</span>}
-              {s.format && <Chip>{s.format}</Chip>}
-              {s.approval && <Chip>승인 {s.approval}</Chip>}
-            </div>
-            {s.samples.length > 0 && <p className="text-[13px] text-sub"><span className="font-semibold text-body">제공 항목</span> {s.samples.join(' · ')}</p>}
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              {s.connection_id ? <>
-                {form ? <button type="button" aria-label={`기존 연결 사용: ${s.name}`} aria-expanded={opened === n} className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => setOpened(opened === n ? null : n)}><Icon name="plug" className="size-4" />{opened === n ? '닫기' : '기존 연결 사용'}</button>
-                  : <button type="button" aria-label={`기존 연결 사용: ${s.name}`} className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/data?connection=${s.connection_id}`)}><Icon name="table" className="size-4" />기존 연결 사용</button>}
-                <button type="button" className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => navigate('/app/pipelines')}><Icon name="layers" className="size-4" />데이터 가공</button>
-              </> : s.needs_key && <Ext href={s.signup_url} kind="primary"><Icon name="key" className="size-4" />키 발급받기</Ext>}
-              <Ext href={s.docs_url}>API 안내</Ext>
-              {s.page !== s.signup_url && <Ext href={s.page}>원문 보기</Ext>}
-              {!s.connection_id && (form ? <button type="button" aria-label={`연결: ${s.name}`} aria-expanded={opened === n} className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => setOpened(opened === n ? null : n)}><Icon name="plug" className="size-4" />{opened === n ? '연결 닫기' : '연결'}</button>
-                : s.preset && <button type="button" aria-label={`이걸로 연결: ${s.name}`} className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => onPick(`${s.name}(${s.preset}) 연결을 제안해 줘`)}><Icon name="plug" className="size-4" />이걸로 연결</button>)}
-            </div>
-            {opened === n && form && <ConnectionCard i={s.connection_id ? { ...form, connection_id: s.connection_id } : form} id={`${p.id}-${n}`} tenant={tenant} edit={edit} onAsk={onPick} />}
-          </li>
+            <li key={s.name + (s.page ?? s.preset ?? s.dataset_id ?? '')} className="grid gap-2.5 px-4 py-4">
+              <div className="grid gap-1.5">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold leading-snug text-ink"><span className="min-w-0 break-words">{stripEmoji(s.name)}</span><Chip tone={CHIP[kind][1]}>{CHIP[kind][0]}</Chip></p>
+                {s.why ? <p className="text-[14px] leading-relaxed text-body"><span className="font-semibold">왜 맞는지</span> {stripEmoji(s.why)}</p>
+                  : s.description && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(s.description)}</p>}
+                {!!s.missing?.length && <p className="text-[13px] leading-relaxed text-sub"><span className="font-semibold">알아 둘 점</span> {s.missing.map(stripEmoji).join(' · ')}</p>}
+              </div>
+              {card && (direct || opened === n) && <ConnectionCard i={card} id={`${p.id}-${n}`} tenant={tenant} edit={edit} onAsk={onPick} bare />}
+              <div className="flex flex-wrap items-center gap-2">
+                {kind === 'dataset' && <button type="button" className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/data?dataset=${s.dataset_id}`)}><Icon name="table" className="size-4" />데이터 보기</button>}
+                {card && !direct && opened !== n && <button type="button" aria-label={`${kind === 'key' ? '키 넣고 가져오기' : '받는 방법 보기'}: ${s.name}`} className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => setOpened(n)}>{kind === 'key' ? '키 넣고 가져오기' : '받는 방법 보기'}</button>}
+                {kind === 'link' && s.signup_url !== s.page && <Ext href={s.signup_url} kind="weak"><Icon name="key" className="size-4" />키 발급 안내</Ext>}
+                <Ext href={s.page ?? s.docs_url}>{kind === 'link' ? '공식 페이지 열기' : '원문 보기'}</Ext>
+              </div>
+            </li>
           )
         })}
       </ul>
+      {searched && (
+        <p className={`px-4 py-3 text-[12px] leading-relaxed text-sub ${items.length ? 'border-t border-grey-100' : ''}`}>
+          찾아본 곳: {searched.places.join(', ')}{searched.pages > 0 && ` · 페이지 ${searched.pages}곳`}{searched.queries.length > 0 && ` · 검색어: ${searched.queries.join(', ')}`}
+          {searched.partial && ' · 시간 안에 답하지 않은 곳은 빠졌어요'}
+        </p>
+      )}
     </section>
   )
 }

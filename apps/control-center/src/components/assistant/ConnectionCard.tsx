@@ -6,19 +6,17 @@ import { stripEmoji } from '../../lib/rich'
 import { btn, Chip, ErrorBox, input } from '../../lib/ui'
 import { TAP, Ext } from './Ext'
 import { FormFields, GuideSteps } from './ConnectForm'
-import { buildPath, formErrors, pathForm, useLiveValues, type Form } from './form'
+import { buildPath, fieldError, formErrors, pathForm, useLiveValues, type Form } from './form'
 import { UploadCard } from './UploadCard'
 import { RunStatus } from './RunStatus'
 
-function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children?: React.ReactNode }) {
-  return (
-    <li className="relative grid grid-cols-[28px_1fr] gap-3 pb-5 last:pb-0 before:absolute before:bottom-1 before:left-[13.5px] before:top-9 before:w-px before:bg-grey-200 last:before:hidden">
-      <span className={`grid size-7 place-items-center rounded-full text-[13px] font-semibold tabular-nums ${done ? 'bg-primary text-white' : 'border border-grey-200 bg-white text-body'}`}>
-        {done ? <><Icon name="check" className="size-4" /><span className="sr-only">완료</span></> : n}
-      </span>
-      <div className="grid min-w-0 gap-2 pt-0.5"><p className="text-[14px] font-semibold text-ink">{title}</p>{children}</div>
-    </li>
-  )
+// What to do next, per test result: the person cannot act on a status name.
+const NEXT: Partial<Record<TestResult['result'], (key: string, approval: boolean) => string>> = {
+  AUTH_FAILED: (key, approval) => `${key}가 맞지 않는다고 해요. 발급 페이지에서 값을 다시 복사해 빈칸 없이 붙여 넣어 주세요.${approval ? ' 방금 발급받았다면 쓸 수 있을 때까지 시간이 걸릴 수 있어요.' : ''}`,
+  PERMISSION_DENIED: () => '키는 맞지만 이 데이터를 쓸 승인이 아직 없어요. 발급 페이지에서 이용 신청을 했는지 확인해 주세요. 승인되면 키 칸을 비워 둔 채 다시 시험하면 돼요.',
+  RATE_LIMITED: () => '이 키로 쓸 수 있는 횟수를 다 썼다고 해요. 키는 다시 넣지 않아도 돼요. 잠시 뒤, 하루 한도라면 내일 다시 시험해 주세요.',
+  TIMEOUT: () => '제공 기관이 응답하지 않아요. 키 문제는 아니에요. 몇 분 뒤 다시 시험해 주세요.',
+  CONNECTION_FAILED: () => '제공 기관이 요청을 받지 않았어요. 잠시 뒤 다시 시험하고, 계속 안 되면 공식 안내에서 서비스 상태를 확인해 주세요.',
 }
 
 type Sample = { title: string; path: string; records_path: string; page_param: string } // older saved cards only
@@ -30,19 +28,18 @@ export type ConnectInput = {
   preset: string; name: string; why?: string; source_name: string; needs_key: boolean; auth_type?: AuthType; signup_url: string | null
   approval: string | null; key_label: string | null; user_label?: string | null; key_placeholder?: string | null; note: string | null
   draft?: Draft | null; form?: Form | null; sample?: Sample | null
+  steps?: string[]; docs_url?: string | null; cost?: string | null // how to get the key, as the source states it
   connection_id?: string | null // the workspace already has this source connected (key in the vault): reuse it, ask for no key
 }
 
-// One card from the first word about a source to its data: the source's own fields (filled live from the chat), the
-// key, then on submit: connect, test, and on a passing test the first import, with the values already entered.
-// The key goes from these inputs to the vault, never into the chat.
-export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput; id: string; tenant: string; edit: boolean; onAsk: (t: string) => void }) {
+// From a source to its data with as little to fill in as it allows: no key and nothing missing is one button; a key is
+// the source's own named value and how to get it. Address, header and request are the server's (they are shown under
+// 자세히, not asked). On submit: connect, test with the import's own request, then import.
+// The key goes from these inputs to the vault, never into the chat. bare: inside a source's row, without a header.
+export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: ConnectInput; id: string; tenant: string; edit: boolean; onAsk: (t: string) => void; bare?: boolean }) {
   const draft = i.draft ?? null
   const crawl = draft?.preset === 'web_page'
-  const [auth, setAuth] = useState<AuthType>(draft?.auth_type ?? i.auth_type ?? (i.needs_key ? 'api_key' : 'none'))
-  const [endpoint, setEndpoint] = useState(draft?.config.endpoint ?? '')
-  const [testPath, setTestPath] = useState(draft?.config.test_path ?? '/')
-  const [header, setHeader] = useState(draft?.config.header_name ?? 'X-API-Key')
+  const auth: AuthType = draft?.auth_type ?? i.auth_type ?? (i.needs_key ? 'api_key' : 'none')
   const [user, setUser] = useState('')
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -60,20 +57,24 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
   const filled = !keyed || !!(key.trim() && (!pair || user.trim()))
   const ok = test?.result === 'CONNECTED'
   const secret = () => auth === 'none' ? undefined : pair ? { username: user.trim(), password: key.trim() } : { value: key.trim() }
-  const badEndpoint = !!draft && !connId && !endpoint.trim().startsWith('https://')
+  // an older card's draft address was a guess: a key goes only to an address the server read in the source's own document
+  const unproven = keyed && !!draft && !i.docs_url
+  // asked in sight: what the source needs and nobody could fill in. The rest is ready and stays under 자세히.
+  const ask = form?.fields.filter((f) => f.required && !f.value) ?? []
+  const rest = form?.fields.filter((f) => !ask.includes(f)) ?? []
   const run = async () => {
     setTried(true)
-    if (busy || dataset || (form && formErrors(form, vals)) || badEndpoint || (!connId && !filled)) return
+    if (busy || dataset || (form && formErrors(form, vals)) || (!connId && !filled)) return
     setBusy(true); setError(null)
     try {
       let cid = reuse ?? connId
       let passed = !!reuse || ok
       if (!cid) {
         const body = crawl
-          ? { preset: 'web_page', name: i.name, config: { endpoint: endpoint.trim() } }
+          ? { preset: 'web_page', name: i.name, config: draft.config }
           : draft
           ? { preset: 'custom_rest', name: i.name, auth_type: auth, secret: secret(),
-              config: { endpoint: endpoint.trim(), test_path: testPath.trim(), ...(auth === 'api_key' ? { header_name: header.trim() } : {}) } }
+              config: { ...draft.config, ...(form ? { test_path: buildPath(form, vals) } : {}) } }
           : { preset: i.preset, name: i.name, secret: secret() }
         cid = (await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify(body) })).id
         setConnId(cid)
@@ -84,7 +85,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
       }
       setKey(''); setUser('')
       if (!passed) {
-        const t = await api<TestResult>(`/connections/${cid}/test`, { tenant, method: 'POST' })
+        const t = await api<TestResult>(`/connections/${cid}/test${form ? `?path=${encodeURIComponent(buildPath(form, vals))}` : ''}`, { tenant, method: 'POST' })
         setTest(t)
         if (t.result !== 'CONNECTED') return
       }
@@ -122,76 +123,65 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
       <p id={`${n}-${id}-h`} className="text-[12px] text-err">{tried && !connId && !v.trim() ? `${label}을(를) 넣어 주세요.` : ''}</p>
     </div>
   )
-  let n = 0
+  const label = busy ? '가져오는 중…' : test && !ok ? '다시 시험하기' : reuse ? '기존 연결로 가져오기' : !form ? '연결하기' : keyed ? '연결하고 가져오기' : '바로 가져오기'
+  const next = test && !ok ? (NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
+  const body = dataset ? <RunStatus tenant={tenant} id={dataset} onAsk={onAsk} />
+    : !edit ? <p className="text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p>
+    : unproven ? <p className="text-[13px] text-sub">이 카드는 예전 방식이라 키를 받을 주소를 확인하지 못했어요. 필요한 데이터를 다시 말해 주시면 새로 찾아 드려요.</p>
+    : (
+      <form noValidate className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void run() }}>
+        {keyed && !connId && (
+          <div className="grid gap-2.5">
+            {!!i.steps?.length && (
+              <ol className="grid gap-1.5 text-[14px] leading-relaxed text-body">
+                {i.steps.map((s, n) => <li key={s} className="grid grid-cols-[20px_1fr] gap-2"><span aria-hidden="true" className="font-semibold tabular-nums text-primary-text">{n + 1}</span><span className="min-w-0">{stripEmoji(s)}</span></li>)}
+              </ol>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Ext href={i.signup_url} kind="weak"><Icon name="key" className="size-4" />키 발급받기</Ext>
+              {!i.signup_url && <Ext href={i.docs_url ?? null}>공식 문서</Ext>}
+              {(i.approval || i.cost) && <span className="text-[13px] text-sub">{[i.approval && `승인: ${stripEmoji(i.approval)}`, i.cost && `비용: ${stripEmoji(i.cost)}`].filter(Boolean).join(' · ')}</span>}
+            </div>
+          </div>
+        )}
+        {form && ask.length > 0 && <FormFields form={{ ...form, fields: ask }} vals={vals} setVals={setVals} id={id} tried={tried} />}
+        {keyed && (
+          <div className="grid gap-1">
+            {pair && pw(user, setUser, i.user_label || '아이디', 'user', false)}
+            {pw(key, setKey, keyName, 'key', true, i.key_placeholder)}
+            <p className="flex items-center gap-1.5 text-[12px] text-sub"><Icon name="lock" className="size-3.5 shrink-0" />암호화해 보관하고 AI와 대화 기록에 남지 않아요.</p>
+          </div>
+        )}
+        {reuse && i.preset === 'data_go_kr' && <p className="flex flex-wrap items-center gap-2 text-[13px] text-sub">공공데이터포털은 데이터마다 활용신청이 필요해요. 아직이면 먼저 신청해 주세요.<Ext href={i.signup_url}>활용신청</Ext></p>}
+        <button className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} disabled={busy}><Icon name={form ? 'table' : 'plug'} className="size-4" />{label}</button>
+        {(rest.length > 0 || draft) && (
+          <details className="group text-[13px] text-sub" open={(tried && !!form && rest.some((f) => fieldError(f, vals[f.name]))) || undefined}>
+            <summary className={`inline-flex min-h-8 cursor-pointer items-center gap-1 font-semibold ${TAP}`}>자세히<Icon name="chevron" className="size-3.5 transition-transform group-open:rotate-90" /></summary>
+            <div className="grid gap-3 pt-2">
+              {draft?.config.endpoint && <p className="break-all">주소 <span className="font-mono text-[12.5px] text-body">{draft.config.endpoint}</span>{auth === 'api_key' && draft.config.header_name && <> · 키를 넣는 헤더 <span className="font-mono text-[12.5px] text-body">{draft.config.header_name}</span></>}</p>}
+              {form && <FormFields form={{ ...form, fields: rest }} vals={vals} setVals={setVals} id={id} tried={tried} />}
+              {form && /\{(today|yesterday|hour_ago)[a-z_\-0-9]*\}/.test(buildPath(form, vals)) && <p className="text-[12px]">{'{yesterday}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
+              {(form?.note || i.note) && <p className="text-[12px]">{stripEmoji(form?.note || i.note || '')}</p>}
+            </div>
+          </details>
+        )}
+      </form>
+    )
+  const result = <>
+    {next && <p role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-grey-50 px-3 py-2.5 text-[14px] text-body"><Chip tone={STATE[test!.result][1]}>{STATE[test!.result][0]}</Chip><span className="min-w-0 basis-full">{next}</span></p>}
+    {(ok || reuse) && !dataset && !form && <button type="button" className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} onClick={() => onAsk(`${i.source_name}은(는) 연결돼 있어요. 아까 말한 데이터를 여기서 찾아 가져오게 해 줘.`)}><Icon name="spark" className="size-4" />이어서 데이터 찾기</button>}
+    <ErrorBox error={error} />
+  </>
+  // connected, or already so, and nothing to import from here: only the follow-up question is left
+  const done = !form && (ok || reuse)
+  if (bare) return <div className="grid gap-3">{!done && body}{result}</div>
   return (
     <section aria-label={`${i.source_name} 연결`} className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
       <header className="grid gap-1 border-b border-grey-100 px-4 py-3.5">
-        <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink"><Chip tone={reuse ? 'ok' : 'blue'}>{reuse ? '기존 연결 사용' : crawl ? '웹 페이지 수집' : draft ? '직접 연결 (REST)' : '연결'}</Chip>{stripEmoji(i.source_name)}</p>
+        <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink"><Chip tone={reuse || !keyed ? 'ok' : 'blue'}>{reuse ? '이미 연결됨' : keyed ? '키 필요' : '키 없이 사용'}</Chip>{stripEmoji(i.source_name)}</p>
         {i.why && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(i.why)}</p>}
-        {(form?.note || i.note) && <p className="text-[13px] text-sub">{stripEmoji(form?.note || i.note || '')}</p>}
-        {reuse && <p className="text-[13px] text-sub">이 워크스페이스에 키가 들어 있는 연결이 이미 있어요. 키를 다시 넣지 않고 그 연결로 가져와요.</p>}
-        {!reuse && draft && !crawl && <p className="text-[13px] text-sub">조사 결과로 채운 초안이에요. 주소와 인증 방식을 원문 문서와 맞춰 확인해 주세요.</p>}
       </header>
-      <div className="grid gap-3 px-4 py-4">
-        {dataset ? <RunStatus tenant={tenant} id={dataset} onAsk={onAsk} /> : !edit ? <p className="text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p> : (
-          <form noValidate onSubmit={(e) => { e.preventDefault(); void run() }}>
-            <ol className="grid">
-              {draft && !connId && (
-                <Step n={++n} title={crawl ? '사이트 주소' : 'API 주소와 인증 방식'} done={false}>
-                  {crawl ? <input aria-label="사이트 주소 (https)" className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} /> : <div className="grid gap-2 sm:grid-cols-2">
-                    <label className="grid gap-1 text-[12px] font-semibold text-sub sm:col-span-2">기본 주소 (https)
-                      <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-                    </label>
-                    <label className="grid gap-1 text-[12px] font-semibold text-sub">시험할 경로
-                      <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} value={testPath} onChange={(e) => setTestPath(e.target.value)} />
-                    </label>
-                    <label className="grid gap-1 text-[12px] font-semibold text-sub">인증 방식
-                      <select className={`${input} h-10 text-[14px]`} value={auth} onChange={(e) => setAuth(e.target.value as AuthType)}>
-                        <option value="api_key">API 키 (헤더)</option><option value="bearer">Bearer 토큰</option><option value="basic">아이디 + 비밀번호</option><option value="none">인증 없음</option>
-                      </select>
-                    </label>
-                    {auth === 'api_key' && <label className="grid gap-1 text-[12px] font-semibold text-sub">키를 넣을 헤더
-                      <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} value={header} onChange={(e) => setHeader(e.target.value)} />
-                    </label>}
-                  </div>}
-                  {tried && badEndpoint && <p role="alert" className="text-[12px] text-err">https:// 로 시작하는 주소를 넣어 주세요.</p>}
-                </Step>
-              )}
-              {form && (
-                <Step n={++n} title={crawl ? '가져올 페이지와 표' : `${stripEmoji(form.source || i.source_name)} 요청 규격`} done={false}>
-                  <FormFields form={form} vals={vals} setVals={setVals} id={id} tried={tried} />
-                  {/\{(today|yesterday|hour_ago)[a-z_\-0-9]*\}/.test(buildPath(form, vals)) && <p className="text-[12px] text-sub">{'{yesterday}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
-                </Step>
-              )}
-              {keyed && (
-                <Step n={++n} title={pair ? `${i.user_label || '아이디'}와 ${keyName}` : keyName} done={!!connId && !key}>
-                  {!draft && <div className="flex flex-wrap items-center gap-2">
-                    <Ext href={i.signup_url} kind="weak"><Icon name="key" className="size-4" />키 발급받기</Ext>
-                    {i.approval && <span className="text-[13px] text-sub">승인 {stripEmoji(i.approval)}</span>}
-                  </div>}
-                  <div className="grid gap-1">
-                    {pair && pw(user, setUser, i.user_label || '아이디', 'user', false)}
-                    {pw(key, setKey, keyName, 'key', true, i.key_placeholder)}
-                  </div>
-                </Step>
-              )}
-              <Step n={++n} title={form ? '연결하고 가져오기' : '연결하고 시험하기'} done={false}>
-                <button className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} disabled={busy}>
-                  {busy ? '진행하는 중…' : test && !ok ? '다시 시험하기' : reuse ? '가져오기' : form ? (keyed ? '연결 시험 후 가져오기' : '연결하고 가져오기') : '연결하기'}
-                </button>
-                <p className="text-[12px] text-sub">키 시험이 통과하면 위 값으로 바로 데이터를 가져와 분석해요.</p>
-              </Step>
-            </ol>
-            {keyed && <p className="mt-3 flex items-center gap-1.5 text-[12px] text-sub"><Icon name="lock" className="size-3.5" />키는 암호화해 보관하고 AI와 대화 기록에 남지 않아요.</p>}
-          </form>
-        )}
-        {test && (
-          <p role="status" className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2.5 text-[14px] ${ok ? 'bg-ok-weak/60' : 'bg-grey-50'}`}><Chip tone={STATE[test.result][1]}>{STATE[test.result][0]}</Chip><span className="text-body">{RESULT_TEXT[test.result]}</span></p>
-        )}
-        {test && !ok && <p className="text-[13px] text-sub">키·승인 상태를 확인한 뒤 '다시 시험하기'를 눌러 주세요. 승인 대기 중이면 승인 후 다시 시험하면 돼요.</p>}
-        {ok && !dataset && !form && <p className="text-[13px] text-sub">연결됐어요. 가져올 경로는 AI에게 물어보세요.</p>}
-        <ErrorBox error={error} />
-      </div>
+      <div className="grid gap-3 px-4 py-4">{!done && body}{result}</div>
     </section>
   )
 }

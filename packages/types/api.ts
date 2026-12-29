@@ -511,7 +511,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Test */
+        /**
+         * Test
+         * @description `path`: test with the very request the import will make (directory sources and web pages). One key can open one
+         *     API of a portal and not the next (data.go.kr approves each), so the fixed test path would answer the wrong question.
+         */
         post: operations["test_api_v1_connections__cid__test_post"];
         delete?: never;
         options?: never;
@@ -3040,7 +3044,9 @@ export interface operations {
     };
     test_api_v1_connections__cid__test_post: {
         parameters: {
-            query?: never;
+            query?: {
+                path?: string | null;
+            };
             header?: {
                 "x-tenant-id"?: string | null;
                 authorization?: string | null;

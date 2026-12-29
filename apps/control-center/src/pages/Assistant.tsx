@@ -207,7 +207,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
                   </article>
                   {m.proposals?.map((p) => p.type === 'sql' ? <SqlCard key={p.id} p={p} tenant={tenant} manager={role === 'owner' || role === 'admin'} />
                     : p.type === 'connection' ? (cards.get(p.id) ? <ConnectionCard key={p.id} i={cards.get(p.id)!} id={p.id} tenant={tenant} edit={role !== 'viewer'} onAsk={(t) => void sendRef.current(t)} /> : null)
-                    : p.type === 'sources' ? <SourcesCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} onPick={(t) => void sendRef.current(t)} />
+                    : p.type === 'sources' ? <SourcesCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} onPick={(t) => void sendRef.current(t)} onEdit={(t) => { setText(t); document.getElementById('ask')?.focus() }} />
                     : p.type === 'pipeline' ? <PipelineCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} />
                     : p.type === 'choices' ? <ChoicesCard key={p.id} p={p} busy={busy} onAsk={(t) => void sendRef.current(t)} />
                     : <ProposalCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} />)}

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -26,6 +26,7 @@ from .config import APP_ENV
 from .db import tenant_session
 from .errors import UdcpError
 from .presets import PRESETS, SLACK_ERRORS, public
+from .sources import SOURCES
 from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1")
@@ -569,7 +570,10 @@ def unsealed(ctx: TenantCtx, cid: uuid.UUID, trace: str | None):
 
 
 @router.post("/connections/{cid}/test")
-def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant),
+         path: str | None = Query(default=None, max_length=300, pattern=r"^/[^\s#]*$")):
+    """`path`: test with the very request the import will make (directory sources and web pages). One key can open one
+    API of a portal and not the next (data.go.kr approves each), so the fixed test path would answer the wrong question."""
     require_role(ctx, EDITORS)
     _take_test_slot(ctx.tenant_id, ctx.principal.sub)
     conn, secret, tested_version = unsealed(ctx, cid, request.state.trace_id)
@@ -625,7 +629,10 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
     else:
         headers, token_err = {}, None
         try:
-            url, headers = _request(conn, secret)  # oauth2: fetches the access token first
+            own = path if conn["preset"] in SOURCES or conn["preset"] == "web_page" else None
+            if own and preset.get("key_in_path") and "{key}" not in own:
+                own = None  # would go out without its key: the fixed path still tells whether the key works
+            url, headers = _request(conn, secret, own)  # oauth2: fetches the access token first
             reply = egress.get(url, headers, method=preset.get("method", "GET"), content=preset.get("body"))
             status, body = reply.status, reply.body
         except UdcpError as e:  # the oauth2 token endpoint refused or failed

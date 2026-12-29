@@ -41,12 +41,6 @@ def test_a_200_error_document_is_an_auth_failure(fake):
     assert connections.classify(fake[0], 200, body, None) == ("AUTH_FAILED", "AUTH.INVALID_CREDENTIALS")
 
 
-def test_find_ranks_korean_compounds_and_english(fake):
-    assert sources.find("아파트실거래가 추이")[0][0] == "zz_q"
-    assert sources.find("zz exchange")[0][0] == "zz_p"
-    assert all(k != "zz_q" for k, _ in sources.find("날씨"))
-
-
 def test_every_directory_entry_is_a_complete_preset():
     for k, p in sources.SOURCES.items():
         assert p["endpoint"].startswith("https://"), k  # egress refuses plaintext to outside hosts
