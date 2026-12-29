@@ -1,5 +1,5 @@
 # CI: real services only (Postgres, Mailpit, Valkey, S3 in docker compose). No mocks. Sign-in uses a local OIDC issuer in pytest.
-# shortcut: actions are pinned by major tag; pin to commit SHAs before the repo goes public.
+# Actions are pinned by commit SHA; Dependabot updates the SHA and the version comment together.
 name: ci
 on:
   push:
@@ -18,8 +18,8 @@ jobs:
       run:
         working-directory: apps/control-center
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -32,9 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
       - name: Lint and module boundaries (ADR-0003)
@@ -50,6 +50,27 @@ jobs:
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f infrastructure/docker/compose.yaml --env-file .env logs --no-color --tail=200
+
+  # What Render runs: the production image builds, has the Python the tests above use, and answers livez without secrets.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Every Dockerfile stage uses the Python of .python-version
+        run: |
+          want=$(cat apps/api-server/.python-version)
+          grep '^FROM' apps/api-server/Dockerfile
+          ! grep '^FROM' apps/api-server/Dockerfile | grep -vE "^FROM python:${want//./\\.}[.-]" \
+            || { echo "::error::Dockerfile and apps/api-server/.python-version ($want) differ: change both, then run the suite"; exit 1; }
+      - run: docker build -f apps/api-server/Dockerfile -t udcp-api:ci .
+      - name: livez answers 200 inside the image
+        run: |
+          docker run -d --name api -p 127.0.0.1:8000:8000 -e APP_ENV=development \
+            -e UDCP_VAULT_KEYS_DEVELOPMENT="ci:$(openssl rand -base64 32)" \
+            -e DATABASE_URL=postgresql+psycopg://unused:unused@127.0.0.1:1/unused udcp-api:ci
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/api/v1/livez || { docker logs api; exit 1; }
+          docker image inspect -f '{{.Size}}' udcp-api:ci
 
   # Database review 2026-12-29 M4: the role model and every migration on a fresh Postgres run by a NON-superuser with
   # CREATEROLE/CREATEDB, as on Neon (neondb_owner). It cannot grant BYPASSRLS, so the 0035 fallback policies must make
@@ -71,8 +92,8 @@ jobs:
       PGHOST: 127.0.0.1
       PGDATABASE: udcp
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Throwaway passwords (never uploaded)
         run: |
           for k in PG_APP_PASSWORD PG_READER_PASSWORD PG_MIGRATOR_PASSWORD PG_SYSTEM_PASSWORD PG_BACKUP_PASSWORD OWNER_PW; do
