@@ -164,6 +164,11 @@ def column_names(rows: Iterable[dict]) -> list[str]:
     return list(out)
 
 
+def cut(*marks: bool | None) -> bool | None:
+    """Several truncation marks as one: True if any is cut, else None (not known) if any is unknown, else False."""
+    return True if any(marks) else None if None in marks else False
+
+
 def _active_job(s, dataset_id) -> uuid.UUID | None:
     """The dataset's ingest that is waiting or running, if any."""
     return s.execute(text("""select id from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
@@ -468,9 +473,9 @@ def dataset(did: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
 
 
 def _version(ctx: TenantCtx, did, version=None):
-    """(id, data_key, row_count, fields) of the latest version, or of `version` when it belongs to this dataset."""
+    """(id, data_key, row_count, fields, truncated) of the latest version, or of `version` when it belongs to this dataset."""
     with tenant_session(ctx.tenant_id) as s:
-        v = s.execute(text("select id, data_key, row_count, fields from platform.dataset_versions where dataset_id = :d "
+        v = s.execute(text("select id, data_key, row_count, fields, truncated from platform.dataset_versions where dataset_id = :d "
                            + ("and id = :v " if version else "") + "order by created_at desc limit 1"),
                       {"d": did, "v": version}).one_or_none()
     if v is None:
@@ -887,6 +892,7 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
     param, nxt = src.get("page_param"), src.get("next_path")
     link = nxt == LINK  # the next page's URL is in the Link header (RFC 8288 rel="next"), e.g. GitHub
     pages = src.get("max_pages", 1) if param or ranged or link else 1
+    link_next = None
     bodies, rows_, seen, doc, token, used = [], [], set(), None, None, 2  # used: RAW bytes so far, with [ , ]
     capped = False  # more rows may exist than were read: reported as truncated
     try:
@@ -924,7 +930,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
                     break
                 seen.add(str(token))
         else:
-            capped = pages > 1  # stopped at max_pages with rows still coming
+            # stopped at max_pages with rows still coming; a single page says itself whether more follow
+            capped = pages > 1 or ranged or bool(link_next) or profile._more_pages(doc, len(rows_))
     finally:
         headers.clear()
     full = capped or len(rows_) >= profile.MAX_ROWS  # rows_from also stops at MAX_ROWS: more may have been there
@@ -933,7 +940,7 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
     return rows_[:profile.MAX_ROWS], doc, b"[" + b",".join(bodies) + b"]", full
 
 
-def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool]:
+def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool | None]:
     """Run the dataset's pipeline as the person who made the dataset, with their current role (one who left the
     workspace stops it). AI steps reuse their saved plan and never call the AI here, like the CSV export."""
     from .auth import Principal
@@ -947,7 +954,7 @@ def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool]:
     out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
     result = result_of(out)
     rows_ = result["rows"]
-    truncated = result.get("truncated") or result.get("total", len(rows_)) > len(rows_)
+    truncated = cut(out["nodes"][out["target"]]["truncated"], result["total"] > len(rows_))
     body = json.dumps({"pipeline_id": str(p["id"]), "graph": p["graph"], "rows": rows_}, ensure_ascii=False, default=str).encode()
     if len(body) >= MAX_RAW:
         raise UdcpError("VAL.INVALID_INPUT", f"result larger than {_MB}; add a limit or select step")
@@ -1037,21 +1044,32 @@ def _merge(last_key: str, new: list[dict], source: dict) -> tuple[list[dict], bo
     return rows_[-profile.MAX_ROWS:], len(rows_) > profile.MAX_ROWS
 
 
-def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool, wanted, source: dict | None = None) -> dict:
+def _upstream(job) -> list[str]:
+    return [str(x) for x in (getattr(job, "payload", None) or {}).get("upstream") or []][:UPSTREAM_DEPTH]
+
+
+def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool | None, wanted, source: dict | None = None) -> dict:
     """Profile the rows and land a version (RAW + JSONL), fenced by the job's lease; prune old versions.
     RAW always keeps what this read returned; the version holds the rows after the dataset's write mode."""
     source = source or {}
     with tenant_session(tid) as s:
-        last = s.execute(text("select id, content_sha256, fields, row_count, data_key from platform.dataset_versions "
+        last = s.execute(text("select id, content_sha256, fields, row_count, data_key, truncated from platform.dataset_versions "
                               "where dataset_id = :d order by created_at desc limit 1"), {"d": did}).one_or_none()
     if not rows_ and last is not None and last.row_count:  # an empty reply must not replace good data (and prune it)
         raise UdcpError("DATA.NO_RECORDS", "the source returned no rows; the previous version is kept")
     if source.get("write_mode") in ("append", "upsert") and last is not None:
-        rows_, cut = _merge(last.data_key, rows_, source)
-        truncated = truncated or cut
+        rows_, dropped = _merge(last.data_key, rows_, source)
+        truncated = cut(truncated, dropped, last.truncated)  # rows missing from an earlier read are still missing
     data = "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode()
     digest = hashlib.sha256(data).digest()
     if last is not None and last.content_sha256 == digest:  # same rows as the latest version: nothing new to keep
+        # but the source may have grown past a limit, or come back under it: only the mark changes
+        with tenant_session(tid) as s:
+            changed = s.execute(text("""update platform.dataset_versions set truncated = :c where id = :v and truncated is distinct from :c
+                and exists (select 1 from platform.jobs where id = :j and lease_owner = :me and lease_until > now())"""),
+                {"c": truncated, "v": last.id, "j": job.id, "me": job.owner}).rowcount
+            if changed:  # datasets computed from this one carry its mark
+                _queue_dependents(s, tid, did, _upstream(job))
         return {"version_id": str(last.id), "rows": len(rows_), "truncated": truncated, "unchanged": True}
     stored = gzip.compress(data, 6)  # read back by _jsonl, which also takes the plain JSONL of older versions
     size = len(body) + len(stored)
@@ -1070,18 +1088,19 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool, 
     with tenant_session(tid) as s:
         # fenced like the worker's transitions: a run that lost its lease (reaper, deadline) must not land a version
         landed = s.execute(text("""insert into platform.dataset_versions (id, tenant_id, dataset_id, job_id, raw_key,
-            data_key, row_count, fields, profile, suggestions, content_sha256, bytes)
-            select :id, :t, :d, :j, :rk, :dk, :n, cast(:f as jsonb), cast(:p as jsonb), cast(:sg as jsonb), :h, :b
+            data_key, row_count, fields, profile, suggestions, content_sha256, bytes, truncated)
+            select :id, :t, :d, :j, :rk, :dk, :n, cast(:f as jsonb), cast(:p as jsonb), cast(:sg as jsonb), :h, :b, :cut
             where exists (select 1 from platform.jobs where id = :j and lease_owner = :me and lease_until > now())"""),
             {"id": version, "t": tid, "d": did, "j": job.id, "rk": raw_key, "dk": data_key, "n": len(rows_),
              "f": json.dumps(fields, ensure_ascii=False, default=str), "p": json.dumps(prof),
-             "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "b": size, "me": job.owner}).rowcount
+             "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "b": size, "me": job.owner,
+             "cut": truncated}).rowcount
         if landed:
             record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
             old = s.execute(text("""delete from platform.dataset_versions where id in (select id from platform.dataset_versions
                 where dataset_id = :d order by created_at desc offset :k) returning raw_key, data_key"""),
                 {"d": did, "k": KEEP_VERSIONS}).all()
-            dependents = _queue_dependents(s, tid, did, [str(x) for x in (getattr(job, "payload", None) or {}).get("upstream") or []][:UPSTREAM_DEPTH])
+            dependents = _queue_dependents(s, tid, did, _upstream(job))
     if not landed:
         _drop_objects(tid, [(raw_key, data_key)])
         raise UdcpError("CONFLICT.STATE_CHANGED", "lease lost before the version was stored")

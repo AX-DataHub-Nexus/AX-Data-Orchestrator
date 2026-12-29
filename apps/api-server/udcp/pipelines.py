@@ -28,7 +28,7 @@ from . import ratelimit
 from .audit import record, require_role
 from .auth import TenantCtx, tenant
 from .connections import EDITORS
-from .datasets import _approved_before, _approved_now, _latest, _xlsx_slot, column_names, table_file
+from .datasets import _approved_before, _approved_now, _read, _version, _xlsx_slot, column_names, cut, table_file
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 
@@ -340,15 +340,18 @@ def _ai_plan(ctx: TenantCtx, cfg: dict, rows: list[dict], ai: bool = True) -> di
     return {"steps": steps, "summary": str(got.get("summary") or "")[:300], "model": used, "for": [ask, model]}
 
 
-def _source_rows(ctx: TenantCtx, n: Node) -> tuple[list[dict], bool]:
-    """(rows, truncated) of one source node: a dataset's latest version, or one read-only query on a connection."""
+def _source_rows(ctx: TenantCtx, n: Node) -> tuple[list[dict], bool | None]:
+    """(rows, truncated) of one source node: a dataset's latest version, or one read-only query on a connection.
+    truncated is None when the dataset version does not know (made before 0042)."""
     from .browse import readonly_query
     from .connections import unsealed
     from .presets import PRESETS
 
     if n.type == "source.dataset":
-        rows, total = _latest(ctx, uuid.UUID(str(n.config.get("dataset_id"))), SOURCE_ROWS)
-        return rows, (total or 0) > len(rows)
+        did = uuid.UUID(str(n.config.get("dataset_id")))
+        v = _version(ctx, did)
+        rows, total, _ = _read(ctx, did, SOURCE_ROWS, version=v.id)
+        return rows, cut((total or 0) > len(rows), v.truncated)
     conn, secret, _ = unsealed(ctx, uuid.UUID(str(n.config.get("connection_id"))), None)
     if n.type == "source.table":
         if not n.config.get("table"):
@@ -414,7 +417,7 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
                 continue
             if not lo <= len(edges) <= hi:
                 raise UdcpError("VAL.INVALID_INPUT", f"{n.type} takes {lo}-{hi} inputs")
-            truncated = any(status.get(e.source, {}).get("truncated") for e in edges)  # a cut input cuts the output
+            truncated = cut(*(status[e.source]["truncated"] for e in edges))  # a cut input cuts the output
             if n.type.startswith("source."):
                 rows, truncated = _source_rows(ctx, n)
             elif n.type == "ai":

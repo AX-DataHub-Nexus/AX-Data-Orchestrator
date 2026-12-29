@@ -145,9 +145,10 @@ def _xlsx(b: bytes, cap: int) -> tuple[list[dict], bool]:
                       for si in ET.fromstring(_read(z, "xl/sharedStrings.xml", budget)).findall("m:si", _NS)]
         if path not in names or _UNSAFE.search(path):
             raise UdcpError("DATA.NO_RECORDS", "sheet part missing")
-        grid, cells = [], 0
+        grid, cells, cut = [], 0, False
         for row in ET.fromstring(_read(z, path, budget)).iterfind("m:sheetData/m:row", _NS):
             if len(grid) > profile.MAX_ROWS or cells > MAX_CELLS:
+                cut = True  # a row we did not read: _table cannot see it
                 break
             vals: list = []
             for c in row.findall("m:c", _NS):
@@ -174,7 +175,8 @@ def _xlsx(b: bytes, cap: int) -> tuple[list[dict], bool]:
             cells += len(vals)
     except ET.ParseError:
         raise UdcpError("VAL.UNSUPPORTED_FILE", "malformed xlsx") from None
-    return _table(grid, profile.MAX_ROWS)
+    got, more = _table(grid, profile.MAX_ROWS)
+    return got, more or cut
 
 
 def _jsonl(b: bytes) -> tuple[list[dict], bool]:
