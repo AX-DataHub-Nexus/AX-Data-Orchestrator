@@ -12,6 +12,7 @@ const member = (patch: object) => ({ [`/admin/members/${encodeURIComponent(SUB)}
 
 for (const width of [1440, 360]) {
   test(`every page renders at ${width} without errors or sideways scroll`, async ({ page }) => {
+    test.slow()  // opens every page in one go
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
