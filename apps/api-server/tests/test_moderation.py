@@ -235,9 +235,10 @@ def live_block(sub):
                               "where user_sub = :s and lifted_at is null"), {"s": sub}).one_or_none()
 
 
-def trail(op, sub, action):
-    items = client.get("/api/v1/admin/operator-log?acts_only=false&size=200", headers=h(op)).json()["items"]
-    return [(x["operator_sub"], x["detail"]) for x in items if x["target_id"] == sub and x["action"] == action]
+def trail(sub, action):
+    with engine.connect() as c:
+        rows = c.execute(text("select * from platform.admin_actions_list(200, 0, false)")).all()
+    return [(x.operator_sub, x.detail) for x in rows if x.target_id == sub and x.action == action]
 
 
 def manual(op, sub, reason="스팸 발송"):
@@ -279,7 +280,7 @@ def test_manual_block_with_a_workspace(ws, fake, lift, op):
     assert client.get("/api/v1/datasets", headers=bearer(token)).status_code == 401
     b = live_block(u.id)
     assert (b.email, b.reason, b.tenant_id) == (u.email, "operator.manual", None)
-    assert trail(op, u.id, "member.blocked") == [(op.id, {"reason": "스팸 발송"})]
+    assert trail(u.id, "member.blocked") == [(op.id, {"reason": "스팸 발송"})]
     with system_engine().connect() as c:
         actor, detail = c.execute(text("select actor_sub, detail from audit.audit_events where tenant_id = :t "
                                        "and action = 'account.blocked'"), {"t": tid}).one()
@@ -289,7 +290,7 @@ def test_manual_block_with_a_workspace(ws, fake, lift, op):
     assert actor == f"operator:{op.id}" and "스팸" not in str(detail) and tuple(moved) == ("user", f"operator:{op.id}")
     assert mails == 0  # the operator did it: no mail to themselves
     again = manual(op, u.id)
-    assert again.status_code == 409 and len(trail(op, u.id, "member.blocked")) == 1  # refused: nothing recorded
+    assert again.status_code == 409 and len(trail(u.id, "member.blocked")) == 1  # refused: nothing recorded
 
 
 def test_manual_block_without_a_workspace_and_who_cannot_be_blocked(lift, op, monkeypatch):
@@ -315,13 +316,15 @@ def test_manual_block_without_a_workspace_and_who_cannot_be_blocked(lift, op, mo
 
 
 def test_a_failed_cleanup_is_reported_and_the_block_stands(ws, lift, op, monkeypatch):
-    u, _ = ws
+    u, tid = ws
     lift(u.id)
+    token = client.post("/api/v1/api-tokens", headers=h(u, tid), json={"name": "mine"}).json()["token"]
     with monkeypatch.context() as m:
         m.setattr(moderation, "record", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
         m.setattr(session, "block", lambda sub: (_ for _ in ()).throw(UdcpError("AUTH.PROVIDER_UNAVAILABLE")))
         r = manual(op, u.id)
     assert r.json() == {"blocked": True, "cleanup_failed": 1, "sessions_ended": False} and live_block(u.id)
+    assert client.get("/api/v1/datasets", headers=bearer(token)).status_code == 401  # revoked with the record itself
 
 
 def test_valkey_down_during_a_lift_keeps_the_block_and_can_be_retried(ws, lift, op, monkeypatch):
@@ -334,13 +337,13 @@ def test_valkey_down_during_a_lift_keeps_the_block_and_can_be_retried(ws, lift, 
         m.setattr(session, "unblock", lambda sub: (_ for _ in ()).throw(UdcpError("AUTH.PROVIDER_UNAVAILABLE")))
         r = client.post(url, headers=h(op), json={"reason": "x"})
     assert r.json()["error_code"] == "AUTH.PROVIDER_UNAVAILABLE" and live_block(u.id).id == bid
-    assert trail(op, u.id, "member.unblocked") == []
+    assert trail(u.id, "member.unblocked") == []
     assert client.post(url, headers=h(op), json={"reason": "x"}).status_code == 200 and live_block(u.id) is None
 
 
 def test_reading_the_block_list_is_recorded(op):
     assert client.get("/api/v1/admin/account-blocks", headers=h(op)).status_code == 200
-    assert [o for o, _ in trail(op, None, "block.listed") if o == op.id] == [op.id]
+    assert [o for o, _ in trail(None, "block.listed") if o == op.id] == [op.id]
 
 
 def test_cli_unblock_lifts_the_database_block_too(ws, lift, op, monkeypatch, capsys):
@@ -360,7 +363,7 @@ def test_cli_unblock_lifts_the_database_block_too(ws, lift, op, monkeypatch, cap
     assert admin.main(["--by", "ops", "unblock", twin]) == 0
     assert admin.main(["--by", "ops", "unblock", u.id]) == 0
     assert "unblocked" in capsys.readouterr().out and live_block(u.id) is None
-    assert trail(op, u.id, "member.unblocked")[0][0] == "cli:ops"
+    assert trail(u.id, "member.unblocked")[0][0] == "cli:ops"
     assert session.start({"sub": u.id, "email": u.email})
     assert admin.main(["--by", "ops", "unblock", u.id]) == 1  # nothing left to lift: not a success
     assert "unblocked" not in capsys.readouterr().out

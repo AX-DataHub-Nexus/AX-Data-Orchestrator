@@ -1,6 +1,9 @@
 """backup.py restore-check: only Neon's own default-privilege entries leave the pg_restore list."""
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / "scripts"))
 import backup  # noqa: E402
@@ -70,3 +73,17 @@ def test_usage_check_covers_the_database_size(monkeypatch, capsys):
     assert backup.usage_check() == 0 and "neon_storage_bytes" in capsys.readouterr().out
     monkeypatch.setitem(platform_admin.NEON_CAPS, "neon_storage_bytes", 1000)
     assert backup.usage_check() == 1 and "FAILED at 80% or more: neon_storage_bytes" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not os.environ.get("PG_BACKUP_PASSWORD"), reason="SKIPPED: udcp_backup has no login here (PG_BACKUP_PASSWORD)")
+def test_the_backup_role_records_a_mark_the_console_reads():
+    from sqlalchemy import create_engine, text
+
+    from udcp.config import db_url
+    from udcp.db import engine
+    b = create_engine(db_url("backup"))
+    with b.begin() as c:
+        c.execute(text("select platform.ops_mark('backup')"))
+    b.dispose()
+    with engine.connect() as c:
+        assert c.execute(text("select now() - at < interval '1 minute' from platform.admin_ops_marks() where kind = 'backup'")).scalar()

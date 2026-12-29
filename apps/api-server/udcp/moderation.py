@@ -252,7 +252,7 @@ def block(ctx: TenantCtx, reason: str, trace_id: str | None):
 def block_account(sub: str, email: str | None, reason: str, tenant_id, actor: str, trace_id: str | None,
                   trail=None) -> dict:
     """Block one person. -> {blocked: newly blocked, cleanup_failed: workspaces not cleaned up, sessions_ended}.
-    `trail(connection, new)` runs in the block record's transaction: raising there leaves nothing changed. Every step
+    account_block() revokes the person's API tokens with the record (0041). `trail(connection, new)` runs in the block record's transaction: raising there leaves nothing changed. Every step
     after the record is best effort per workspace: one failure never leaves the others open, and sign-in is refused
     from the record alone. The operator is never blocked (PERM.DENIED): nobody else could lift it."""
     from . import ratelimit, session
@@ -277,8 +277,6 @@ def block_account(sub: str, email: str | None, reason: str, tenant_id, actor: st
                 for cid, v in convs:
                     transition(s, "conversation", cid, "CLOSED", expected_version=v, reason_code="account.blocked",
                                trace_id=trace_id, **by)
-                tokens = s.execute(text("update platform.api_tokens set revoked_at = now() where created_by = :u "
-                                        "and revoked_at is null"), {"u": sub}).rowcount
                 # runs this person queued that have not started; a running one finishes (no safe stop, datasets.WAITING)
                 jobs = s.execute(text("""select j.id, j.row_version from platform.jobs j
                     where j.state in ('QUEUED', 'WAITING_APPROVAL', 'RETRYING') and exists (select 1 from audit.audit_events a
@@ -289,7 +287,7 @@ def block_account(sub: str, email: str | None, reason: str, tenant_id, actor: st
                                trace_id=trace_id, **by)
                 record(s, tid, actor, "account.blocked", "user", sub,
                        {"reason": reason, "here": tid == tenant_id, "conversations_closed": len(convs),
-                        "tokens_revoked": tokens, "runs_cancelled": len(jobs)}, trace_id)
+                        "runs_cancelled": len(jobs)}, trace_id)
                 if new and tid == tenant_id and ratelimit.take("ops", "mail:account_blocked", MAIL_PER_DAY, 86_400):
                     s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload, trace_id)
                         values (:t, 'account', :t, 'udcp.account.blocked', cast(:p as jsonb), :tr)"""),
