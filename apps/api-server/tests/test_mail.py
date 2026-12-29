@@ -12,7 +12,12 @@ def test_invitation_is_multipart_branded_and_escapes_user_values():
     text, html = msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()
     assert "편집자" in text and "#token=tok_123" in text and "7일" in text and "무시" in text
     assert "<script>" not in html and "&lt;script&gt;" in html and "a&amp;b&lt;i&gt;" in html
-    assert "<img" not in html and "http" not in html.replace(f"{mail.CONSOLE_URL}/invite#token=tok_123", "")
+    logos = [f"{mail.CONSOLE_URL}/brand/mail/nexus-lockup.png", f"{mail.CONSOLE_URL}/brand/mail/nexus-lockup-inverse.png"]
+    assert html.count("<img") == 2 and all(f'src="{u}"' in html for u in logos)  # only our static wordmarks, no tracking
+    rest = html.replace(f"{mail.CONSOLE_URL}/invite#token=tok_123", "")
+    for u in logos:
+        rest = rest.replace(u, "")
+    assert "http" not in rest and "prefers-color-scheme:dark" in html
 
 
 def test_a_trailing_console_link_becomes_the_button_and_others_stay_text(monkeypatch):

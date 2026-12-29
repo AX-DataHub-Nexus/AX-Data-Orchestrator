@@ -24,34 +24,47 @@ ROLE_KO = {"owner": "소유자", "admin": "관리자", "editor": "편집자", "v
 _FONT = "-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Malgun Gothic','Segoe UI',sans-serif"
 
 
+# Light is inline (every client); dark swaps colours and the logo where the client honours prefers-color-scheme
+# (Apple Mail, iOS, Outlook.com via [data-ogsc]); Gmail ignores it and may invert on its own.
+_DARK_CSS = (":root{color-scheme:light dark;supported-color-schemes:light dark}"
+             ".dk{display:none!important;max-height:0;overflow:hidden;mso-hide:all}"
+             "@media (prefers-color-scheme:dark){.bg{background:#101418!important}.card{background:#1b2028!important}"
+             ".ink{color:#f2f4f6!important}.body{color:#c5ccd3!important}.sub{color:#8b95a1!important}"
+             ".lnk{color:#7aa7ff!important}.lt{display:none!important}.dk{display:block!important;max-height:none!important}}"
+             "[data-ogsc] .lt{display:none!important}[data-ogsc] .dk{display:block!important;max-height:none!important}"
+             "[data-ogsc] .ink{color:#f2f4f6!important}[data-ogsc] .body{color:#c5ccd3!important}")
+
+
 def _html(title: str, text: str, link: str | None = None, link_label: str = "열기") -> str:
-    """The HTML part: every value escaped, inline styles and tables only (mail clients), no images or tracking.
-    Colours are the console tokens (index.css): ink #191f28, body #4e5968, sub #646e7b, primary #2a6de6, grey-100 #f2f4f6."""
-    paras = "".join(f'<p style="margin:0 0 14px;font-size:15px;line-height:1.7;color:#4e5968">{escape(p).replace(chr(10), "<br>")}</p>'
-                    for p in text.strip().split("\n\n") if p.strip())
+    """The HTML part: every value escaped, inline styles and tables (mail clients), no tracking. The only images are
+    the two static wordmarks served by the console (light and dark). Colours are the console tokens (index.css)."""
+    paras = "".join(f'<p class="body" style="margin:0 0 14px;font-size:15px;line-height:1.7;color:#4e5968">'
+                    f'{escape(p).replace(chr(10), "<br>")}</p>' for p in text.strip().split("\n\n") if p.strip())
     button = ""
     if link:
         href = escape(link, quote=True)
         button = (f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0 8px"><tr>'
                   f'<td style="border-radius:12px;background:#2a6de6"><a href="{href}" style="display:inline-block;padding:14px 24px;'
                   f'font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px">{escape(link_label)}</a></td>'
-                  f'</tr></table><p style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#646e7b;word-break:break-all">'
+                  f'</tr></table><p class="sub" style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#646e7b;word-break:break-all">'
                   f'버튼이 열리지 않으면 이 주소를 복사해 브라우저에 붙여 넣으세요.<br>'
-                  f'<span style="color:#1d5fd6">{href}</span></p>')
+                  f'<span class="lnk" style="color:#1d5fd6">{href}</span></p>')
     t = escape(title)
+    logo = escape(f"{CONSOLE_URL}/brand/mail/nexus-lockup", quote=True)
+    img = 'width="104" height="32" alt="Nexus" style="display:block;border:0;outline:none;width:104px;height:32px"'
     return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta name="color-scheme" content="light"><title>{t}</title></head>'
-            f'<body style="margin:0;padding:0;background:#f2f4f6;font-family:{_FONT};-webkit-text-size-adjust:100%">'
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f4f6"><tr>'
+            f'<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">'
+            f'<title>{t}</title><style>{_DARK_CSS}</style></head>'
+            f'<body class="bg" style="margin:0;padding:0;background:#f2f4f6;font-family:{_FONT};-webkit-text-size-adjust:100%">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="bg" style="background:#f2f4f6"><tr>'
             f'<td align="center" style="padding:40px 16px">'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px">'
-            f'<tr><td style="padding:0 4px 16px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;'
-            f'background:#2a6de6;margin-right:8px;vertical-align:middle"></span><span style="font-size:16px;font-weight:800;'
-            f'letter-spacing:-0.02em;color:#191f28;vertical-align:middle">Nexus</span></td></tr>'
-            f'<tr><td role="article" aria-label="{t}" style="background:#ffffff;border-radius:20px;padding:36px 32px">'
-            f'<h1 style="margin:0 0 18px;font-size:22px;line-height:1.4;font-weight:700;letter-spacing:-0.02em;color:#191f28">{t}</h1>'
+            f'<tr><td style="padding:0 4px 18px"><img class="lt" src="{logo}.png" {img}>'
+            f'<div class="dk" style="display:none;max-height:0;overflow:hidden;mso-hide:all"><img src="{logo}-inverse.png" {img}></div></td></tr>'
+            f'<tr><td role="article" aria-label="{t}" class="card" style="background:#ffffff;border-radius:20px;padding:36px 32px">'
+            f'<h1 class="ink" style="margin:0 0 18px;font-size:22px;line-height:1.4;font-weight:700;letter-spacing:-0.02em;color:#191f28">{t}</h1>'
             f'{paras}{button}</td></tr>'
-            f'<tr><td style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#8b95a1">이 메일은 Nexus 계정 알림으로 발송됐어요. '
+            f'<tr><td class="sub" style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#8b95a1">이 메일은 Nexus 계정 알림으로 발송됐어요. '
             f'회신하면 확인되지 않아요.</td></tr>'
             f'</table></td></tr></table></body></html>')
 
