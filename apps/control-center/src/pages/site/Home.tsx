@@ -3,7 +3,7 @@ import { Icon, type IconName } from '../../lib/icons'
 import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
 import { APIS, DATA, OPEN_DATA, PRODUCTS, TOTAL } from './data'
-import { CtaBand, Link, ServiceTile, SiteShell, type SiteProps } from './Shell'
+import { CtaBand, Link, ServiceTile, SiteShell, SnapRow, type SiteProps } from './Shell'
 import { AssistantSample, FlowCanvas } from './visuals'
 
 const i = (n: number) => ({ '--i': n }) as CSSProperties
@@ -26,7 +26,7 @@ export function Home(p: SiteProps) {
           <p data-reveal style={i(1)} className="mx-auto mt-6 max-w-[36rem] text-[17px] leading-[1.7] text-body md:text-[19px]">
             연결하고, 표 하나로 정리하고, 팀의 API로 내보내요. 어디서 받는지는 AI 에이전트가 찾아 드리고, 키는 암호화해 보관해요.
           </p>
-          <div data-reveal style={i(2)} className="mt-9 flex flex-wrap justify-center gap-3">
+          <div data-reveal style={i(2)} className="mx-auto mt-9 flex max-w-[320px] flex-col gap-2.5 md:max-w-none md:flex-row md:justify-center md:gap-3">
             <button id="hero-cta" className={btn('primary', 'lg')} onClick={p.onStart}>{cta}</button>
             <a href="#how" className={btn('grey', 'lg')}>어떻게 되는지 보기</a>
           </div>
@@ -38,15 +38,15 @@ export function Home(p: SiteProps) {
       </section>
 
       <section id="how" aria-labelledby="how-title" className="scroll-mt-16 border-t border-grey-100">
-        <div className="mx-auto grid max-w-[1200px] gap-14 px-6 py-24 md:grid-cols-[6fr_5fr] md:gap-20 md:py-32">
+        <div className="mx-auto grid max-w-[1200px] gap-14 px-6 py-16 md:grid-cols-[6fr_5fr] md:gap-20 md:py-32">
           <div>
             <h2 id="how-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[44px]">말 한마디에서<br />데이터셋까지</h2>
             <p data-reveal style={i(1)} className="mt-5 max-w-lg text-[17px] leading-[1.75] text-body">
               API 문서를 뒤지고 발급 절차를 알아보는 일은 에이전트가 맡아요. 사람은 무엇이 필요한지 말하고, 키를 받고, 결과를 고르면 돼요.
             </p>
-            <ol className="mt-12 grid">
+            <SnapRow as="ol" label="데이터셋까지 다섯 단계" className="mt-10 grid md:mt-12">
               {HOW.map(([t, d], n) => (
-                <li key={t} data-reveal style={i(n % 3)} className="grid grid-cols-[2.5rem_1fr] gap-x-4 border-t border-grey-200 py-6 last:border-b">
+                <li key={t} data-reveal style={i(n % 3)} className="route-step grid gap-x-5 max-md:content-start max-md:gap-y-3 md:grid-cols-[2.5rem_1fr] md:pb-9">
                   <span aria-hidden="true" className="grid size-10 place-items-center rounded-full bg-primary-weak text-[15px] font-bold text-primary-text tabular-nums">{n + 1}</span>
                   <div>
                     <h3 className="pt-1.5 text-[19px] font-bold tracking-[-0.02em] md:text-[20px]">{t}</h3>
@@ -54,7 +54,7 @@ export function Home(p: SiteProps) {
                   </div>
                 </li>
               ))}
-            </ol>
+            </SnapRow>
           </div>
           <div className="md:pt-24">
             <figure data-reveal style={i(1)} className="canvas-dots rounded-[var(--radius-card)] bg-grey-50 p-5 ring-1 ring-grey-100 md:sticky md:top-24 md:p-7">
@@ -66,21 +66,21 @@ export function Home(p: SiteProps) {
       </section>
 
       <section aria-labelledby="dir-title" className="bg-grey-50">
-        <div className="mx-auto max-w-[1200px] px-6 py-24 md:py-32">
-          <div className="grid gap-6 md:grid-cols-[6fr_5fr] md:items-end md:gap-20">
+        <div className="mx-auto max-w-[1200px] px-6 py-16 md:py-32">
+          <div className="grid gap-6 md:grid-cols-2 md:items-end md:gap-16">
             <h2 id="dir-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[44px]">어디서 받는지 몰라도,<br />공개 데이터 {OPEN_DATA.length}곳에서 찾아요</h2>
             <p data-reveal style={i(1)} className="max-w-md text-[17px] leading-[1.75] text-body">
               기관마다 키 발급 페이지, 승인에 걸리는 시간, 확인된 요청 예시를 정리해 두었어요. 키가 필요 없는 곳은 바로 연결돼요.
             </p>
           </div>
-          <div className="mt-14 grid gap-12 md:grid-cols-2 md:gap-16">
+          <div className="mt-12 grid gap-10 md:mt-14 md:grid-cols-2 md:gap-16">
             {([['국내', true], ['해외', false]] as const).map(([label, kr]) => (
               <div key={label} data-reveal style={i(kr ? 0 : 1)}>
                 <h3 className="text-[15px] font-semibold text-sub">{label}</h3>
-                <ul className="mt-3 border-b border-grey-200">
+                <ul className="mt-3 border-b border-grey-200 max-md:grid max-md:grid-cols-2 max-md:gap-x-5">
                   {OPEN_DATA.filter((s) => s.kr === kr).map((s) => (
-                    <li key={s.name} className="flex min-h-16 items-center gap-4 border-t border-grey-200 py-3">
-                      <span className="min-w-0 flex-1 leading-snug">
+                    <li key={s.name} className="flex min-h-16 items-center gap-4 border-t border-grey-200 py-3 max-md:flex-col max-md:items-start max-md:gap-1.5">
+                      <span className="min-w-0 leading-snug md:flex-1">
                         <span className="block text-[16px] font-semibold text-ink">{s.name}</span>
                         <span className="text-[14px] text-sub">{s.what}</span>
                       </span>
@@ -98,7 +98,7 @@ export function Home(p: SiteProps) {
         </div>
       </section>
 
-      <section aria-labelledby="conn-title" className="overflow-hidden py-24 md:py-32">
+      <section aria-labelledby="conn-title" className="overflow-hidden py-16 md:py-32">
         <div className="mx-auto flex max-w-[1200px] flex-col gap-6 px-6 md:flex-row md:items-end md:justify-between">
           <div>
             <h2 id="conn-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[44px]">회사 데이터도<br />연결 방식 그대로</h2>
@@ -125,11 +125,11 @@ export function Home(p: SiteProps) {
       </section>
 
       <section aria-labelledby="flow-title" className="border-t border-grey-100">
-        <div className="mx-auto max-w-[1200px] px-6 py-24 md:py-32">
+        <div className="mx-auto max-w-[1200px] px-6 py-16 md:py-32">
           <h2 id="flow-title" data-reveal className="max-w-2xl text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[44px]">모은 데이터는<br />표 하나로 정리해요</h2>
           <p data-reveal style={i(1)} className="mt-5 max-w-xl text-[17px] leading-[1.75] text-body">여러 곳의 데이터를 블록으로 잇고, 원하는 결과는 말로 적어요. 아래는 결제 데이터를 고객별로 정리하는 예시예요.</p>
           <div className="mt-12 md:mt-16"><FlowCanvas /></div>
-          <ol className="mt-12 grid gap-10 md:mt-16 md:grid-cols-3 md:gap-12">
+          <SnapRow label="서비스 세 가지" className="mt-10 grid md:mt-16 md:grid-cols-3 md:gap-12">
             {PRODUCTS.map((s, n) => (
               <li key={s.to} data-reveal style={i(n)} className="relative border-t-2 border-grey-200 pt-6">
                 <span className="step-rule -top-0.5" />
@@ -138,18 +138,20 @@ export function Home(p: SiteProps) {
                 <Link to={s.to} className={`${more} mt-4 text-[15px]`}>자세히 보기<Arrow /></Link>
               </li>
             ))}
-          </ol>
+          </SnapRow>
         </div>
       </section>
 
       <section aria-labelledby="trust-title" className="bg-grey-50">
-        <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-24 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
+        <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-16 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
           <div><div className="md:sticky md:top-28">
             <h2 id="trust-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">키를 맡기는 일이라<br />처음부터 이렇게 만들었어요</h2>
-            <Link to="/security" className={`${more} mt-6`}>보안 자세히 보기<Arrow /></Link>
-            <Link to="/status" className={`${more} mt-3 flex w-fit`}>지금 서비스 상태 보기<Arrow /></Link>
+            <div className="mt-6 grid justify-items-start gap-1">
+              <Link to="/security" className={`${more} py-2.5`}>보안 자세히 보기<Arrow /></Link>
+              <Link to="/status" className={`${more} py-2.5`}>지금 서비스 상태 보기<Arrow /></Link>
+            </div>
           </div></div>
-          <dl className="grid gap-x-10 sm:grid-cols-2">
+          <SnapRow as="dl" label="키를 지키는 방법" className="grid gap-x-10 md:grid-cols-2">
             {TRUST.map(([ic, t, d], n) => (
               <div key={t} data-reveal style={i(n % 2)} className="border-t border-grey-200 py-7">
                 <dt className="flex items-center gap-3 text-[18px] font-bold tracking-[-0.02em] text-ink">
@@ -158,11 +160,11 @@ export function Home(p: SiteProps) {
                 <dd className="mt-3 text-[15px] leading-[1.75] text-body">{d}</dd>
               </div>
             ))}
-          </dl>
+          </SnapRow>
         </div>
       </section>
 
-      <section aria-labelledby="price-title" className="mx-auto max-w-[1200px] px-6 py-24 md:py-32">
+      <section aria-labelledby="price-title" className="mx-auto max-w-[1200px] px-6 py-16 md:py-32">
         <div className="grid gap-12 md:grid-cols-[5fr_7fr] md:gap-16">
           <div>
             <h2 id="price-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">베타 기간에는<br />무료예요</h2>
@@ -180,7 +182,7 @@ export function Home(p: SiteProps) {
       </section>
 
       <section aria-labelledby="faq-title" className="border-t border-grey-100">
-        <div className="mx-auto max-w-[880px] px-6 py-24 md:py-28">
+        <div className="mx-auto max-w-[880px] px-6 py-16 md:py-28">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <h2 id="faq-title" data-reveal className="text-[28px] font-bold tracking-[-0.03em] md:text-[36px]">자주 묻는 질문</h2>
             <Link to="/faq" className={more}>질문 모두 보기<Arrow /></Link>

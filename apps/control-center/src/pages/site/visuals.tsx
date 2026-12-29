@@ -4,12 +4,14 @@ import { Chip } from '../../lib/ui'
 
 const lift = 'shadow-[0_1px_2px_rgb(0_23_51/0.05),0_6px_16px_rgb(0_23_51/0.06)]'
 
+const at = (i: number) => ({ '--i': i }) as CSSProperties
+
 // The assistant flow (docs/architecture/12) in one picture: need -> source -> key -> dataset -> suggestion. Sample content.
 export function AssistantSample() {
   return (
     <div aria-hidden="true" className="grid gap-3">
-      <p className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-3 text-[15px] font-medium text-white">서울 날씨를 매일 받아 보고 싶어요</p>
-      <div className={`max-w-[94%] rounded-2xl rounded-bl-md bg-white p-4 ${lift}`}>
+      <p style={at(1)} className="rv ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-3 text-[15px] font-medium text-white">서울 날씨를 매일 받아 보고 싶어요</p>
+      <div style={at(5)} className={`rv max-w-[94%] rounded-2xl rounded-bl-md bg-white p-4 ${lift}`}>
         <p className="flex items-center gap-2 text-[14px] font-semibold text-ink"><Icon name="spark" className="size-4 text-primary" />여기서 받을 수 있어요</p>
         <div className="mt-3 flex items-center gap-3 rounded-xl bg-grey-50 px-3 py-2.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-white text-primary ring-1 ring-grey-200"><Icon name="db" className="size-[18px]" /></span>
@@ -17,14 +19,14 @@ export function AssistantSample() {
         </div>
         <p className="mt-3 text-[14px] leading-relaxed text-body">회원 가입 후 휴대전화 인증을 하면 키가 나와요. 받은 키만 붙여 넣어 주세요.</p>
       </div>
-      <div className={`flex items-center gap-3 rounded-2xl bg-white p-3.5 ${lift}`}>
+      <div style={at(10)} className={`rv flex items-center gap-3 rounded-2xl bg-white p-3.5 ${lift}`}>
         <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-primary-weak text-primary"><Icon name="key" className="size-[18px]" /></span>
         <span className="min-w-0 flex-1 leading-tight"><span className="block text-[14px] font-semibold text-ink">인증키</span><span className="font-mono text-[13px] text-sub">••••••••••••</span></span>
-        <Chip tone="blue">암호화해 보관</Chip>
+        <span className="rv" style={at(13)}><Chip tone="blue">암호화해 보관</Chip></span>
       </div>
-      <div className={`rounded-2xl bg-white p-4 ${lift}`}>
+      <div style={at(16)} className={`rv rounded-2xl bg-white p-4 ${lift}`}>
         <p className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Icon name="table" className="size-4 text-primary" />서울 초단기실황<span className="ml-auto text-[13px] font-medium text-sub">버전 3</span></p>
-        <p className="mt-3 flex gap-2 rounded-xl bg-primary-weak px-3 py-2.5 text-[14px] leading-relaxed text-ink">
+        <p style={at(19)} className="rv mt-3 flex gap-2 rounded-xl bg-primary-weak px-3 py-2.5 text-[14px] leading-relaxed text-ink">
           <Icon name="spark" className="mt-0.5 size-4 shrink-0 text-primary" />‘baseDate’는 날짜 열이에요. 기간별 집계나 변경분 적재 기준으로 쓸 수 있어요.
         </p>
       </div>
@@ -41,9 +43,10 @@ export function PipelineSample() {
     ['download', '결과 표', '미리보기 · CSV로 받기'],
   ]
   return (
-    <ol aria-hidden="true" className="relative grid gap-3 before:absolute before:bottom-7 before:left-[27px] before:top-7 before:w-0.5 before:bg-grey-200">
+    <ol aria-hidden="true" className="grid gap-4">
       {steps.map(([i, t, d], n) => (
-        <li key={t} className={`relative flex items-center gap-4 rounded-2xl bg-white p-3 ${lift}`}>
+        <li key={t} style={at(n * 3 + 1)} className={`rv relative flex items-center gap-4 rounded-2xl bg-white p-3 ${lift}`}>
+          {n > 0 && <span className="absolute -top-4 left-8 h-4 w-0.5 bg-grey-300"><span className="join-dot" style={at(n)} /></span>}
           <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${n === 2 ? 'bg-primary text-white' : 'bg-primary-weak text-primary'}`}><Icon name={i} className="size-5" /></span>
           <span className="flex-1 leading-tight"><span className="block text-[15px] font-semibold text-ink">{t}</span><span className="text-[13px] text-sub">{d}</span></span>
         </li>
@@ -130,16 +133,15 @@ export function FlowCanvas() {
 function MobileFlow({ src }: { src: readonly (readonly [string, string, number, boolean])[] }) {
   const box = 'rounded-2xl bg-white p-4 shadow-[0_2px_8px_rgba(0,23,51,0.06)]'
   // Same staging as the desktop canvas: blocks rise in turn (.rv), then a dot keeps running down each connector.
-  const at = (i: number) => ({ '--i': i }) as CSSProperties
   const join = (i: number) => <div className="rv relative mx-auto h-6 w-0.5 bg-grey-400" style={at(i)}><span className="join-dot" style={at((i - 3) / 2)} /></div>
   return (
     <div className="grid p-4 pb-16 md:hidden" aria-hidden="true">
-      <div className="grid gap-2">
+      <div className="grid grid-cols-3 gap-2">
         {src.map(([l, n, , live], i) => (
-          <div key={n} className={`rv ${box} flex items-center gap-3`} style={at(i)}>
+          <div key={n} className={`rv ${box} grid justify-items-center gap-1.5 !px-1 text-center`} style={at(i)}>
             <span className="grid size-9 place-items-center rounded-[10px] bg-grey-100 text-[13px] font-bold text-body">{l}</span>
-            <b className="text-[15px]">{n}</b>
-            <span className={`ml-auto text-[13px] font-semibold ${live ? 'text-ok' : 'text-sub'}`}>{live ? '연결됨' : '곧 열려요'}</span>
+            <b className="text-[14px]">{n}</b>
+            <span className={`text-[13px] font-semibold ${live ? 'text-ok' : 'text-sub'}`}>{live ? '연결됨' : '곧 열려요'}</span>
           </div>
         ))}
       </div>

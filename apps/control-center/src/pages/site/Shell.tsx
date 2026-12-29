@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Children, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { BrandMark } from '../../lib/brandmark'
 import { Icon, Wordmark, type IconName } from '../../lib/icons'
+import { reducedMotion, setMotion, useDeviceReduces, useReducedMotion } from '../../lib/motion'
 import { navigate } from '../../lib/nav'
 import { btn, Chip, skip } from '../../lib/ui'
 import { LINKS, PRODUCTS, type Service } from './data'
@@ -26,7 +27,10 @@ export function SiteShell({ title, children, ...nav }: SiteProps & { title?: str
     const root = document.documentElement
     root.classList.add('reveal-ready')
     const io = new IntersectionObserver((entries) => entries.forEach((e) => {
-      if (e.isIntersecting) { e.target.setAttribute('data-in', ''); io.unobserve(e.target) }
+      if (!e.isIntersecting) return
+      // cards further along a swipe row are off to the side: they arrive with the first one, so the next card shows its edge
+      const row = e.target.closest('.snap-row')
+      for (const el of row ? row.querySelectorAll('[data-reveal]') : [e.target]) { el.setAttribute('data-in', ''); io.unobserve(el) }
     }), { threshold: 0.15, rootMargin: '0px 0px -8% 0px' })
     document.querySelectorAll('[data-reveal]').forEach((el) => io.observe(el))
     return () => { io.disconnect(); root.classList.remove('reveal-ready') }
@@ -38,6 +42,48 @@ export function SiteShell({ title, children, ...nav }: SiteProps & { title?: str
       <Header {...nav} cta={cta} />
       <main id="main" tabIndex={-1} className="outline-none">{children}</main>
       <Footer {...nav} cta={cta} />
+      <MotionSwitch />
+    </div>
+  )
+}
+
+/** Only for devices that ask for less motion: says why the page is still, and lets the visitor turn motion on here. */
+function MotionSwitch() {
+  const device = useDeviceReduces()
+  const on = !useReducedMotion()
+  if (!device) return null
+  return (
+    <button type="button" aria-pressed={on} onClick={() => setMotion(!on)} title="기기 설정에 따라 움직임을 줄였어요. 이 브라우저에서만 바꿀 수 있어요."
+      className="fixed bottom-[calc(16px+env(safe-area-inset-bottom))] left-4 z-20 inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-[14px] font-semibold text-ink shadow-[0_2px_4px_rgb(0_23_51/0.06),0_8px_24px_rgb(0_23_51/0.14)] ring-1 ring-grey-200">
+      <Icon name={on ? 'pause' : 'play'} className="size-4 text-primary" />{on ? '움직임 끄기' : '움직임 켜기'}
+    </button>
+  )
+}
+
+/** A list that stays a grid from md up and becomes a swipe row on phones, with its place in the row and 44px step buttons. */
+export function SnapRow({ as: List = 'ul', label, className, children }: { as?: 'ul' | 'ol' | 'dl'; label: string; className: string; children: ReactNode }) {
+  const list = useRef<HTMLElement>(null)
+  const [at, setAt] = useState(0)
+  const count = Children.count(children)
+  const items = () => [...list.current!.children] as HTMLElement[]
+  const start = (el: HTMLElement) => el.offsetLeft - items()[0].offsetLeft
+  const track = () => {
+    const { scrollLeft, scrollWidth, clientWidth } = list.current!
+    const near = items().map((el) => Math.abs(start(el) - scrollLeft))
+    setAt(scrollLeft >= scrollWidth - clientWidth - 2 && scrollLeft > 0 ? count - 1 : near.indexOf(Math.min(...near)))
+  }
+  const go = (n: number) => list.current!.scrollTo({ left: start(items()[n]), behavior: reducedMotion() ? 'auto' : 'smooth' })
+  const step = 'grid size-11 place-items-center rounded-full bg-white text-ink ring-1 ring-grey-200 disabled:text-grey-300'
+  return (
+    <div role="group" aria-label={label} className="min-w-0">
+      <List ref={list as never} onScroll={track} className={`snap-row ${className}`}>{children}</List>
+      <div className="mt-6 flex items-center justify-between md:hidden">
+        <p className="text-[14px] text-sub tabular-nums"><b className="font-semibold text-ink">{at + 1}</b> / {count}<span className="ml-2.5">옆으로 넘겨 보세요</span></p>
+        <div className="flex gap-2">
+          <button type="button" aria-label={`${label}: 이전`} disabled={at === 0} className={step} onClick={() => go(at - 1)}><Icon name="arrow" className="size-5 rotate-180" /></button>
+          <button type="button" aria-label={`${label}: 다음`} disabled={at === count - 1} className={step} onClick={() => go(at + 1)}><Icon name="arrow" className="size-5" /></button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -141,8 +187,8 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
   const col = 'text-[15px] text-body transition-colors hover:text-ink'
   return (
     <footer className="border-t border-grey-100 bg-grey-50">
-      <div className="mx-auto grid max-w-[1200px] gap-12 px-6 pb-12 pt-16 md:grid-cols-[1.6fr_1fr_1fr_1fr] md:gap-8">
-        <div>
+      <div className="mx-auto grid max-w-[1200px] grid-cols-2 gap-x-6 gap-y-10 px-6 pb-12 pt-14 md:grid-cols-[1.6fr_1fr_1fr_1fr] md:gap-8 md:pt-16">
+        <div className="max-md:col-span-2">
           <Link to="/" className="inline-block"><Wordmark className="h-8 w-auto" /></Link>
           <p className="mt-4 max-w-[17rem] text-[15px] leading-[1.7] text-sub">원하는 데이터를 말하면 어디서 받는지 찾아 연결하고, 믿을 수 있는 데이터셋으로 만들어요.</p>
         </div>
@@ -216,36 +262,36 @@ export function PageHero({ title, lead, live = true, visual, onStart, signedIn }
 }
 
 /** Facts as an editorial split: the claim stays pinned on the left while the ruled list of proofs scrolls past. */
-export function Features({ title, lead, items, grey = false }: { title: ReactNode; lead?: string; items: [IconName, string, ReactNode][]; grey?: boolean }) {
+export function Features({ title, label, lead, items, grey = false }: { title: ReactNode; label: string; lead?: string; items: [IconName, string, ReactNode][]; grey?: boolean }) {
   return (
     <section className={grey ? 'bg-grey-50' : undefined}>
-      <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-24 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
+      <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-16 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
         <div><div className="md:sticky md:top-28">
           <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">{title}</h2>
           {lead && <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body">{lead}</p>}
         </div></div>
-        <dl className="border-b border-grey-200">
+        <SnapRow as="dl" label={label} className="md:block md:border-b md:border-grey-200">
           {items.map(([i, t, d], n) => (
-            <div key={t} data-reveal style={{ '--i': n % 3 } as CSSProperties} className="grid grid-cols-[auto_1fr] gap-x-5 border-t border-grey-200 py-8 md:gap-x-7 md:py-10">
+            <div key={t} data-reveal style={{ '--i': n % 3 } as CSSProperties} className="grid gap-x-5 border-t border-grey-200 pt-6 max-md:content-start md:grid-cols-[auto_1fr] md:gap-x-7 md:py-10">
               <span className={`grid size-11 place-items-center rounded-xl text-primary ${grey ? 'bg-white ring-1 ring-grey-200' : 'bg-primary-weak'}`}><Icon name={i} className="size-[22px]" /></span>
-              <div>
+              <div className="max-md:mt-3">
                 <dt className="pt-2 text-[19px] font-bold tracking-[-0.02em] md:text-[21px]">{t}</dt>
                 <dd className="mt-2.5 max-w-[34rem] text-[16px] leading-[1.75] text-body">{d}</dd>
               </div>
             </div>
           ))}
-        </dl>
+        </SnapRow>
       </div>
     </section>
   )
 }
 
 /** Three ordered beats with the rule that fills as each arrives. */
-export function Steps({ title, items }: { title: ReactNode; items: string[][] }) {
+export function Steps({ title, items }: { title: string; items: string[][] }) {
   return (
-    <section className="mx-auto max-w-[1200px] px-6 py-24 md:py-32">
+    <section className="mx-auto max-w-[1200px] px-6 py-16 md:py-32">
       <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[42px]">{title}</h2>
-      <ol className="mt-14 grid gap-10 md:mt-16 md:grid-cols-3 md:gap-12">
+      <SnapRow as="ol" label={title} className="mt-10 grid md:mt-16 md:grid-cols-3 md:gap-12">
         {items.map(([t, d], i) => (
           <li key={t} data-reveal style={{ '--i': i } as CSSProperties} className="relative border-t-2 border-grey-200 pt-6">
             <span className="step-rule -top-0.5" />
@@ -253,25 +299,26 @@ export function Steps({ title, items }: { title: ReactNode; items: string[][] })
             <p className="mt-3 text-[16px] leading-[1.75] text-body">{d}</p>
           </li>
         ))}
-      </ol>
+      </SnapRow>
     </section>
   )
 }
 
-export function ServiceTile({ s: [name, how, icon, beta] }: { s: Service }) {
+/** wrap: in a grid, where a long name takes two lines instead of being cut; else one line in the marquee. */
+export function ServiceTile({ s: [name, how, icon, beta], wrap = false }: { s: Service; wrap?: boolean }) {
   return (
-    <li className="flex h-16 shrink-0 items-center gap-3 rounded-2xl bg-white pl-3 pr-5 ring-1 ring-grey-200">
+    <li className={`flex shrink-0 items-center gap-3 rounded-2xl bg-white ring-1 ring-grey-200 ${wrap ? 'min-h-16 px-3 py-2.5 max-md:gap-2.5' : 'h-16 pl-3 pr-5'}`}>
       {icon === 'code'
         ? <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-weak text-primary"><Icon name={icon} className="size-5" /></span>
         : <BrandMark name={name} />}
-      <span className="min-w-0 leading-tight"><span className="flex items-center gap-2 text-[15px] font-semibold text-ink"><span className="truncate">{name}</span>{beta && <Chip>베타</Chip>}</span><span className="text-[13px] text-sub">{how}</span></span>
+      <span className="min-w-0 leading-tight"><span className={`flex items-center gap-2 font-semibold text-ink ${wrap ? 'flex-wrap text-[14px] md:text-[15px]' : 'text-[15px]'}`}><span className={wrap ? 'break-words' : 'truncate'}>{name}</span>{beta && <Chip>베타</Chip>}</span><span className="text-[13px] text-sub">{how}</span></span>
     </li>
   )
 }
 
 export function CtaBand({ onStart, signedIn, title = '지금 워크스페이스를 만들어 보세요' }: { onStart: () => void; signedIn: boolean; title?: string }) {
   return (
-    <section className="mx-auto max-w-[1200px] px-5 pb-24 md:px-6 md:pb-32">
+    <section className="mx-auto max-w-[1200px] px-5 pb-20 md:px-6 md:pb-32 [.bg-grey-50+&]:pt-16 md:[.bg-grey-50+&]:pt-24">
       <div data-reveal className="brand-panel relative overflow-hidden rounded-[32px] px-6 py-16 text-center md:py-20">
         <h2 className="relative mx-auto max-w-2xl text-[30px] font-bold leading-tight tracking-[-0.03em] text-white text-balance md:text-[42px]">{title}</h2>
         <p className="relative mt-4 text-[17px] text-white">팀원은 메일로 초대하면 돼요.</p>

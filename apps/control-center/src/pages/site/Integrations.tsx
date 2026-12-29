@@ -23,12 +23,12 @@ export function Integrations(p: SiteProps) {
         </div>
       </section>
 
-      <div className="mx-auto grid max-w-[1200px] gap-16 px-6 py-20 md:py-24">
+      <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-16 md:gap-16 md:py-24">
         {GROUPS.map(([g, list]) => (
-          <section key={g} id={g} data-reveal className="scroll-mt-24">
+          <section key={g} id={g} data-reveal className="min-w-0 scroll-mt-24">
             <h2 className="flex items-baseline gap-3 text-[22px] font-bold md:text-[26px]">{g}<span className="text-[16px] font-semibold text-sub tabular-nums">{list.length}</span></h2>
-            <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {list.map((s) => <ServiceTile key={s[0]} s={s} />)}
+            <ul className="mt-6 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+              {list.map((s) => <ServiceTile key={s[0]} s={s} wrap />)}
             </ul>
           </section>
         ))}

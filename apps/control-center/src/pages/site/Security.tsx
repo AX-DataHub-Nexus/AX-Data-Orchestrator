@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { Icon } from '../../lib/icons'
 import { Chip } from '../../lib/ui'
 import { CtaBand, Features, PageHero, SiteShell, type SiteProps } from './Shell'
@@ -8,7 +9,7 @@ export function Security(p: SiteProps) {
     <SiteShell {...p} title="보안">
       <PageHero {...p} title={<>키를 맡기는 일이라<br />처음부터 이렇게 만들었어요</>} visual={<VaultSample />}
         lead="연결에 쓰는 키는 회사의 열쇠와 같아요. Nexus는 키를 보관하고, 쓰고, 기록하는 모든 단계를 처음부터 따로 설계했어요." />
-      <Features title={<>키와 워크스페이스를<br />지키는 방법</>} items={[
+      <Features label="키와 워크스페이스를 지키는 방법" title={<>키와 워크스페이스를<br />지키는 방법</>} items={[
         ['lock', '키는 암호화해서 보관해요', '키마다 별도 암호화 키로 잠그고(AES-256-GCM), 그 암호화 키는 데이터베이스와 따로 둬요. 저장한 키는 다시 보여 주지 않아요.'],
         ['key', '연결 대상이 바뀌면 키를 폐기해요', '주소, 보안 설정, 인증서를 바꾸면 저장된 키를 지우고 다시 입력받아요.'],
         ['shield', '워크스페이스끼리 섞이지 않아요', '데이터베이스가 워크스페이스마다 행 단위로 막아요. 워크스페이스 정보 없이 실행된 조회는 실패해요.'],
@@ -22,18 +23,19 @@ export function Security(p: SiteProps) {
 }
 
 function VaultSample() {
+  const at = (i: number) => ({ '--i': i }) as CSSProperties
   const log: [string, string][] = [['키를 바꿨어요', '방금'], ['서비스를 연결했어요', '12분 전'], ['팀원을 초대했어요', '1시간 전']]
   return (
     <div aria-hidden="true" className="grid gap-3">
-      <div className="flex items-center gap-4 rounded-2xl bg-white p-4 shadow-[0_1px_2px_rgb(0_23_51/0.05),0_6px_16px_rgb(0_23_51/0.06)]">
+      <div style={at(1)} className="rv flex items-center gap-4 rounded-2xl bg-white p-4 shadow-[0_1px_2px_rgb(0_23_51/0.05),0_6px_16px_rgb(0_23_51/0.06)]">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-weak text-primary"><Icon name="key" className="size-5" /></span>
         <span className="flex-1 leading-tight"><span className="block text-[15px] font-semibold text-ink">Stripe 결제 키</span><span className="font-mono text-[13px] text-sub">••••••••4f2a</span></span>
-        <Chip tone="ok">암호화됨</Chip>
+        <span className="rv" style={at(6)}><Chip tone="ok">암호화됨</Chip></span>
       </div>
-      <div className="rounded-2xl bg-white p-4 shadow-[0_1px_2px_rgb(0_23_51/0.05),0_6px_16px_rgb(0_23_51/0.06)]">
+      <div style={at(3)} className="rv rounded-2xl bg-white p-4 shadow-[0_1px_2px_rgb(0_23_51/0.05),0_6px_16px_rgb(0_23_51/0.06)]">
         <p className="flex items-center gap-2 text-[14px] font-semibold text-ink"><Icon name="log" className="size-4 text-primary" />활동 기록</p>
         <ul className="mt-3 divide-y divide-grey-100 text-[14px]">
-          {log.map(([t, w]) => <li key={t} className="flex items-center justify-between py-2.5"><span className="text-body">{t}</span><span className="text-[13px] text-sub">{w}</span></li>)}
+          {log.map(([t, w], k) => <li key={t} style={at(12 - k * 2)} className="rv flex items-center justify-between py-2.5"><span className="text-body">{t}</span><span className="text-[13px] text-sub">{w}</span></li>)}
         </ul>
       </div>
     </div>
