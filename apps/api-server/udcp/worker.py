@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from . import alerts, billing, datasets, metrics, notify, ratelimit, storage, tracing, vault
 from .audit import record
+from .config import SWEEP_EVERY
 from .errors import CATALOG, UdcpError
 from .provisioning import system_engine
 from .redact import install as install_redaction
@@ -35,8 +36,6 @@ from .state_machine import transition
 
 log = logging.getLogger("udcp.worker")
 LEASE, HEARTBEAT, IDLE, MIN_WAIT = 60, 20, 1.0, 5.0
-# Housekeeping period, and the longest the sweeper sleeps. Production on Neon: 3600, so the DB can suspend (ADR-0016 §2).
-SWEEP_EVERY = int(os.environ.get("UDCP_SWEEP_EVERY", "30"))
 # Set after every app-engine commit (start_inprocess) and every sweep: a slot waiting on it claims a new job at once.
 wake = threading.Event()
 # shortcut: one per-attempt run limit for every kind; give HANDLERS their own limits when a kind needs longer
@@ -325,20 +324,36 @@ def prune_tables() -> int:
     return n
 
 
-PAUSE_AFTER = 3  # consecutive failed scheduled ingests before the schedule turns itself off
+PAUSE_AFTER = 3  # consecutive ingests that failed for a cause only a person can fix, before the schedule turns itself off
+
+
+def _passes(code: str) -> bool:
+    """A failure that ends without anyone's help (a source that is down, a limit that reopens): not a reason to pause."""
+    return code.startswith("RATE.") or CATALOG.get(code, CATALOG["INTERNAL.UNEXPECTED"])["retryable"]
 
 
 def _sync_one(s, r) -> None:
     # A schedule that cannot succeed stops instead of failing every slot: the connection has no usable key, or the
-    # last PAUSE_AFTER runs all failed (each failure already mailed the managers, notify._job_mail).
+    # last PAUSE_AFTER runs all failed and none of them would pass by itself. notify._paused_mail tells the managers.
     unusable = s.execute(text("select state in ('NOT_CONFIGURED', 'DISABLED') from platform.datasets d "
                               "join platform.connections c on c.id = d.connection_id where d.id = :d"), {"d": r.id}).scalar()
-    last = s.execute(text("""select state from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
-        order by created_at desc limit :n"""), {"d": str(r.id), "n": PAUSE_AFTER}).scalars().all()
-    if unusable or (len(last) == PAUSE_AFTER and all(x == "FAILED" for x in last)):
+    last = s.execute(text("""select state, coalesce(result->>'error_code', 'INTERNAL.UNEXPECTED') as code, created_at
+        from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
+        order by created_at desc limit :n"""), {"d": str(r.id), "n": PAUSE_AFTER}).all()
+    stuck = len(last) == PAUSE_AFTER and all(x.state == "FAILED" and not _passes(x.code) for x in last)
+    # switched on again after a pause: failures from before that pause do not count twice
+    if stuck and not unusable and s.execute(text("""select 1 from audit.audit_events where tenant_id = :t and target_id = :d
+            and action = 'dataset.schedule_paused' and occurred_at > :since limit 1"""),
+                                            {"t": r.tenant_id, "d": str(r.id), "since": last[-1].created_at}).first():
+        stuck = False
+    if unusable or stuck:
+        code = "VAL.SECRET_REQUIRED" if unusable else last[0].code
         s.execute(text("update platform.datasets set sync_every_hours = null, next_sync_at = null where id = :d"), {"d": r.id})
         record(s, r.tenant_id, "system:scheduler", "dataset.schedule_paused", "dataset", str(r.id),
-               {"reason": "connection_unusable" if unusable else "repeated_failures"})
+               {"reason": "connection_unusable" if unusable else "repeated_failures", "error_code": code})
+        s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+            values (:t, 'dataset', :d, 'udcp.dataset.schedule_paused', cast(:p as jsonb))"""),
+                  {"t": r.tenant_id, "d": r.id, "p": json.dumps({"event": "dataset.schedule_paused", "error_code": code})})
         return
     datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
     # From now, not from the missed slot: a worker that was down queues one refresh, not a backlog.
@@ -400,12 +415,18 @@ def next_wait() -> float:
 def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Callable[[], None], Callable[[], None]]:
     """The sweeper and one job slot, shared by main() and start_inprocess(). `idle` is how a slot waits when the
     queue is empty."""
+    # Set when a job ends (its retry, mail and webhook are due sooner than the sweeper planned) and when a slot stops.
+    # Never by a mere commit: an idle Neon database stays asleep.
+    ended = threading.Event()
+
     def sweeper() -> None:  # own thread: a long job must not hold back lease recovery or key expiry
         while True:
             sweep()
             metrics.beat["t"] = time.time()
             wake.set()  # promote may have queued retries
-            if stopping.wait(next_wait()):
+            ended.wait(next_wait())
+            ended.clear()  # before the check: a slot sets it after `stopping`
+            if stopping.is_set():
                 return
 
     def slot() -> None:
@@ -416,11 +437,15 @@ def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Calla
                 if job is None:
                     idle()
                     continue
-                with tracing.job_span(f"job {job.kind}", job.trace_id):
-                    log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+                try:
+                    with tracing.job_span(f"job {job.kind}", job.trace_id):
+                        log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+                finally:
+                    ended.set()
             except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
                 log.exception("worker loop error")
                 stopping.wait(5)
+        ended.set()  # stop the sweeper too
     return sweeper, slot
 
 

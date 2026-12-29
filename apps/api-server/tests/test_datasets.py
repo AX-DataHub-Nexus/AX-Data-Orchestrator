@@ -329,6 +329,78 @@ def test_a_schedule_that_keeps_failing_pauses_itself(ws, base):
     assert "dataset.schedule_paused" in actions
 
 
+def scheduled(ws, base, key=GOOD):
+    """A dataset on a schedule, and run(): one real run of it, last attempt, through the real worker."""
+    u, tid = ws()
+    d = client.post("/api/v1/datasets", headers=h(u, tid),
+                    json={"connection_id": connection(u, tid, base, key), "name": "o", "path": "/orders"}).json()
+    client.put(f"/api/v1/datasets/{d['id']}/schedule", headers=h(u, tid), json={"every_hours": 6})
+    first = [d["job_id"]]
+
+    def run() -> dict:
+        jid = first.pop() if first else client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()["job_id"]
+        with system_engine().begin() as s:
+            s.execute(text("update platform.jobs set max_attempts = 1 where id = :j"), {"j": jid})
+        return drain(jid)
+
+    def slot() -> int | None:  # the next slot falls due -> the schedule afterwards
+        with system_engine().begin() as s:
+            s.execute(text("update platform.datasets set next_sync_at = now() - interval '1 minute' "
+                           "where id = :d and sync_every_hours is not null"), {"d": d["id"]})
+        worker.sync_datasets()
+        return client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()["sync_every_hours"]
+    return u, tid, d["id"], run, slot
+
+
+def mails(addr: str, word: str) -> list[str]:
+    import httpx
+
+    from test_notify import MAILPIT, drain as relay, inbox
+    relay()
+    return [httpx.get(f"{MAILPIT}/api/v1/message/{m['ID']}").json()["Text"] for m in inbox(addr) if word in m["Subject"]]
+
+
+def test_a_wrong_key_pauses_the_schedule_with_one_mail(ws, base, monkeypatch):
+    from udcp import notify
+    monkeypatch.setattr(notify, "OPTIONAL_MAIL_PER_DAY", 0)  # essential: not held back by the optional cap
+    u, tid, did, run, slot = scheduled(ws, base, key="wrong-key")
+    client.put("/api/v1/me/notifications", headers=h(u, tid), json={"job_failures": False})  # nor by the opt-out
+    for _ in range(worker.PAUSE_AFTER):
+        assert run()["result"] == {"error_code": "AUTH.INVALID_CREDENTIALS"}
+    assert slot() is None
+    slot()  # nothing left to pause
+    got = mails(u.email, "자동 새로고침")
+    assert len(got) == 1 and "/sources" in got[0] and "새 키" in got[0] and "다시 켜" in got[0]
+    assert mails(u.email, "가져오기가 실패") == []
+
+    # switched on again: the old failures do not count, it gets its tries back
+    client.put(f"/api/v1/datasets/{did}/schedule", headers=h(u, tid), json={"every_hours": 6})
+    assert slot() == 6
+
+
+def test_a_source_that_is_down_keeps_its_schedule(ws, base, monkeypatch):
+    import socket
+    with socket.socket() as c:
+        c.bind(("127.0.0.1", 0))
+        dead = f"127.0.0.1:{c.getsockname()[1]}"
+    monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", f"{base.split('//')[1]},{dead}")
+    u, tid, did, run, slot = scheduled(ws, f"http://{dead}")
+    for _ in range(worker.PAUSE_AFTER):
+        assert run() == {"state": "FAILED", "result": {"error_code": "NET.CONNECT_REFUSED"}}
+    assert slot() == 6
+    assert mails(u.email, "자동 새로고침") == []
+
+
+def test_the_monthly_free_limit_keeps_the_schedule(ws, base, monkeypatch):
+    def full(_):  # MOCK: the guard's refusal; test_freetier covers the guard itself
+        raise UdcpError("RATE.FREE_TIER_REACHED")
+    monkeypatch.setattr(worker, "HANDLERS", {"dataset.ingest": full})
+    u, tid, did, run, slot = scheduled(ws, base)
+    for _ in range(worker.PAUSE_AFTER):
+        assert run()["result"] == {"error_code": "RATE.FREE_TIER_REACHED"}
+    assert slot() == 6
+
+
 def test_a_connection_with_datasets_cannot_be_deleted(ws, base):
     u, tid = ws()
     cid = connection(u, tid, base)

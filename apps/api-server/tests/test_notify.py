@@ -53,7 +53,7 @@ def test_failed_import_mails_managers_once_and_old_events_stay_quiet(tenant, mon
     got = inbox(owner)
     assert len(got) == 1 and "데이터 가져오기가 실패했어요" in got[0]["Subject"]
     body = httpx.get(f"{MAILPIT}/api/v1/message/{got[0]['ID']}").json()["Text"]
-    assert "db.internal" not in body and "svc" not in body and "/app/w/zz_test_" in body and "/data" in body
+    assert "db.internal" not in body and "svc" not in body and "/app/w/zz_test_" in body and "/sources" in body
     assert inbox(viewer) == []  # owners and admins only
 
     with system_engine().begin() as s:  # history from before the relay ran: marked published, never mailed
@@ -65,6 +65,41 @@ def test_failed_import_mails_managers_once_and_old_events_stay_quiet(tenant, mon
     with system_engine().begin() as s:
         assert s.execute(text("select count(*) from platform.outbox where tenant_id = :t and published_at is null"), {"t": tenant}).scalar() == 0
     assert len(inbox(owner)) == 1
+
+
+def test_the_mail_window_is_longer_than_the_sweep_interval(tenant, monkeypatch):
+    """Production sweeps hourly: an event from just after a sweep, or one whose mail failed, is older than an hour."""
+    monkeypatch.setattr(notify, "SWEEP_EVERY", 3600, raising=False)
+    owner = f"zz-late-{uuid.uuid4().hex[:8]}@example.com"
+    inbox(owner)  # skips early without Mailpit
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tenant, "u": owner, "e": owner})
+        jid = s.execute(text("insert into platform.jobs (tenant_id, kind, state) values (:t, 'dataset.ingest', 'FAILED') returning id"),
+                        {"t": tenant}).scalar_one()
+        s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload, created_at)
+            values (:t, 'job', :j, 'udcp.state.changed', '{"to": "FAILED"}', now() - interval '70 minutes')"""), {"t": tenant, "j": jid})
+    drain()
+    time.sleep(0.5)
+    assert len(inbox(owner)) == 1
+
+
+@pytest.mark.parametrize("code,page,word", [
+    ("AUTH.INVALID_CREDENTIALS", "/sources", "새 키"), ("VAL.SECRET_REQUIRED", "/sources", "키를 넣어"),
+    ("NET.DNS_FAILED", "/sources", "주소"), ("NET.UNEXPECTED_RESPONSE", "/data", "경로"),
+    ("DATA.NO_RECORDS", "/data", "경로"), ("NET.CONNECT_REFUSED", "/data", "잠시 뒤"),
+    ("RATE.FREE_TIER_REACHED", "/data", "다음 달 1일")])
+def test_the_failure_mail_says_what_to_do_for_the_cause(tenant, code, page, word):
+    owner = f"zz-do-{uuid.uuid4().hex[:8]}@example.com"
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tenant, "u": owner, "e": owner})
+        jid = s.execute(text("insert into platform.jobs (tenant_id, kind, state, result) values (:t, 'dataset.ingest', 'FAILED', "
+                             "cast(:r as jsonb)) returning id"), {"t": tenant, "r": json.dumps({"error_code": code})}).scalar_one()
+        m = notify._job_mail(s, type("R", (), {"tenant_id": tenant, "aggregate_id": jid}))
+        slug = s.execute(text("select slug from platform.tenants where id = :t"), {"t": tenant}).scalar_one()
+    todo = next(ln for ln in m["body"].splitlines() if ln.startswith("할 일: "))
+    assert word in todo and f"\n{notify.CONSOLE_URL}/app/w/{slug}{page}\n" in m["body"]
 
 
 def test_deletion_mail_is_sent_once_per_schedule(tenant):

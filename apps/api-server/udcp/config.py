@@ -51,6 +51,8 @@ EGRESS_IPS = parse_ips(os.environ.get("EGRESS_IPS", ""))
 LEGAL_VERSION = os.environ.get("UDCP_LEGAL_VERSION", "2026-12-30")
 # Optional mail (job failures) per workspace per UTC day (M3); security, invitation and deletion mail is not counted.
 OPTIONAL_MAIL_PER_DAY = int(os.environ.get("UDCP_OPTIONAL_MAIL_PER_DAY", "20"))
+# Worker housekeeping period, and the longest the sweeper sleeps. Production on Neon: 3600, so the DB can suspend (ADR-0016 §2).
+SWEEP_EVERY = int(os.environ.get("UDCP_SWEEP_EVERY", "30"))
 # Platform operators (ADR-0017): verified sign-in emails that see /admin. Empty: nobody.
 PLATFORM_ADMINS = frozenset(e.strip().lower() for e in os.environ.get("UDCP_PLATFORM_ADMINS", "").split(",") if e.strip())
 # More than one address is refused (nobody is operator) unless this is 1: production holds exactly the owner's email.
