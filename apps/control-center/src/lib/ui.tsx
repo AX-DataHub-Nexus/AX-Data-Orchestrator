@@ -111,7 +111,7 @@ export function PageTitle({ title, sub, action }: { title: string; sub?: ReactNo
         <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink md:text-[26px]">{title}</h1>
         {sub && <p className="mt-1.5 max-w-[64ch] text-[14px] leading-relaxed text-sub md:text-[15px]">{sub}</p>}
       </div>
-      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+      {action && <div className="flex min-w-0 flex-wrap items-center gap-2">{action}</div>}
     </div>
   )
 }

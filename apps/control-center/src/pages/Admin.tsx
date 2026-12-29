@@ -1,175 +1,140 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type Me } from '../lib/api'
 import { logout } from '../lib/auth'
-import { Dialog, dialogFooter } from '../lib/dialog'
-import { navigate } from '../lib/nav'
-import { btn, Card, Chip, Empty, ErrorBox, Field, inputMd, PageTitle, skip, Skeleton } from '../lib/ui'
+import { Icon, type IconName } from '../lib/icons'
+import { navigate, usePath } from '../lib/nav'
+import { Toaster } from '../lib/toast'
+import { btn, Empty, ErrorBox, skip, Skeleton } from '../lib/ui'
+import { Dashboard } from './admin/Dashboard'
+import { A } from './admin/kit'
+import { AuditLog, JobDetailPage, Jobs, MailPage, OperatorLog, SystemPage } from './admin/Ops'
+import { Blocks, MemberDetail, Members, SignupPage } from './admin/People'
+import { UsagePage, WorkspaceDetail, Workspaces } from './admin/Workspaces'
 
-// Platform operator console (ADR-0017): GET /admin/overview, only for UDCP_PLATFORM_ADMINS. Everyone else sees "없는 페이지".
-type Workspace = { id: string; slug: string; state: string; created_at: string; owner_email: string | null; members: number; bytes: number }
-type Signup = { user_sub: string; signed_up_at: string; email: string | null; workspaces: number }
-type Overview = {
-  workspaces: Workspace[]; signups_7d: Signup[]; jobs_24h: { kind: string; state: string; n: number }[]; failures_24h: number
-  free_tier: { guard_on: boolean; usage: { counter: string; used: number; cap: number }[] }
-  mail: { sent_today: number; cap: number; workspaces_at_optional_cap: number } | null
-}
-const COUNTER_KO: Record<string, string> = {
-  egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량',
-}
-const STATE_KO: Record<string, string> = { ACTIVE: '사용 중', SUSPENDED: '정지', DELETION_SCHEDULED: '삭제 예정' }
-const bytes = (n: number) => n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`
-const when = (iso: string) => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
-const th = 'px-4 py-2.5 text-left text-[13px] font-semibold text-sub'
-const td = 'px-4 py-3 text-[14px] tabular-nums'
+// Platform operator console (ADR-0017): /admin/..., only for the one UDCP_PLATFORM_ADMINS account. Everyone else sees
+// "없는 페이지" (the API answers 404 too). A left sidebar on desktop, a drawer (native dialog: focus trap, Esc) on mobile.
+type Item = { to: string; icon: IconName; label: string }
+const MENU: { title: string; items: Item[] }[] = [
+  { title: '현황', items: [
+    { to: '/admin', icon: 'grid', label: '대시보드' }, { to: '/admin/usage', icon: 'layers', label: '이용률 · 사용량' },
+    { to: '/admin/mail', icon: 'link', label: '메일' }, { to: '/admin/system', icon: 'refresh', label: '시스템 상태' }] },
+  { title: '사람', items: [
+    { to: '/admin/members', icon: 'users', label: '회원' }, { to: '/admin/blocks', icon: 'lock', label: '차단 목록' },
+    { to: '/admin/signup', icon: 'plus', label: '가입 관리' }] },
+  { title: '운영', items: [
+    { to: '/admin/workspaces', icon: 'box', label: '워크스페이스' }, { to: '/admin/jobs', icon: 'clock', label: '작업' },
+    { to: '/admin/audit', icon: 'log', label: '감사 로그' }, { to: '/admin/operator-log', icon: 'shield', label: '운영자 기록' }] },
+]
+const ITEMS = MENU.flatMap((g) => g.items)
 
-function Meter({ label, used, cap, fmt = (n: number) => n.toLocaleString('ko-KR') }: { label: string; used: number; cap: number; fmt?: (n: number) => string }) {
-  const pct = cap ? Math.min(100, (100 * used) / cap) : 0
+function route(path: string): { section: Item; detail?: string; page: ReactNode } | null {
+  const [, , sec = '', id] = path.replace(/\/+$/, '').split('/')
+  const section = ITEMS.find((i) => i.to === (sec ? `/admin/${sec}` : '/admin'))
+  if (!section) return null
+  const d = id ? decodeURIComponent(id) : undefined
+  const pages: Record<string, ReactNode> = {
+    '': <Dashboard />, usage: <UsagePage />, mail: <MailPage />, system: <SystemPage />, blocks: <Blocks />, signup: <SignupPage />,
+    members: d ? <MemberDetail key={d} sub={d} /> : <Members />, workspaces: d ? <WorkspaceDetail key={d} id={d} /> : <Workspaces />,
+    jobs: d ? <JobDetailPage key={d} id={d} /> : <Jobs />, audit: <AuditLog />, 'operator-log': <OperatorLog />,
+  }
+  if (d && !['members', 'workspaces', 'jobs'].includes(sec)) return null
+  return { section, detail: d, page: pages[sec] }
+}
+
+function Nav({ here, onGo }: { here: string; onGo?: () => void }) {
   return (
-    <div className="grid gap-1.5">
-      <div className="flex items-baseline justify-between gap-3 text-[14px]">
-        <span className="font-semibold">{label}</span>
-        <span className="tabular-nums text-sub">{fmt(used)} / {fmt(cap)} · {pct.toFixed(1)}%</span>
-      </div>
-      <div className="h-2 overflow-hidden rounded-full bg-grey-100" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-        <div className={`h-full rounded-full ${pct >= 80 ? 'bg-err' : pct >= 60 ? 'bg-warn' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
+    <nav aria-label="운영자 메뉴" className="grid content-start gap-5 px-3 py-3">
+      {MENU.map((g) => (
+        <div key={g.title}>
+          <p className="px-3 pb-1.5 text-[12px] font-semibold text-sub">{g.title}</p>
+          <ul className="grid gap-0.5">
+            {g.items.map((n) => {
+              const active = here === n.to
+              return (
+                <li key={n.to}>
+                  <a href={n.to} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); onGo?.(); navigate(n.to) }}
+                    className={`relative flex h-11 items-center gap-3 rounded-lg px-3 text-[14px] transition-colors ${active ? 'bg-grey-100 font-semibold text-ink' : 'font-medium text-body hover:bg-grey-50 hover:text-ink'}`}>
+                    {active && <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-[3px] rounded-full bg-primary" />}
+                    <Icon name={n.icon} className={`size-[18px] ${active ? 'text-primary' : 'text-sub'}`} />{n.label}
+                  </a>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
   )
 }
 
 export function Admin() {
-  const [allowed, setAllowed] = useState<boolean | null>(null)
-  const [data, setData] = useState<Overview | null>(null)
+  const path = usePath()
+  const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<unknown>(null)
-  const [target, setTarget] = useState<Workspace | null>(null)
-  const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const load = useCallback(() => {
-    setError(null)
-    api<Overview>('/admin/overview').then(setData, setError)
-  }, [])
+  const [drawer, setDrawer] = useState(false)
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { api<Me>('/me').then(setMe, setError) }, [])
   useEffect(() => {
-    api<Me>('/me').then((me) => { setAllowed(!!me.platform_admin); if (me.platform_admin) load() }, setError)
-  }, [load])
+    const d = ref.current
+    if (drawer && d && !d.open) d.showModal()
+    if (!drawer && d?.open) d.close()
+  }, [drawer])
+  const r = route(path)
+  const title = r ? (r.detail ? `${r.section.label} 상세` : r.section.label) : '없는 화면'
+  useEffect(() => { document.title = `${title} — Nexus 운영자 콘솔` }, [title])
 
-  const change = async () => {
-    if (!target) return
-    setBusy(true); setError(null)
-    try {
-      await api(`/admin/workspaces/${target.id}/state`, { method: 'POST', body: JSON.stringify({ state: target.state === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED', reason }) })
-      setTarget(null); setReason(''); load()
-    } catch (err) { setError(err) } finally { setBusy(false) }
-  }
-
-  if (allowed === false) {
+  if (me && !me.platform_admin) {
     return (
       <main id="main" className="grid min-h-screen place-items-center px-4">
         <Empty icon="lock" title="없는 페이지예요" body="주소를 다시 확인해 주세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>콘솔로 가기</button>} />
       </main>
     )
   }
-  const usage = data?.free_tier.usage ?? []
+  const account = (
+    <div className="border-t border-grey-100 p-3">
+      <p className="truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
+      <a href="/app" onClick={(e) => { e.preventDefault(); navigate('/app') }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body hover:bg-grey-50"><Icon name="arrow" className="size-[18px] text-sub" />콘솔로</a>
+      <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body hover:bg-grey-50" onClick={() => void logout()}><Icon name="logout" className="size-[18px] text-sub" />로그아웃</button>
+    </div>
+  )
   return (
-    <div className="min-h-screen bg-grey-50">
+    <div className="flex min-h-screen bg-grey-50">
       <a href="#main" className={skip}>본문으로 건너뛰기</a>
-      <header className="flex h-14 items-center justify-between border-b border-grey-200 bg-white px-4 md:px-8">
-        <span className="text-[15px] font-bold">Nexus 운영자 콘솔</span>
-        <div className="flex gap-2">
-          <button className={btn('grey', 'sm')} onClick={() => navigate('/app')}>콘솔로</button>
-          <button className={btn('grey', 'sm')} onClick={() => void logout()}>로그아웃</button>
+      <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 flex-col border-r border-grey-200 bg-white md:flex">
+        <p className="flex h-16 items-center border-b border-grey-100 px-6 text-[15px] font-bold">Nexus 운영자 콘솔</p>
+        <div className="no-scrollbar flex-1 overflow-y-auto"><Nav here={r?.section.to ?? ''} /></div>
+        {account}
+      </aside>
+      <dialog ref={ref} onClose={() => setDrawer(false)} aria-label="운영자 메뉴"
+        className="m-0 h-dvh max-h-none w-[min(300px,85vw)] bg-white p-0 backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col md:hidden">
+        <div className="flex h-14 items-center justify-between border-b border-grey-100 px-4">
+          <span className="text-[15px] font-bold">운영자 콘솔</span>
+          <button onClick={() => setDrawer(false)} aria-label="메뉴 닫기" className="grid size-11 place-items-center rounded-full text-sub hover:bg-grey-100"><Icon name="x" className="size-5" /></button>
         </div>
-      </header>
-      <main id="main" tabIndex={-1} className="mx-auto grid max-w-[1100px] gap-6 px-4 py-6 outline-none md:px-8 md:py-10">
-        <PageTitle title="서비스 현황" sub="가입한 사람, 워크스페이스, 무료 플랜 한도를 한눈에 봐요. 열 때마다 한 번 읽어요."
-          action={<button className={btn('grey', 'sm')} onClick={load} disabled={!allowed}>새로 고침</button>} />
-        <ErrorBox error={error} onRetry={data ? undefined : load} />
-        {!data && !error && <Card><Skeleton className="h-12" count={4} /></Card>}
-        {data && (
-          <>
-            <div className="grid gap-4 md:grid-cols-3">
-              <Card title="워크스페이스"><p className="text-[28px] font-bold tabular-nums">{data.workspaces.length}</p></Card>
-              <Card title="최근 7일 가입"><p className="text-[28px] font-bold tabular-nums">{data.signups_7d.length}</p></Card>
-              <Card title="24시간 실패한 작업">
-                <p className={`text-[28px] font-bold tabular-nums ${data.failures_24h ? 'text-err' : ''}`}>{data.failures_24h}</p>
-              </Card>
-            </div>
+        <div className="flex-1 overflow-y-auto"><Nav here={r?.section.to ?? ''} onGo={() => setDrawer(false)} /></div>
+        {account}
+      </dialog>
 
-            <Card title="무료 플랜 사용량 (이번 달)" action={data.free_tier.guard_on ? <Chip tone="ok">한도 보호 켜짐</Chip> : <Chip tone="warn">한도 보호 꺼짐</Chip>}>
-              <div className="grid gap-4">
-                {usage.map((u) => <Meter key={u.counter} label={COUNTER_KO[u.counter] ?? u.counter} used={u.used} cap={u.cap} fmt={u.counter.endsWith('bytes') ? bytes : undefined} />)}
-                {data.mail
-                  ? <Meter label="오늘 보낸 메일 (Brevo)" used={data.mail.sent_today} cap={data.mail.cap} />
-                  : <p className="text-[14px] text-sub">메일 카운터를 읽지 못했어요 (Valkey).</p>}
-                {data.mail && data.mail.workspaces_at_optional_cap > 0 && <p className="text-[14px] text-warn">오늘 알림 메일 한도에 닿은 워크스페이스 {data.mail.workspaces_at_optional_cap}곳</p>}
-                <p className="text-[13px] text-sub">Neon 컴퓨트 시간과 송신량은 앱이 볼 수 없어요. Neon 콘솔에서 주마다 확인하세요.</p>
-              </div>
-            </Card>
-
-            <Card title="최근 24시간 작업">
-              {data.jobs_24h.length === 0 ? <p className="text-[14px] text-sub">작업이 없어요.</p> : (
-                <ul className="flex flex-wrap gap-2">
-                  {data.jobs_24h.map((j) => <li key={j.kind + j.state}><Chip tone={j.state === 'FAILED' || j.state === 'TIMEOUT' ? 'err' : j.state === 'COMPLETED' ? 'ok' : 'grey'}>{j.kind} · {j.state} {j.n}</Chip></li>)}
-                </ul>
-              )}
-            </Card>
-
-            <Card title="최근 7일 가입자" className="overflow-x-auto">
-              {data.signups_7d.length === 0 ? <p className="text-[14px] text-sub">아직 없어요.</p> : (
-                <table className="w-full min-w-[560px]">
-                  <thead><tr className="border-b border-grey-100"><th className={th}>이메일</th><th className={th}>가입</th><th className={th}>만든 워크스페이스</th></tr></thead>
-                  <tbody className="divide-y divide-grey-100">
-                    {data.signups_7d.map((s) => (
-                      <tr key={s.user_sub}><td className={`${td} break-all`}>{s.email ?? <span className="text-sub">워크스페이스 없음</span>}</td><td className={td}>{when(s.signed_up_at)}</td><td className={td}>{s.workspaces}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </Card>
-
-            <Card title="워크스페이스" className="overflow-x-auto">
-              {data.workspaces.length === 0 ? <p className="text-[14px] text-sub">아직 없어요.</p> : (
-                <table className="w-full min-w-[760px]">
-                  <thead><tr className="border-b border-grey-100">
-                    <th className={th}>주소</th><th className={th}>만든 사람</th><th className={th}>상태</th><th className={th}>멤버</th><th className={th}>저장</th><th className={th}>만든 날</th><th className={th}><span className="sr-only">동작</span></th>
-                  </tr></thead>
-                  <tbody className="divide-y divide-grey-100">
-                    {data.workspaces.map((w) => (
-                      <tr key={w.id}>
-                        <td className={`${td} font-semibold`}>{w.slug}</td>
-                        <td className={`${td} break-all`}>{w.owner_email ?? '—'}</td>
-                        <td className={td}><Chip tone={w.state === 'ACTIVE' ? 'ok' : w.state === 'SUSPENDED' ? 'err' : 'warn'}>{STATE_KO[w.state] ?? w.state}</Chip></td>
-                        <td className={td}>{w.members}</td>
-                        <td className={td}>{bytes(w.bytes)}</td>
-                        <td className={td}>{when(w.created_at)}</td>
-                        <td className={`${td} text-right`}>
-                          {(w.state === 'ACTIVE' || w.state === 'SUSPENDED') && (
-                            <button className={btn(w.state === 'ACTIVE' ? 'grey' : 'primary', 'sm')} onClick={() => { setReason(''); setTarget(w) }}>
-                              {w.state === 'ACTIVE' ? '정지' : '다시 열기'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </Card>
-          </>
-        )}
-      </main>
-      <Dialog open={!!target} onClose={() => setTarget(null)} title={target?.state === 'SUSPENDED' ? `${target.slug} 다시 열기` : `${target?.slug ?? ''} 정지`}>
-        <p className="text-[15px] leading-relaxed text-body">
-          {target?.state === 'SUSPENDED' ? '멤버가 다시 쓸 수 있어요.' : '멤버의 모든 요청과 예약 작업이 멈춰요. 데이터는 지우지 않아요.'} 사유는 활동 기록에 남아요.
-        </p>
-        {target && error ? <div className="mt-4"><ErrorBox error={error} /></div> : null}
-        <div className="mt-4"><Field label="사유"><input className={inputMd} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} autoFocus /></Field></div>
-        <div className={dialogFooter}>
-          <button type="button" className={btn('grey', 'lg')} onClick={() => setTarget(null)}>취소</button>
-          <button type="button" className={btn(target?.state === 'SUSPENDED' ? 'primary' : 'danger', 'lg')} disabled={busy || !reason.trim()} onClick={() => void change()}>
-            {busy ? '처리 중…' : target?.state === 'SUSPENDED' ? '다시 열기' : '정지'}
-          </button>
-        </div>
-      </Dialog>
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-10 flex h-14 items-center gap-2 border-b border-grey-200 bg-white/95 px-2 backdrop-blur md:hidden">
+          <button onClick={() => setDrawer(true)} aria-label="메뉴 열기" aria-expanded={drawer} className="grid size-11 place-items-center rounded-lg text-body active:bg-grey-100"><Icon name="menu" className="size-5" /></button>
+          <span className="truncate text-[15px] font-bold">{title}</span>
+        </header>
+        <main id="main" tabIndex={-1} className="mx-auto grid max-w-[1100px] grid-cols-[minmax(0,1fr)] gap-5 px-4 py-5 outline-none sm:px-5 md:px-8 md:py-8">
+          <nav aria-label="현재 위치" className="text-[13px] text-sub">
+            <ol className="flex flex-wrap items-center gap-1">
+              <li><A to="/admin" className="hover:underline">운영자 콘솔</A></li>
+              {r && r.section.to !== '/admin' && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" />{r.detail ? <A to={r.section.to} className="hover:underline">{r.section.label}</A> : <span aria-current="page">{r.section.label}</span>}</li>}
+              {r?.detail && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" /><span aria-current="page">상세</span></li>}
+            </ol>
+          </nav>
+          {error ? <ErrorBox error={error} onRetry={() => { setError(null); api<Me>('/me').then(setMe, setError) }} />
+            : !me ? <div role="status" aria-label="불러오는 중이에요" className="grid gap-4"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
+            : r ? r.page
+            : <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/admin')}>대시보드로</button>} />}
+        </main>
+      </div>
+      <Toaster />
     </div>
   )
 }

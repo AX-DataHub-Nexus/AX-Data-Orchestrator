@@ -228,7 +228,7 @@ def start(identity: dict, request: Request | None = None) -> str:
     ua = (request.headers.get("user-agent", "") if request else "")[:300]
     ip = request.client.host if request and request.client else None
     s = {"sub": identity["sub"], "email": identity.get("email"), "name": identity.get("name"), "hd": identity.get("hd"),
-         "created": now, "seen": now, "ua": ua, "ip": ip}
+         "email_verified": identity.get("email_verified") is True, "created": now, "seen": now, "ua": ua, "ip": ip}
     sid = secrets.token_urlsafe(32)
     try:
         _write(kv, sid, s, new=True)
@@ -363,7 +363,7 @@ def verify_id_token(p: dict, idt: str, nonce: str) -> dict:
         raise UdcpError("PERM.DENIED", "email not verified")
     hd = c.get("hd")
     return {"sub": f"{p['name']}:{c['sub']}", "email": c.get("email"), "name": c.get("name"),
-            "hd": hd if isinstance(hd, str) else None}
+            "hd": hd if isinstance(hd, str) else None, "email_verified": True}
 
 
 def _client_net(request: Request) -> str:
@@ -468,5 +468,5 @@ def dev_login(request: Request):
         raise UdcpError("VAL.NOT_FOUND", "dev login is local only")
     resp = Response(status_code=204, headers=NO_STORE)
     _drop(request, resp)
-    _set_sid(resp, start({"sub": DEV_SUB, "email": DEV_EMAIL, "name": "Dev"}, request))
+    _set_sid(resp, start({"sub": DEV_SUB, "email": DEV_EMAIL, "name": "Dev", "email_verified": True}, request))
     return resp

@@ -1,16 +1,10 @@
 import { useEffect, useState } from 'react'
+import { STATUS_PARTS as NAMES } from '../../lib/labels'
 import { Chip } from '../../lib/ui'
 import { SiteShell, type SiteProps } from './Shell'
 
 // Public status: what GET /api/v1/status says right now (cached 15 s on the server). One word per part, no detail.
 type Status = { status: 'UP' | 'DEGRADED'; components: Record<string, 'UP' | 'DOWN'>; at: string }
-const NAMES: Record<string, [string, string]> = {
-  api: ['API', '콘솔과 연동 요청을 받아요'],
-  database: ['데이터베이스', '연결 설정, 데이터셋, 기록을 보관해요'],
-  cache: ['캐시', '요청 한도와 알림 중복을 관리해요'],
-  storage: ['파일 저장소', '가져온 데이터 원본을 보관해요'],
-  worker: ['백그라운드 작업', '수집, 예약 실행, 키 만료 처리를 해요'],
-}
 
 export function Status(p: SiteProps) {
   const [s, setS] = useState<Status | null>(null)
