@@ -143,7 +143,7 @@ services:
 
   valkey:
     <<: *restart
-    image: valkey/valkey:8.1.13@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
+    image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
     profiles: [core]
     environment:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD}
