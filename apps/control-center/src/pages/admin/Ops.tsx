@@ -181,7 +181,7 @@ export function AuditLog() {
 type OpRow = { id: number; at: string; operator_sub: string; action: string; target_type: string | null; target_id: string | null; detail: Record<string, unknown>; trace_id: string | null }
 const OP_KO: Record<string, string> = {
   'member.listed': '회원 목록을 열었어요', 'workspace.listed': '워크스페이스 목록을 열었어요', 'audit.listed': '워크스페이스 활동을 열었어요', 'waitlist.listed': '가입 관리를 열었어요',
-  'member.viewed': '회원 상세를 열었어요', 'member.sessions_revoked': '회원 세션을 종료했어요', 'member.blocked': '회원 이용을 제한했어요', 'member.unblocked': '회원 이용 제한을 해제했어요', 'block.listed': '차단 목록을 열었어요', 'workspace.viewed': '워크스페이스 상세를 열었어요',
+  'member.viewed': '회원 상세를 열었어요', 'job.viewed': '작업 상세를 열었어요', 'member.sessions_revoked': '회원 세션을 종료했어요', 'member.blocked': '회원 이용을 제한했어요', 'member.unblocked': '회원 이용 제한을 해제했어요', 'block.listed': '차단 목록을 열었어요', 'workspace.viewed': '워크스페이스 상세를 열었어요',
   'workspace.suspended': '워크스페이스를 정지했어요', 'workspace.resumed': '워크스페이스를 다시 열었어요', 'job.cancelled': '작업을 취소했어요', 'usage.exported': '사용량 CSV를 받았어요',
 }
 
