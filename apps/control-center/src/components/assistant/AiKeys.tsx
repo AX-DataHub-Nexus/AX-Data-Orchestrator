@@ -55,8 +55,8 @@ export function AiKeys({ tenant, open, onClose, onChanged }: { tenant: string; o
                 <label htmlFor={`key-${k.provider}`} className="sr-only">{k.name} 키</label>
                 <input id={`key-${k.provider}`} type="password" autoComplete="off" spellCheck={false} className={`${input} h-11 min-w-0 flex-1 basis-56 font-mono text-[15px]`}
                   placeholder={k.set ? '새 키로 바꾸기' : '발급받은 키 붙여 넣기'} value={draft[k.provider] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [k.provider]: e.target.value }))} />
-                <button className={`${btn('primary', 'sm')} h-11`} disabled={busy !== null || (draft[k.provider] ?? '').trim().length < 8}>{busy === k.provider ? '확인 중…' : '확인하고 저장'}</button>
-                {k.set && <button type="button" className={`${btn('grey', 'sm')} h-11`} disabled={busy !== null} onClick={() => void run(k.provider, 'DELETE')}>삭제</button>}
+                <button className={`${btn('primary', 'sm')} h-11 w-[120px] justify-center`} disabled={busy !== null || (draft[k.provider] ?? '').trim().length < 8}>{busy === k.provider ? '확인 중…' : '확인하고 저장'}</button>
+                {k.set && <button type="button" className={`${btn('grey', 'sm')} h-11 w-[120px] justify-center`} disabled={busy !== null} onClick={() => void run(k.provider, 'DELETE')}>삭제</button>}
               </form>
             </li>
           ))}

@@ -25,22 +25,6 @@
        ],
        "title": "Next"
       }
-     },
-     {
-      "name": "action",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Action"
-      }
      }
     ],
     "responses": {
@@ -169,34 +153,6 @@
     }
    }
   },
-  "/api/v1/auth/backchannel-logout": {
-   "post": {
-    "summary": "Backchannel Logout",
-    "description": "Keycloak tells us a user session ended (account console, admin): drop our sessions for it.",
-    "operationId": "backchannel_logout_api_v1_auth_backchannel_logout_post",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/v1/auth/dev-login": {
-   "post": {
-    "summary": "Dev Login",
-    "operationId": "dev_login_api_v1_auth_dev_login_post",
-    "responses": {
-     "204": {
-      "description": "Successful Response"
-     }
-    }
-   }
-  },
   "/api/v1/me": {
    "get": {
     "summary": "Me",
@@ -242,7 +198,7 @@
    },
    "delete": {
     "summary": "Leave All",
-    "description": "Account deletion, our half: drop every membership. The identity itself is deleted at Keycloak by the user\n(kc_action=delete_account), so the API still holds no admin credential. A sole owner of a live workspace must\ndelete it or hand it over first, so no workspace is left without an owner.",
+    "description": "Account deletion, our half (ADR-0015 \u00a73): drop every membership and every session. The Google account is the\nuser's own. A sole owner of a live workspace must delete it or hand it over first, so no workspace is left\nwithout an owner.",
     "operationId": "leave_all_api_v1_me_delete",
     "parameters": [
      {
@@ -279,9 +235,344 @@
     }
    }
   },
+  "/api/v1/me/consents": {
+   "get": {
+    "summary": "My Consents",
+    "operationId": "my_consents_api_v1_me_consents_get",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Accept",
+    "operationId": "accept_api_v1_me_consents_post",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConsentIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/me/export": {
+   "get": {
+    "summary": "Export Me",
+    "description": "The caller's own data (PIPA art. 35 access request, M2): profile, consents, devices, memberships and the audit\nevents they did or that are about them (up to 1000 per workspace).",
+    "operationId": "export_me_api_v1_me_export_get",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tenants/current/export": {
+   "get": {
+    "summary": "Export Tenant",
+    "description": "Owner only: the workspace's definitions (members, connections without keys, datasets, pipelines), never row\ndata (datasets have their own CSV download). Capped at WORKSPACE_EXPORT_MAX_BYTES.",
+    "operationId": "export_tenant_api_v1_tenants_current_export_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/me/notifications": {
+   "get": {
+    "summary": "My Notifications",
+    "description": "Optional mail for this workspace. Invitations, security, key expiry and deletion mails are always sent.",
+    "operationId": "my_notifications_api_v1_me_notifications_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "summary": "Set Notifications",
+    "operationId": "set_notifications_api_v1_me_notifications_put",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NotifyIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/me/devices": {
    "get": {
     "summary": "My Devices",
+    "description": "The caller's own live sessions (session.py's per-user index), one device entry each.",
     "operationId": "my_devices_api_v1_me_devices_get",
     "parameters": [
      {
@@ -334,10 +625,50 @@
       "required": true,
       "schema": {
        "type": "string",
-       "pattern": "^[A-Za-z0-9_-]{8,64}$",
+       "pattern": "^[0-9a-f]{64}$",
        "title": "Sid"
       }
      },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/me/sessions": {
+   "delete": {
+    "summary": "End All Sessions",
+    "description": "Sign out everywhere, this device included.",
+    "operationId": "end_all_sessions_api_v1_me_sessions_delete",
+    "parameters": [
      {
       "name": "authorization",
       "in": "header",
@@ -1077,7 +1408,7 @@
   "/api/v1/audit-events": {
    "get": {
     "summary": "List Events",
-    "description": "verify=false skips the chain check, which re-hashes every kept event (the overview's short list needs none).",
+    "description": "verify=true also checks the chain, which re-hashes every kept event: on demand only, else chain_intact is null.\nNewest first; the next page is before_seq=<next_before_seq>, null when there is none (cursor, M9).",
     "operationId": "list_events_api_v1_audit_events_get",
     "parameters": [
      {
@@ -1096,8 +1427,24 @@
       "required": false,
       "schema": {
        "type": "boolean",
-       "default": true,
+       "default": false,
        "title": "Verify"
+      }
+     },
+     {
+      "name": "before_seq",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Seq"
       }
      },
      {
@@ -2040,6 +2387,154 @@
     }
    }
   },
+  "/api/v1/datasets/upload": {
+   "post": {
+    "summary": "Upload Dataset",
+    "description": "The file is the request body (application/octet-stream), at most UDCP_MAX_RAW_MB, sent in parts of at most\nUPLOAD_PART bytes (upload_id, part 0..parts-1, in order). Each part but the last is staged and answered 202; the\nlast assembles the file, stages it and queues the read, so the same job, report and processing follow.",
+    "operationId": "upload_dataset_api_v1_datasets_upload_post",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100,
+       "title": "Name"
+      }
+     },
+     {
+      "name": "filename",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "title": "Filename"
+      }
+     },
+     {
+      "name": "entry",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 300,
+       "default": "",
+       "title": "Entry"
+      }
+     },
+     {
+      "name": "records_path",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 100,
+       "pattern": "^[A-Za-z0-9_.-]*$",
+       "default": "",
+       "title": "Records Path"
+      }
+     },
+     {
+      "name": "upload_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Upload Id"
+      }
+     },
+     {
+      "name": "part",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 99,
+       "minimum": 0,
+       "default": 0,
+       "title": "Part"
+      }
+     },
+     {
+      "name": "parts",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 1,
+       "title": "Parts"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/datasets/{did}/refresh": {
    "post": {
     "summary": "Refresh",
@@ -2331,7 +2826,7 @@
   "/api/v1/datasets/{did}/rows": {
    "get": {
     "summary": "Rows",
-    "description": "A page of the latest version: rows offset..offset+limit, and total to page through it (API tokens, scripts).",
+    "description": "A page of the latest version (or of `version`, so a script paging a large dataset is not switched to a newer\nversion halfway): rows offset..offset+limit, total and the version id (API tokens, scripts).\nwhere=column=value (repeatable, all must hold) keeps rows whose column equals the value; total counts matches.",
     "operationId": "rows_api_v1_datasets__did__rows_get",
     "parameters": [
      {
@@ -2366,6 +2861,37 @@
        "minimum": 0,
        "default": 0,
        "title": "Offset"
+      }
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
+      }
+     },
+     {
+      "name": "where",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 10,
+       "default": [],
+       "title": "Where"
       }
      },
      {
@@ -2740,6 +3266,22 @@
     "operationId": "models_api_v1_assistant_models_get",
     "parameters": [
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -2754,22 +3296,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -2801,6 +3327,22 @@
     "operationId": "list_keys_api_v1_assistant_keys_get",
     "parameters": [
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -2815,22 +3357,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -2872,6 +3398,22 @@
       }
      },
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -2886,22 +3428,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -2950,6 +3476,22 @@
       }
      },
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -2964,22 +3506,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -3006,6 +3532,22 @@
     "operationId": "post_message_api_v1_assistant_messages_post",
     "parameters": [
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -3020,22 +3562,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -3078,6 +3604,22 @@
     "operationId": "stream_message_api_v1_assistant_messages_stream_post",
     "parameters": [
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -3092,22 +3634,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -3149,6 +3675,22 @@
     "operationId": "list_conversations_api_v1_assistant_conversations_get",
     "parameters": [
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -3163,22 +3705,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -3220,6 +3746,22 @@
       }
      },
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -3234,22 +3776,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -3289,6 +3815,22 @@
       }
      },
      {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
       "name": "x-tenant-id",
       "in": "header",
       "required": false,
@@ -3303,22 +3845,6 @@
         }
        ],
        "title": "X-Tenant-Id"
-      }
-     },
-     {
-      "name": "authorization",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Authorization"
       }
      }
     ],
@@ -4570,6 +5096,23 @@
     }
    }
   },
+  "/api/v1/livez": {
+   "get": {
+    "summary": "Livez",
+    "description": "Liveness for the uptime monitor and Render's health check: touches neither the DB nor Valkey, so Neon can\nsuspend (ADR-0016 \u00a73). /health is the readiness check.",
+    "operationId": "livez_api_v1_livez_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/health": {
    "get": {
     "summary": "Health",
@@ -4589,7 +5132,7 @@
   "/api/v1/status": {
    "get": {
     "summary": "Status",
-    "description": "Public status page: one word per component, no versions, hosts or error text. Cached 15 s for every caller.",
+    "description": "Public status page: one word per component, no versions, hosts or error text. Cached STATUS_TTL for every caller:\nan open status tab must not keep Neon awake (ADR-0016 \u00a73).",
     "operationId": "status_api_v1_status_get",
     "responses": {
      "200": {
@@ -4675,6 +5218,18 @@
       "type": "array",
       "maxItems": 50,
       "title": "Fields"
+     },
+     "proposal_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposal Id"
      }
     },
     "type": "object",
@@ -5039,6 +5594,38 @@
     "type": "object",
     "title": "ConnectionPatch"
    },
+   "ConsentIn": {
+    "properties": {
+     "version": {
+      "type": "string",
+      "maxLength": 40,
+      "title": "Version"
+     },
+     "terms": {
+      "type": "boolean",
+      "const": true,
+      "title": "Terms"
+     },
+     "privacy": {
+      "type": "boolean",
+      "const": true,
+      "title": "Privacy"
+     },
+     "age14": {
+      "type": "boolean",
+      "const": true,
+      "title": "Age14"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "terms",
+     "privacy",
+     "age14"
+    ],
+    "title": "ConsentIn"
+   },
    "DatasetIn": {
     "properties": {
      "connection_id": {
@@ -5136,6 +5723,36 @@
        }
       ],
       "title": "Brief Id"
+     },
+     "proposal_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposal Id"
+     },
+     "write_mode": {
+      "type": "string",
+      "enum": [
+       "replace",
+       "append",
+       "upsert"
+      ],
+      "title": "Write Mode",
+      "default": "replace"
+     },
+     "key_columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 10,
+      "title": "Key Columns"
      }
     },
     "type": "object",
@@ -5336,6 +5953,19 @@
     ],
     "title": "Node"
    },
+   "NotifyIn": {
+    "properties": {
+     "job_failures": {
+      "type": "boolean",
+      "title": "Job Failures"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_failures"
+    ],
+    "title": "NotifyIn"
+   },
    "PipelineIn": {
     "properties": {
      "name": {
@@ -5346,6 +5976,29 @@
      },
      "graph": {
       "$ref": "#/components/schemas/Graph"
+     },
+     "row_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Row Version"
+     },
+     "proposal_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposal Id"
      }
     },
     "type": "object",
@@ -5626,6 +6279,16 @@
       "type": "array",
       "maxItems": 5,
       "title": "Scopes",
+      "default": []
+     },
+     "dataset_ids": {
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "type": "array",
+      "maxItems": 20,
+      "title": "Dataset Ids",
       "default": []
      }
     },

@@ -75,43 +75,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/backchannel-logout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Backchannel Logout
-         * @description Keycloak tells us a user session ended (account console, admin): drop our sessions for it.
-         */
-        post: operations["backchannel_logout_api_v1_auth_backchannel_logout_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/dev-login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Dev Login */
-        post: operations["dev_login_api_v1_auth_dev_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -125,11 +88,92 @@ export interface paths {
         post?: never;
         /**
          * Leave All
-         * @description Account deletion, our half: drop every membership. The identity itself is deleted at Keycloak by the user
-         *     (kc_action=delete_account), so the API still holds no admin credential. A sole owner of a live workspace must
-         *     delete it or hand it over first, so no workspace is left without an owner.
+         * @description Account deletion, our half (ADR-0015 §3): drop every membership and every session. The Google account is the
+         *     user's own. A sole owner of a live workspace must delete it or hand it over first, so no workspace is left
+         *     without an owner.
          */
         delete: operations["leave_all_api_v1_me_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Consents */
+        get: operations["my_consents_api_v1_me_consents_get"];
+        put?: never;
+        /** Accept */
+        post: operations["accept_api_v1_me_consents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Me
+         * @description The caller's own data (PIPA art. 35 access request, M2): profile, consents, devices, memberships and the audit
+         *     events they did or that are about them (up to 1000 per workspace).
+         */
+        get: operations["export_me_api_v1_me_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenants/current/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Tenant
+         * @description Owner only: the workspace's definitions (members, connections without keys, datasets, pipelines), never row
+         *     data (datasets have their own CSV download). Capped at WORKSPACE_EXPORT_MAX_BYTES.
+         */
+        get: operations["export_tenant_api_v1_tenants_current_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Notifications
+         * @description Optional mail for this workspace. Invitations, security, key expiry and deletion mails are always sent.
+         */
+        get: operations["my_notifications_api_v1_me_notifications_get"];
+        /** Set Notifications */
+        put: operations["set_notifications_api_v1_me_notifications_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -142,7 +186,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** My Devices */
+        /**
+         * My Devices
+         * @description The caller's own live sessions (session.py's per-user index), one device entry each.
+         */
         get: operations["my_devices_api_v1_me_devices_get"];
         put?: never;
         post?: never;
@@ -164,6 +211,26 @@ export interface paths {
         post?: never;
         /** End Session */
         delete: operations["end_session_api_v1_me_sessions__sid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End All Sessions
+         * @description Sign out everywhere, this device included.
+         */
+        delete: operations["end_all_sessions_api_v1_me_sessions_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -336,7 +403,8 @@ export interface paths {
         };
         /**
          * List Events
-         * @description verify=false skips the chain check, which re-hashes every kept event (the overview's short list needs none).
+         * @description verify=true also checks the chain, which re-hashes every kept event: on demand only, else chain_intact is null.
+         *     Newest first; the next page is before_seq=<next_before_seq>, null when there is none (cursor, M9).
          */
         get: operations["list_events_api_v1_audit_events_get"];
         put?: never;
@@ -507,6 +575,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/datasets/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Dataset
+         * @description The file is the request body (application/octet-stream), at most UDCP_MAX_RAW_MB, sent in parts of at most
+         *     UPLOAD_PART bytes (upload_id, part 0..parts-1, in order). Each part but the last is staged and answered 202; the
+         *     last assembles the file, stages it and queues the read, so the same job, report and processing follow.
+         */
+        post: operations["upload_dataset_api_v1_datasets_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/datasets/{did}/refresh": {
         parameters: {
             query?: never;
@@ -572,7 +662,9 @@ export interface paths {
         };
         /**
          * Rows
-         * @description A page of the latest version: rows offset..offset+limit, and total to page through it (API tokens, scripts).
+         * @description A page of the latest version (or of `version`, so a script paging a large dataset is not switched to a newer
+         *     version halfway): rows offset..offset+limit, total and the version id (API tokens, scripts).
+         *     where=column=value (repeatable, all must hold) keeps rows whose column equals the value; total counts matches.
          */
         get: operations["rows_api_v1_datasets__did__rows_get"];
         put?: never;
@@ -1027,6 +1119,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/livez": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Livez
+         * @description Liveness for the uptime monitor and Render's health check: touches neither the DB nor Valkey, so Neon can
+         *     suspend (ADR-0016 §3). /health is the readiness check.
+         */
+        get: operations["livez_api_v1_livez_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1053,7 +1166,8 @@ export interface paths {
         };
         /**
          * Status
-         * @description Public status page: one word per component, no versions, hosts or error text. Cached 15 s for every caller.
+         * @description Public status page: one word per component, no versions, hosts or error text. Cached STATUS_TTL for every caller:
+         *     an open status tab must not keep Neon awake (ADR-0016 §3).
          */
         get: operations["status_api_v1_status_get"];
         put?: never;
@@ -1121,6 +1235,8 @@ export interface components {
             goal: string;
             /** Fields */
             fields?: string[];
+            /** Proposal Id */
+            proposal_id?: string | null;
         };
         /** ChatIn */
         ChatIn: {
@@ -1195,6 +1311,26 @@ export interface components {
             name?: string | null;
             config?: components["schemas"]["Config"] | null;
         };
+        /** ConsentIn */
+        ConsentIn: {
+            /** Version */
+            version: string;
+            /**
+             * Terms
+             * @constant
+             */
+            terms: true;
+            /**
+             * Privacy
+             * @constant
+             */
+            privacy: true;
+            /**
+             * Age14
+             * @constant
+             */
+            age14: true;
+        };
         /** DatasetIn */
         DatasetIn: {
             /** Connection Id */
@@ -1237,6 +1373,16 @@ export interface components {
             page_size: number;
             /** Brief Id */
             brief_id?: string | null;
+            /** Proposal Id */
+            proposal_id?: string | null;
+            /**
+             * Write Mode
+             * @default replace
+             * @enum {string}
+             */
+            write_mode: "replace" | "append" | "upsert";
+            /** Key Columns */
+            key_columns?: string[];
         };
         /** DeleteIn */
         DeleteIn: {
@@ -1316,11 +1462,20 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** NotifyIn */
+        NotifyIn: {
+            /** Job Failures */
+            job_failures: boolean;
+        };
         /** PipelineIn */
         PipelineIn: {
             /** Name */
             name: string;
             graph?: components["schemas"]["Graph"];
+            /** Row Version */
+            row_version?: number | null;
+            /** Proposal Id */
+            proposal_id?: string | null;
         };
         /** ResearchIn */
         ResearchIn: {
@@ -1414,6 +1569,11 @@ export interface components {
              * @default []
              */
             scopes: ("datasets" | "pipelines" | "connections" | "briefs" | "assistant")[];
+            /**
+             * Dataset Ids
+             * @default []
+             */
+            dataset_ids: string[];
         };
         /** TopupIn */
         TopupIn: {
@@ -1456,7 +1616,6 @@ export interface operations {
         parameters: {
             query?: {
                 next?: string | null;
-                action?: string | null;
             };
             header?: never;
             path?: never;
@@ -1555,44 +1714,6 @@ export interface operations {
             };
         };
     };
-    backchannel_logout_api_v1_auth_backchannel_logout_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    dev_login_api_v1_auth_dev_login_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     me_api_v1_me_get: {
         parameters: {
             query?: never;
@@ -1653,6 +1774,203 @@ export interface operations {
             };
         };
     };
+    my_consents_api_v1_me_consents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_api_v1_me_consents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_me_api_v1_me_export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_tenant_api_v1_tenants_current_export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_notifications_api_v1_me_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_notifications_api_v1_me_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     my_devices_api_v1_me_devices_get: {
         parameters: {
             query?: never;
@@ -1693,6 +2011,35 @@ export interface operations {
             path: {
                 sid: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_all_sessions_api_v1_me_sessions_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -2092,6 +2439,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 verify?: boolean;
+                before_seq?: number | null;
             };
             header?: {
                 "x-tenant-id"?: string | null;
@@ -2573,6 +2921,46 @@ export interface operations {
             };
         };
     };
+    upload_dataset_api_v1_datasets_upload_post: {
+        parameters: {
+            query: {
+                name: string;
+                filename: string;
+                entry?: string;
+                records_path?: string;
+                upload_id?: string | null;
+                part?: number;
+                parts?: number;
+            };
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     refresh_api_v1_datasets__did__refresh_post: {
         parameters: {
             query?: never;
@@ -2716,6 +3104,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                version?: string | null;
+                where?: string[];
             };
             header?: {
                 "x-tenant-id"?: string | null;
@@ -2890,8 +3280,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2922,8 +3312,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2954,8 +3344,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path: {
                 provider: string;
@@ -2992,8 +3382,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path: {
                 provider: string;
@@ -3024,8 +3414,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3060,8 +3450,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3096,8 +3486,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3128,8 +3518,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path: {
                 cid: string;
@@ -3162,8 +3552,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "x-tenant-id"?: string | null;
                 authorization?: string | null;
+                "x-tenant-id"?: string | null;
             };
             path: {
                 cid: string;
@@ -3804,6 +4194,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    livez_api_v1_livez_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
