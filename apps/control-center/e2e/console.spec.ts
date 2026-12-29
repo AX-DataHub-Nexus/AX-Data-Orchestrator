@@ -3,12 +3,16 @@ import { readFileSync } from 'node:fs'
 
 // Real console, real API, real session: no mocks. Each test leaves its objects in the throwaway workspace.
 
-test('first visit shows the tour once', async ({ page }) => {
-  await page.addInitScript(() => { if (!sessionStorage.getItem('e2e')) { localStorage.removeItem('udcp.tutorial.v2'); sessionStorage.setItem('e2e', '1') } })
+// The tour opens only from the home page's 'Nexus 둘러보기' (Console.tsx), never on its own.
+test('tour opens on request only', async ({ page }) => {
   await page.goto('/app')
-  await page.getByRole('dialog', { name: 'Nexus는 이렇게 나뉘어 있어요' }).getByRole('button', { name: '건너뛰기' }).click()
+  const tour = page.getByRole('dialog', { name: 'Nexus는 이렇게 나뉘어 있어요' })
+  await page.getByRole('button', { name: 'Nexus 둘러보기' }).click()
+  await tour.getByRole('button', { name: '건너뛰기' }).click()
+  await expect(tour).toHaveCount(0)
   await page.reload()
-  await expect(page.getByRole('dialog', { name: 'Nexus는 이렇게 나뉘어 있어요' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Nexus 둘러보기' })).toBeVisible()
+  await expect(tour).toHaveCount(0)
 })
 
 // Old /app/<page> links (the other tests use them) open the workspace in the address; an unknown one never falls back.
@@ -39,8 +43,7 @@ test('webhook shows its receiving address', async ({ page }) => {
 })
 
 test('API token is shown once and can be revoked', async ({ page }) => {
-  await page.goto('/app/billing')
-  await page.getByRole('tab', { name: 'API 토큰' }).click()
+  await page.goto('/app/api-docs#tokens')  // tokens live on the API page now, not a billing tab
   await page.getByRole('button', { name: '토큰 만들기' }).first().click()
   await page.getByPlaceholder('예: 매일 밤 적재 스크립트').fill('e2e')
   await page.getByRole('combobox', { name: '유효 기간' }).click()  // the list escapes the dialog's scroller
@@ -53,8 +56,8 @@ test('API token is shown once and can be revoked', async ({ page }) => {
   await expect(page.locator('code', { hasText: /^nx_/ })).toBeVisible()
   await page.getByRole('button', { name: '다 했어요' }).click()
   await expect(page.getByText('e2e', { exact: true })).toBeVisible()
-  page.once('dialog', d => d.accept())  // revoking asks first
-  await page.getByRole('button', { name: '폐기' }).click()
+  await page.getByRole('button', { name: '폐기: e2e' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '폐기', exact: true }).click()  // revoking asks first (in-page dialog)
   await expect(page.getByText('API 토큰이 없어요')).toBeVisible()
 })
 
@@ -73,11 +76,16 @@ test('public status page reports every part', async ({ page }) => {
 test('a Postgres table imports as a dataset', async ({ page }) => {
   // the local DB itself, read as the read-only role; run with .env sourced and UDCP_EGRESS_ALLOWLIST=127.0.0.1:$PG_PORT on the API
   test.skip(!process.env.PG_READER_PASSWORD || !process.env.PG_PORT, 'SKIPPED: PG_READER_PASSWORD/PG_PORT not in the environment')
+  const headers = { 'X-CSRF': '1', 'X-Tenant-Id': readFileSync('e2e/.tenant', 'utf8').trim() }
   const r = await page.request.post('/api/v1/connections', {
-    headers: { 'X-CSRF': '1', 'X-Tenant-Id': readFileSync('e2e/.tenant', 'utf8').trim() },
+    headers,
     data: { preset: 'postgresql', name: 'E2E Postgres', config: { host: '127.0.0.1', port: Number(process.env.PG_PORT), database: 'udcp', sslmode: 'disable' },
       secret: { username: 'udcp_reader', password: process.env.PG_READER_PASSWORD } } })
   expect(r.ok()).toBeTruthy()
+  // a shared stack started without the allowlist refuses the private address by design: that is a setup gap, not a failure
+  const probe = await (await page.request.post(`/api/v1/connections/${(await r.json()).id}/test`, { headers })).json()
+  test.skip(probe.error_code === 'NET.EGRESS_BLOCKED', 'SKIPPED: the API runs without UDCP_EGRESS_ALLOWLIST=127.0.0.1:$PG_PORT')
+  expect(probe.result).toBe('CONNECTED')
   await page.goto('/app/data')
   await page.getByRole('button', { name: /E2E Postgres/ }).click()
   await page.getByRole('button', { name: '새로 읽기' }).click()

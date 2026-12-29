@@ -5,6 +5,7 @@ Fixed windows: INCR plus EXPIRE NX on t:{tid}:rl:{name}:{window number}. If Valk
 to a per-process window (the pre-Valkey behaviour) instead of failing every call; money limits do not rely on this
 (the monthly AI quota is enforced in Postgres).
 """
+import ipaddress
 import logging
 import os
 import threading
@@ -47,3 +48,12 @@ def take(tenant_id, name: str, limit: int, window: int) -> bool:
     except redis.RedisError as e:
         log.warning("rate limit store unavailable (%s); using the per-process window", type(e).__name__)
         return _take_local(f"{tenant_id}:{name}", limit, window)
+
+
+def net(host: str) -> str:
+    """The rate-limit identity of a client address: an IPv4 address, or its IPv6 /64 (one host owns a whole /64)."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else host

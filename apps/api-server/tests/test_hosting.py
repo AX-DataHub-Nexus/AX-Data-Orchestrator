@@ -177,6 +177,42 @@ def test_a_trickling_body_times_out(monkeypatch):
     assert sent[0]["status"] == 504 and b"TIMEOUT.READ" in sent[1]["body"]
 
 
+def test_in_flight_limit_refuses_the_app_but_never_livez(monkeypatch):
+    monkeypatch.setattr(main, "IN_FLIGHT", 0)  # as if every slot were taken
+    r = client.get("/api/v1/meta/state-machines")
+    assert r.status_code == 503 and r.json()["error_code"] == "RES.CPU_THROTTLED"
+    assert client.get("/api/v1/livez").status_code == 200
+    assert main.InFlight.active == 0
+
+
+def test_slow_bodies_past_the_reading_slots_get_503_and_release_them(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(main, "READING", 1)
+    reached, sent = [], []
+
+    async def inner(scope, receive, send):
+        reached.append((await receive())["body"])
+
+    async def send(m):
+        sent.append(m)
+
+    def chunks():
+        msgs = [{"type": "http.request", "body": b"a", "more_body": True}, {"type": "http.request", "body": b"b"}]
+
+        async def receive():
+            await asyncio.sleep(0.05)
+            return msgs.pop(0)
+        return receive
+
+    async def two():
+        mw = main.BodyLimit(inner)
+        await asyncio.gather(mw({"type": "http", "headers": []}, chunks(), send),
+                             mw({"type": "http", "headers": []}, chunks(), send))
+    asyncio.run(two())
+    assert reached == [b"ab"] and sent[0]["status"] == 503 and b"RES.CPU_THROTTLED" in sent[1]["body"]
+    assert main.BodyLimit.reading == 0
+
+
 def test_status_worker_verdict_uses_the_inprocess_threads(monkeypatch, caplog):
     dead = threading.Thread(target=lambda: None, name="udcp-slot-0")
     dead.start()

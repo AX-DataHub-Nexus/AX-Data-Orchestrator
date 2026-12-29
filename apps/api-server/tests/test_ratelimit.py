@@ -20,3 +20,12 @@ def test_valkey_outage_falls_back_to_the_process_window(monkeypatch):
     monkeypatch.setattr(ratelimit, "_client", lambda: Down())
     tid = uuid.uuid4()
     assert [ratelimit.take(tid, "t", 1, 60) for _ in range(2)] == [True, False]
+
+
+def test_ip_keys_group_ipv6_by_64(monkeypatch):
+    from udcp import freetier
+    keys = []
+    monkeypatch.setattr(ratelimit, "take", lambda key, name, limit, window: keys.append(key) or True)
+    for host in ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "203.0.113.5"):
+        freetier._ip_ok({"client": (host, 0), "path": "/api/v1/health"})
+    assert keys == ["ip:2001:db8:1:2::/64", "ip:2001:db8:1:2::/64", "ip:203.0.113.5"]

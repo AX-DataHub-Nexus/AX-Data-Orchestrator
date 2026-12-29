@@ -7,6 +7,7 @@ Rules (owner > admin > editor > viewer):
 """
 import hashlib
 import json
+import os
 import secrets
 import uuid
 from typing import Literal
@@ -63,6 +64,8 @@ def list_members(ctx: TenantCtx = Depends(tenant)):
 
 
 INVITES_PER_DAY, MAX_PENDING_INVITES = 20, 50
+INVITES_PER_RECIPIENT = int(os.environ.get("UDCP_INVITES_PER_RECIPIENT", "3"))  # a day, all workspaces: no mail-bombing
+INVITES_SERVICE_PER_DAY = int(os.environ.get("UDCP_INVITES_SERVICE_PER_DAY", "200"))  # all of Nexus: the mail quota
 
 
 @router.post("/invitations", status_code=201)
@@ -75,6 +78,10 @@ def invite(body: InviteIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     if not ratelimit.take("user", f"invite:{ctx.principal.sub}", INVITES_PER_DAY * 2, 86400):  # across workspaces
         raise UdcpError("RATE.LIMITED", "too many invitations from this account today")
     email, token = body.email.lower(), secrets.token_urlsafe(32)
+    if not ratelimit.take("mail", "invite_to:" + hashlib.sha256(email.encode()).hexdigest()[:32], INVITES_PER_RECIPIENT, 86400):
+        raise UdcpError("RATE.LIMITED", "too many invitations to this address today")
+    if not ratelimit.take("service", "invite", INVITES_SERVICE_PER_DAY, 86400):
+        raise UdcpError("RATE.LIMITED", "service-wide invitation cap reached today")
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select 1 from platform.memberships where email = :e"), {"e": email}).first():
             raise UdcpError("CONFLICT.ALREADY_EXISTS", "already a member")

@@ -120,13 +120,20 @@ async def _problem(send, code: str) -> None:
 
 
 MAX_BODY = 2 * 1024 * 1024  # every request body; the Pages proxy caps at the same size (ADR-0016 §1). Webhooks: 256 KB
-BODY_SECONDS = 30  # a whole body must arrive within this; a trickling client must not hold a slot for ever
+BODY_SECONDS = 20  # a whole body (2 MB at ~100 KB/s) must arrive within this; a trickling client must not hold a slot
+# Replaces uvicorn --limit-concurrency, which counted idle keep-alive connections too and answered livez 503 under load.
+# 512 MB, one process: at most READING bodies buffered (READING x MAX_BODY = 80 MB) and IN_FLIGHT requests in the app.
+READING = 40
+IN_FLIGHT = 40
 
 
 class BodyLimit:
     """413 FILE.TOO_LARGE past MAX_BODY bytes, by Content-Length or, for chunked bodies, while reading. The body is read
     here first (at most MAX_BODY, one request's worth) and replayed: an error raised inside a reader would surface as a
-    500 through the http middleware's task group."""
+    500 through the http middleware's task group. A body that needs more than one read takes one of READING slots, so
+    slow uploads cannot crowd out short requests (they then wait for an IN_FLIGHT slot like any other)."""
+
+    reading = 0
 
     def __init__(self, app):
         self.app = app
@@ -138,6 +145,7 @@ class BodyLimit:
         if length.isdigit() and int(length) > MAX_BODY:
             return await _problem(send, "FILE.TOO_LARGE")
         body = bytearray()
+        slot = False
         try:
             async with asyncio.timeout(BODY_SECONDS):
                 while True:
@@ -149,13 +157,42 @@ class BodyLimit:
                         return await _problem(send, "FILE.TOO_LARGE")
                     if not m.get("more_body"):
                         break
+                    if not slot:
+                        if BodyLimit.reading >= READING:
+                            return await _problem(send, "RES.CPU_THROTTLED")
+                        BodyLimit.reading += 1
+                        slot = True
         except TimeoutError:
             return await _problem(send, "TIMEOUT.READ")
+        finally:
+            if slot:
+                BodyLimit.reading -= 1
         pending = [{"type": "http.request", "body": bytes(body), "more_body": False}]
 
         async def replay():  # then the real receive, so streaming responses still see a disconnect
             return pending.pop() if pending else await receive()
         await self.app(scope, replay, send)
+
+
+class InFlight:
+    """At most IN_FLIGHT requests inside the app at once (after their body arrived); the rest get 503 at once. LIVEZ is
+    never refused, so Render's health check and the uptime probe see a busy service, not a dead one."""
+
+    active = 0
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] == LIVEZ:
+            return await self.app(scope, receive, send)
+        if InFlight.active >= IN_FLIGHT:
+            return await _problem(send, "RES.CPU_THROTTLED")
+        InFlight.active += 1
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            InFlight.active -= 1
 
 
 class OriginLock:
@@ -184,6 +221,7 @@ class OriginLock:
         return await self.app(scope, receive, send)
 
 
+app.add_middleware(InFlight)
 app.add_middleware(BodyLimit)
 app.add_middleware(OriginLock)  # outermost: a refused request reaches nothing else
 
@@ -273,17 +311,28 @@ def livez():
     return {"status": "UP"}
 
 
+HEALTH_TTL = 300
+_HEALTH: dict = {"at": float("-inf"), "err": None}
+
+
 @app.get("/api/v1/health")
 def health():
-    try:
-        with engine.connect() as c:
-            c.execute(text("select 1"))
-    except Exception as e:
-        raise UdcpError("DB.CONNECTION_FAILED", type(e).__name__)
+    """Readiness. The DB verdict is cached HEALTH_TTL for every caller: anonymous probes must not keep Neon awake
+    (ADR-0016 §3). /livez never touches the DB."""
+    if time.monotonic() - _HEALTH["at"] >= HEALTH_TTL:
+        try:
+            with engine.connect() as c:
+                c.execute(text("select 1"))
+            err = None
+        except Exception as e:  # noqa: BLE001  (cached as a verdict, re-raised below)
+            err = type(e).__name__
+        _HEALTH.update(at=time.monotonic(), err=err)
+    if _HEALTH["err"]:
+        raise UdcpError("DB.CONNECTION_FAILED", _HEALTH["err"])
     return {"status": "HEALTHY", "environment": APP_ENV, "components": {"postgres": "HEALTHY"}}
 
 
-STATUS_TTL = 60
+STATUS_TTL = 300
 _STATUS: dict = {"at": 0.0, "body": None}
 _STATUS_LOCK = threading.Lock()
 

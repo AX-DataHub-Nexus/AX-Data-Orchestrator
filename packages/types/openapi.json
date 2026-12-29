@@ -5333,6 +5333,7 @@
   "/api/v1/health": {
    "get": {
     "summary": "Health",
+    "description": "Readiness. The DB verdict is cached HEALTH_TTL for every caller: anonymous probes must not keep Neon awake\n(ADR-0016 \u00a73). /livez never touches the DB.",
     "operationId": "health_api_v1_health_get",
     "responses": {
      "200": {
