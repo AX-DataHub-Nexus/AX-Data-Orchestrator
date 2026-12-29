@@ -25,7 +25,7 @@ export function SourcesCard({ p, tenant, edit, onPick, onEdit }: { p: Proposal; 
         <h3 className="flex items-center gap-2 text-[13px] font-semibold text-body"><Icon name="db" className="size-4 text-sub" />{items.length ? `조건에 맞는 데이터 ${items.length}개` : '조건에 맞는 데이터를 찾지 못했어요'}</h3>
         {understood && (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-sub">
-            <span className="min-w-0 break-words"><span className="font-semibold text-body">이렇게 이해했어요</span> {stripEmoji(understood)}</span>
+            <span className="min-w-0 break-words"><span className="font-semibold text-body">이렇게 이해했어요:</span> {stripEmoji(understood)}</span>
             <button type="button" className={`${btn('grey', 'sm')} ${TAP}`} onClick={() => onEdit(`조건을 이렇게 바꿔 줘: ${understood}`)}>조건 고치기</button>
           </p>
         )}
@@ -39,9 +39,9 @@ export function SourcesCard({ p, tenant, edit, onPick, onEdit }: { p: Proposal; 
             <li key={s.name + (s.page ?? s.preset ?? s.dataset_id ?? '')} className="grid gap-2.5 px-4 py-4">
               <div className="grid gap-1.5">
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold leading-snug text-ink"><span className="min-w-0 break-words">{stripEmoji(s.name)}</span><Chip tone={CHIP[kind][1]}>{CHIP[kind][0]}</Chip></p>
-                {s.why ? <p className="text-[14px] leading-relaxed text-body"><span className="font-semibold">왜 맞는지</span> {stripEmoji(s.why)}</p>
+                {s.why ? <p className="text-[14px] leading-relaxed text-body"><span className="font-semibold">왜 맞는지:</span> {stripEmoji(s.why)}</p>
                   : s.description && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(s.description)}</p>}
-                {!!s.missing?.length && <p className="text-[13px] leading-relaxed text-sub"><span className="font-semibold">알아 둘 점</span> {s.missing.map(stripEmoji).join(' · ')}</p>}
+                {!!s.missing?.length && <p className="text-[13px] leading-relaxed text-sub"><span className="font-semibold">알아 둘 점:</span> {s.missing.map(stripEmoji).join(' · ')}</p>}
               </div>
               {card && (direct || opened === n) && <ConnectionCard i={card} id={`${p.id}-${n}`} tenant={tenant} edit={edit} onAsk={onPick} bare />}
               <div className="flex flex-wrap items-center gap-2">

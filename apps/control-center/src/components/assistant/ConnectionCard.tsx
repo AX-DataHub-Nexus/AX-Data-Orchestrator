@@ -13,7 +13,8 @@ import { RunStatus } from './RunStatus'
 // What to do next, per test result: the person cannot act on a status name.
 const NEXT: Partial<Record<TestResult['result'], (key: string, approval: boolean) => string>> = {
   AUTH_FAILED: (key, approval) => `${key}가 맞지 않는다고 해요. 발급 페이지에서 값을 다시 복사해 빈칸 없이 붙여 넣어 주세요.${approval ? ' 방금 발급받았다면 쓸 수 있을 때까지 시간이 걸릴 수 있어요.' : ''}`,
-  PERMISSION_DENIED: () => '키는 맞지만 이 데이터를 쓸 승인이 아직 없어요. 발급 페이지에서 이용 신청을 했는지 확인해 주세요. 승인되면 키 칸을 비워 둔 채 다시 시험하면 돼요.',
+  // data.go.kr answers a mistyped key the same way as a missing approval (seen 2026-12-30), so both are named
+  PERMISSION_DENIED: (key) => `이 키로는 아직 이 데이터를 열 수 없다고 해요. 발급 페이지에서 이용 신청을 했는지, 승인이 났는지 확인해 주세요. 승인된 뒤에는 키 칸을 비워 둔 채 다시 시험하면 돼요. 이미 승인됐다면 ${key}를 다시 복사해 넣어 주세요.`,
   RATE_LIMITED: () => '이 키로 쓸 수 있는 횟수를 다 썼다고 해요. 키는 다시 넣지 않아도 돼요. 잠시 뒤, 하루 한도라면 내일 다시 시험해 주세요.',
   TIMEOUT: () => '제공 기관이 응답하지 않아요. 키 문제는 아니에요. 몇 분 뒤 다시 시험해 주세요.',
   CONNECTION_FAILED: () => '제공 기관이 요청을 받지 않았어요. 잠시 뒤 다시 시험하고, 계속 안 되면 공식 안내에서 서비스 상태를 확인해 주세요.',
@@ -130,9 +131,9 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
     : unproven ? <p className="text-[13px] text-sub">이 카드는 예전 방식이라 키를 받을 주소를 확인하지 못했어요. 필요한 데이터를 다시 말해 주시면 새로 찾아 드려요.</p>
     : (
       <form noValidate className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void run() }}>
-        {keyed && !connId && (
+        {keyed && (
           <div className="grid gap-2.5">
-            {!!i.steps?.length && (
+            {!connId && !!i.steps?.length && (
               <ol className="grid gap-1.5 text-[14px] leading-relaxed text-body">
                 {i.steps.map((s, n) => <li key={s} className="grid grid-cols-[20px_1fr] gap-2"><span aria-hidden="true" className="font-semibold tabular-nums text-primary-text">{n + 1}</span><span className="min-w-0">{stripEmoji(s)}</span></li>)}
               </ol>
