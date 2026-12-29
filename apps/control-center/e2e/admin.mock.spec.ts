@@ -78,6 +78,10 @@ test('unknown sign-in state is shown as unknown', async ({ page }) => {
   await page.goto(MEMBER)
   await expect(page.locator('dt', { hasText: /^로그인$/ }).locator('+ dd')).toContainText('알 수 없음')
   await expect(page.getByText('로그인할 수 있어요')).toHaveCount(0)
+  await page.unrouteAll()
+  await mockAdmin(page, member({ sign_in: 'blocked', block: { id: 9, reason: 'operator.manual', created_at: '2026-12-29T15:30:00Z', by_email: 'member0@example.com' } }))
+  await page.reload()
+  await expect(page.getByText('다른 계정이 제한돼서 함께 막혔어요')).toBeVisible()
 })
 
 test('block: warned before, reason required, leftovers shown after', async ({ page }) => {

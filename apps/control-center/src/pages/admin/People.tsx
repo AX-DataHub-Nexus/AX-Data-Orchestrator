@@ -9,7 +9,7 @@ type Detail = {
   workspaces: { tenant_id: string; slug: string; name: string; state: string; role: keyof typeof ROLE_KO; joined_at: string }[]
   consents: { doc: string; version: string; accepted_at: string }[]
   audit: { tenant_id: string; slug: string; seq: number; occurred_at: string; action: string; target_type: string | null; target_id: string | null }[]
-  block: { id: number; reason: string; created_at: string; by_email: string | null } | null
+  block: { id: number; reason: string; created_at: string; by_email: string | null } | null  // by_email: the block sits on another account with this address
   sign_in: 'ok' | 'blocked' | 'unknown'; sole_owner_of: { id: string; slug: string }[]
 }
 type Block = { id: number; user_sub: string; email: string | null; reason: string; tenant_id: string | null; created_at: string; lifted_at: string | null; lifted_by: string | null }
@@ -88,7 +88,7 @@ export function MemberDetail({ sub }: { sub: string }) {
                 })}>세션 강제 종료</button>
                 <button className={btn(b ? 'primary' : 'danger', 'sm')} onClick={() => setAction(b ? liftAction(name, b.id) : blockAction(name, data.sole_owner_of))}>{b ? '이용 제한 해제' : '이용 제한'}</button>
               </>} />
-            {b && <p role="status" className="rounded-xl border border-err/20 bg-err-weak px-4 py-3 text-[14px] text-err">이용 제한 중 · {REASON_KO[b.reason] ?? b.reason} · {when(b.created_at)}{b.by_email ? ` · ${b.by_email}` : ''}</p>}
+            {b && <p role="status" className="rounded-xl border border-err/20 bg-err-weak px-4 py-3 text-[14px] text-err">이용 제한 중 · {REASON_KO[b.reason] ?? b.reason} · {when(b.created_at)}{b.by_email && ` · 같은 이메일(${b.by_email})을 쓰는 다른 계정이 제한돼서 함께 막혔어요`}</p>}
             {b && left && (left.cleanup_failed > 0 || !left.sessions_ended) && (
               <div role="alert" className="grid gap-1 rounded-xl border border-warn/20 bg-warn-weak px-4 py-3 text-[14px] text-warn">
                 <p className="font-semibold">제한은 됐지만 정리하지 못한 것이 있어요</p>
