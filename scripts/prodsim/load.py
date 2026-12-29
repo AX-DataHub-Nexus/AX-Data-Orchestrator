@@ -272,6 +272,20 @@ def rows() -> None:
     print(json.dumps({"step": "rows", "pages": out, "rss_peak": s.peak, "mem_after": mem()}))
 
 
+def queue_upload() -> None:
+    """Upload a ~9.5 MiB CSV (its ingest is the longest job here) and print the dataset id (hard-kill test)."""
+    import csv as _csv
+    import io
+    buf = io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(list(row(0)))
+    for i in range(70000):
+        w.writerow(list(row(i).values()))
+    with client(300) as c:
+        r = _upload(c, buf.getvalue().encode(), "kill.csv")
+    print(ok(r)["id"])
+
+
 def refresh() -> None:
     """Queue a refresh of /big and print the job id (graceful-shutdown test)."""
     with client() as c:
@@ -386,4 +400,4 @@ if __name__ == "__main__":
         print(json.dumps(mem()))
     else:
         {"setup": setup, "exports": exports, "ingest": ingest, "refresh": refresh, "poll": poll,
-         "slowloris": slowloris, "bigbody": bigbody, "upload": upload, "rows": rows}[cmd]()
+         "slowloris": slowloris, "bigbody": bigbody, "upload": upload, "rows": rows, "queue_upload": queue_upload}[cmd]()

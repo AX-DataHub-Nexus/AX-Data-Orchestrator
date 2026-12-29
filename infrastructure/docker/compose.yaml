@@ -102,7 +102,7 @@ services:
     deploy: {resources: {limits: {memory: 2g}}}
 
   es-fixture:  # a source for connection tests only: security on (basic + API keys), HTTP without TLS on loopback
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.3@sha256:0768db3277f2e60f57fdefdb225ee0be786b5d682feeb1ff162478b95ae13d4c
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
     profiles: [fixtures]
     environment:
       discovery.type: single-node
@@ -160,7 +160,7 @@ services:
   # S3-compatible object storage for local dev (Apache-2.0). Production: AWS S3 / Ceph RGW. See ADR-0004.
   s3:
     <<: *restart
-    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     profiles: [core]
     command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json",
               "-master.volumeSizeLimitMB=1024"]
@@ -211,7 +211,7 @@ services:
 
   tempo:
     <<: *restart
-    image: grafana/tempo:3.0.0@sha256:1ce31d6d7ffab62189685e8c47881d4a561c5d38bd0dbd66e40ca83cef07923d
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
     profiles: [observability]
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
@@ -221,7 +221,7 @@ services:
 
   grafana:
     <<: *restart
-    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     profiles: [observability]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}

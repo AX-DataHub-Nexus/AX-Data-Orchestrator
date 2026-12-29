@@ -17,6 +17,7 @@ from .auth import Principal, TenantCtx, memberships_of, principal, tenant, tenan
 from .config import LEGAL_VERSION, WORKSPACE_EXPORT_MAX_BYTES
 from .db import engine, tenant_session
 from .errors import UdcpError
+from .platform_admin import is_admin
 from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1")
@@ -34,7 +35,7 @@ class TenantIn(BaseModel):
 @router.get("/me")
 def me(p: Principal = Depends(principal)):
     return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub), "legal_version": LEGAL_VERSION,
-            "consent_required": consent_required(consents_of(p.sub))}
+            "consent_required": consent_required(consents_of(p.sub)), "platform_admin": is_admin(p)}
 
 
 CONSENT_DOCS = {"terms", "privacy", "age14"}
@@ -236,6 +237,9 @@ def signup_allowed(email: str | None, hd: str | None = None) -> bool:
     return False
 
 
+TENANTS_SERVICE_PER_DAY = int(os.environ.get("UDCP_TENANTS_SERVICE_PER_DAY", "30"))
+
+
 @router.post("/tenants", status_code=201)
 def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(principal)):
     if consent_required(consents_of(p.sub)):
@@ -253,6 +257,8 @@ def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(princ
         made = c.execute(text("select platform.created_count(:s)"), {"s": p.sub}).scalar_one()  # stepping down frees nothing
         if max(owned, made) >= MAX_OWNED_TENANTS:
             raise UdcpError("PERM.DENIED", "workspace limit reached")
+        if not ratelimit.take("service", "tenant_create", TENANTS_SERVICE_PER_DAY, 86400):  # open sign-up: all of Nexus
+            raise UdcpError("RATE.LIMITED", "service-wide workspace creation cap reached today")
         tid = c.execute(text("select platform.provision_tenant(:slug, :name, :sub, :email)"),
                         {"slug": body.slug, "name": body.name, "sub": p.sub, "email": p.email}).scalar_one()
     with tenant_session(tid) as s:

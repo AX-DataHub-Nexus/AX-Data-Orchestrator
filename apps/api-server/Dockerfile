@@ -1,7 +1,7 @@
 # API and worker image (ADR-0012 §3, ADR-0016 §1·§4·§6). Build context: the repo root (migrations live in database/).
 #   docker build -f apps/api-server/Dockerfile -t udcp-api .
 # Dev (`make api`, compose.yaml) does not use this image. Render runs it as is.
-FROM python:3.13.18-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS build
+FROM python:3.15.3-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 RUN pip install --no-cache-dir uv
 WORKDIR /srv/apps/api-server
@@ -9,7 +9,7 @@ COPY apps/api-server/pyproject.toml apps/api-server/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 # Runtime: no uv or pip cache, only the venv (same base image, so the venv's python link still resolves).
-FROM python:3.13.18-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+FROM python:3.15.3-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 # MALLOC_ARENA_MAX: fewer glibc arenas for a threaded Python in 512 MB (ADR-0016 §4).
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 PATH=/srv/apps/api-server/.venv/bin:$PATH
 # GID 1000: Render secret files (/etc/secrets/*) are readable by that group (render.com/docs/docker-secrets).

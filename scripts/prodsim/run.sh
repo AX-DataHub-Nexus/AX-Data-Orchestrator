@@ -4,9 +4,12 @@
 #   scripts/prodsim/run.sh suite          make fixtures, make test, make test-clean, make e2e (dev stack)
 # Everything it starts is named zz-prodsim-* and removed on exit. It never reads .env or .local/ (suite: the Makefile does).
 set -uo pipefail
+# run a private copy: bash reads a script as it goes, so editing run.sh during a 30-minute run would break it
+if [ -z "${PRODSIM_COPY:-}" ]; then c=$(mktemp -t zz-prodsim-run.XXXXXX); cp "$0" "$c"; PRODSIM_COPY="$c" PRODSIM_HERE="$(cd "$(dirname "$0")" && pwd)" exec bash "$c" "$@"; fi
+trap 'rm -f "$PRODSIM_COPY"' EXIT
 MODE=${1:-smoke}
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-HERE="$ROOT/scripts/prodsim"
+HERE=$PRODSIM_HERE
+ROOT=$(cd "$HERE/../.." && pwd)
 WORK=$(mktemp -d -t zz-prodsim.XXXXXX)
 chmod 700 "$WORK"
 IMG=zz-prodsim-api:latest
@@ -31,7 +34,7 @@ if [ "$MODE" = suite ]; then
   stop_suite() {
     for p in "${pids[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done  # each was started with setsid: its whole group
     [ -n "$mine" ] && $COMPOSE --profile fixtures stop $mine >/dev/null 2>&1 && $COMPOSE --profile fixtures rm -f $mine >/dev/null 2>&1
-    rm -rf "$WORK"
+    rm -rf "$WORK" "$PRODSIM_COPY"
   }
   trap stop_suite EXIT
   log "fixtures (starting: ${mine:-none})"; make fixtures >"$WORK/fixtures.log" 2>&1; res "fixtures exit=$?"
@@ -42,7 +45,7 @@ if [ "$MODE" = suite ]; then
   E2E_API=8001 E2E_UI=5174
   for port in $E2E_API $E2E_UI; do ss -ltn | grep -q ":$port " && { res "e2e SKIPPED (port $port in use)"; exit 0; }; done
   pgrep -f "udcp.worker" >/dev/null || { setsid make worker >"$WORK/worker.log" 2>&1 & pids+=($!); }
-  (cd apps/api-server && set -a && . ../../.env && set +a && exec setsid uv run uvicorn udcp.main:app --host 127.0.0.1 --port $E2E_API) \
+  (cd apps/api-server && set -a && . ../../.env && set +a && UDCP_EGRESS_ALLOWLIST=127.0.0.1:$PG_PORT exec setsid uv run uvicorn udcp.main:app --host 127.0.0.1 --port $E2E_API) \
     >"$WORK/api.log" 2>&1 & pids+=($!)
   printf '%s\n' "import base from '$ROOT/apps/control-center/vite.config.ts'" \
     "const c = typeof base === 'function' ? base({ mode: 'development', command: 'serve' }) : base" \
@@ -65,7 +68,7 @@ cleanup() {
   docker rm -f zz-prodsim-api zz-prodsim-boot zz-prodsim-pg zz-prodsim-kv zz-prodsim-s3 zz-prodsim-tls >/dev/null 2>&1
   docker volume ls -q --filter name=zz-prodsim | xargs -r docker volume rm >/dev/null 2>&1
   docker network rm $NET >/dev/null 2>&1
-  rm -rf "$WORK"
+  rm -rf "$WORK" "$PRODSIM_COPY"
   echo "removed: containers zz-prodsim-*, volumes zz-prodsim-*, network $NET, $WORK (throwaway DB $DB went with the container)"
 }
 trap cleanup EXIT
@@ -247,6 +250,19 @@ export PID=$(docker inspect -f '{{.State.Pid}}' zz-prodsim-api)
 t0=$(date +%s)
 for i in $(seq 200); do s=$(jobstate); [[ $s == COMPLETED* || $s == FAILED* || $s == CANCELLED* ]] && break; sleep 3; done
 res "job recovery: $s after $(( $(date +%s) - t0 ))s from restart"
+
+log "hard kill (Render's SIGKILL after its grace) during an upload ingest, then lease recovery"
+UP=$($PY "$HERE/load.py" queue_upload)
+JOB=$(psu -d $DB -At -c "select id from platform.jobs where dataset_id = '$UP' order by created_at desc limit 1")
+for i in $(seq 240); do s=$(jobstate); [[ $s == RUNNING* ]] && break; sleep 0.5; done
+res "upload job before kill: $s"
+docker kill -s KILL zz-prodsim-api >/dev/null; res "after SIGKILL: $(jobstate)"
+docker start zz-prodsim-api >/dev/null
+res "boot after kill: $(boot zz-prodsim-api)"
+export PID=$(docker inspect -f '{{.State.Pid}}' zz-prodsim-api)
+t0=$(date +%s)
+for i in $(seq 200); do s=$(jobstate); [[ $s == COMPLETED* || $s == FAILED* || $s == CANCELLED* ]] && break; sleep 3; done
+res "job recovery after SIGKILL: $s after $(( $(date +%s) - t0 ))s from restart (lease 60 s)"
 
 log "Neon: idle DB activity for $IDLE_MIN min (statements by app/system roles, new connections), livez every 60 s"
 sleep 15

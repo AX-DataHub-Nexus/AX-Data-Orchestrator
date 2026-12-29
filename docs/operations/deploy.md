@@ -33,13 +33,13 @@ psql "postgresql://neondb_owner@<직접 호스트>/udcp?sslmode=require" -v ON_E
 
 ### R4. Render
 1. 저장소를 연결하고 **Blueprint**로 `render.yaml`을 적용한다. 웹 `ax-cdp-product`와 Key Value `ax-cdp-product-kv`가 생긴다. 자동 배포는 끔(`autoDeployTrigger: off`).
-2. Blueprint가 묻는 `sync: false` 값을 넣는다: `DATABASE_URL_APP`, `DATABASE_URL_SYSTEM`, `VALKEY_HOST`(KV 내부 URL `redis://red-xxxx:6379`의 `red-xxxx`), `UDCP_ORIGIN_SECRET`(32자 이상 난수), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `UDCP_SIGNUP_ALLOW`, `GEMINI_API_KEY`.
+2. Blueprint가 묻는 `sync: false` 값을 넣는다: `DATABASE_URL_APP`, `DATABASE_URL_SYSTEM`, `VALKEY_HOST`(KV 내부 URL `redis://red-xxxx:6379`의 `red-xxxx`), `UDCP_ORIGIN_SECRET`(32자 이상 난수), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `UDCP_SIGNUP_ALLOW`, `GEMINI_API_KEY`, 그리고 라우터를 쓸 때 `UDCP_AI_FREELLMAPI_URL`, `FREELLMAPI_API_KEY`, `UDCP_FREELLM_BACKUP_TOKEN`(`deploy/freellm-space/README.md`). 이미 만든 Blueprint에 새 `sync: false` 값은 Dashboard에서 직접 넣는다.
 3. 고정 값은 `render.yaml`에 있다: `APP_ENV=production`, `UDCP_INPROCESS_WORKER=1`, `UDCP_WORKER_SLOTS=1`, `WEB_CONCURRENCY=1`, `UDCP_SWEEP_EVERY=3600`, `UDCP_DB_NULLPOOL=1`, `UDCP_MAX_RAW_MB=10`, `UDCP_XLSX_MAX_ROWS=15000`, `UDCP_JSONL_CACHE_MB=16`, `UDCP_SECRET_SOURCE=render`, `UDCP_KEK_FILE=/etc/secrets/udcp_kek`, `UDCP_SESSION_SECRET_FILE=/etc/secrets/udcp_session_secret`, `MAIL_TRANSPORT=brevo`, `UDCP_FREE_TIER_GUARD=on`, `UDCP_FREE_EGRESS_SOFT_MB=3000`, `UDCP_FREE_EGRESS_MB=3500`, `UDCP_FREE_EGRESS_RESERVE_MB=4000`, `CONSOLE_URL`, `S3_REGION=auto`, `S3_BUCKET_RAW=cdp-product-001`, `VALKEY_PORT=6379`. `UDCP_OTLP_URL`은 넣지 않는다(내보내기 끔).
 4. **비밀 파일**(Environment → Secret Files, Blueprint로는 못 만든다):
    - `udcp_kek`: KEK 키링 `kid:base64,…`. 환경 변수로 넣지 않는다(시작 거부).
    - `udcp_session_secret`: 48바이트 난수 base64.
    - 이미지의 `udcp` 사용자는 그룹 1000에 있어 읽을 수 있다. 권한이 0440/다른 소유자인지는 P0에서 확인한다.
-5. 수동 배포 후 `https://ax-cdp-product.onrender.com/api/v1/livez`가 `{"status":"UP"}`인지, 다른 경로는 `X-Origin-Auth` 없이 404인지 본다.
+5. 수동 배포 후 `https://ax-cdp-product.onrender.com/api/v1/livez`가 `{"status":"UP"}`인지, 다른 경로는 `X-Origin-Auth` 없이 404인지 본다. 예외는 `/api/v1/system/freellm/backup` 하나다. 라우터가 직접 부르므로 오리진 잠금을 통과하고, 대신 `UDCP_FREELLM_BACKUP_TOKEN` bearer가 없으면 401이다(API에 토큰이 없으면 404, 라우터처럼 bearer를 보내면 503: 빈 DB로 떠서 백업을 덮어쓰지 않게).
 6. 무료 웹 서비스는 워크스페이스에 **하나만** 깨워 둔다(750시간). 스테이징 서비스를 만들지 않는다.
 
 ### R5. Cloudflare Pages
@@ -70,6 +70,19 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
    - `backup`과 `restore-check`는 이 롤이 RLS 표를 빈 표로 읽게 되면(BYPASSRLS도 SELECT 정책도 없음) 덤프하지 않고 FAILED로 멈춘다.
    - 예전 UDCPBK1 사본은 `BACKUP_KEY`로 열린다.
    - 6시간 안의 실수는 Neon 시점 복구(PITR)로 되돌린다.
+   - **Neon 밖(로컬 PG17 등)으로 복원할 때**: 덤프에 Neon 전용 롤(`cloud_admin`, `neon_superuser`)의 `public` 기본 권한 2줄이 들어 있어 `--exit-on-error`가 그 줄에서 멈춘다. TOC에서 그 2줄만 빼고 복원한다. 로컬 서버가 18보다 낮으면 클라이언트는 공식 `postgres:18` 이미지를 쓴다. 지금 `restore-check`는 이 필터가 없어 Neon 덤프에서 같은 오류로 멈출 수 있다(후속 과제).
+   - **수동 리허설 절차(2026-12-29 검증, Neon 접속 없이 덤프 자체와 비교)**:
+     1. 내려받기·열기: `~/.udcp/r2_backup`(ACCESS_KEY, SECRET_KEY)을 한 명령의 환경에만 싣고 `BACKUP_S3_ENDPOINT=https://<계정 ID>.r2.cloudflarestorage.com`, `BACKUP_S3_BUCKET=cdp-product-002`, `BACKUP_S3_REGION=auto`, `BACKUP_PRIVKEY_FILE=~/.udcp/backup_private.key`로 `backup.py`의 `targets()`·`keys(t, "pg/udcp/")`·`s3()`·`unseal()`을 불러 최신 객체를 평문 덤프 파일(0600, 임시 폴더)로 쓴다. 계정 ID는 `wrangler whoami`에 나온다.
+     2. 빈 DB: `docker exec udcp-postgres-1 sh -c 'createdb -U "$POSTGRES_USER" udcp_restore_rehearsal'`
+     3. 복원(컨테이너 안 루프백은 trust라 비밀번호가 필요 없다):
+        ```bash
+        docker run --rm --network container:udcp-postgres-1 -v "$DIR":/d:ro postgres:18 sh -c \
+          'pg_restore -l /d/udcp.dump | grep -v "DEFAULT PRIVILEGES FOR .* cloud_admin" > /tmp/toc &&
+           pg_restore -h 127.0.0.1 -U udcp_admin -d udcp_restore_rehearsal --exit-on-error -L /tmp/toc /d/udcp.dump'
+        ```
+     4. 비교: `pg_restore -a -f - /d/udcp.dump`의 COPY 블록 행 수(표별)와 복원 DB의 `count(*)`(pg_stat_user_tables 전체)를 맞춘다.
+     5. 정리: `dropdb udcp_restore_rehearsal`, 평문 덤프 파일 삭제.
+   - **결과(2026-12-29)**: `pg/udcp/20261229T015804Z.dump.enc`(봉인 166,985바이트, UDCPBK2 → 덤프 166,917바이트, pg_dump 18.7, 서버 18.7). pg_restore 18.7로 로컬 PostgreSQL 17.12에 복원 exit 0(Neon 기본 권한 2줄 제외). 표 31개 행 수 덤프와 모두 일치, 합계 30행(platform.tenants 1, memberships 1, consents 3, connections 1, datasets 1, jobs 1, audit.audit_events 4). alembic 0037, RLS 정책 44개, FORCE RLS 표 30개. 리허설 DB와 평문 덤프는 지웠다. Neon 원본과의 비교는 하지 않았다(운영 DB 접속 없음).
 
 ### R8. 점검(주 1회)
 Render Metrics의 Outbound Bandwidth(5GB), Neon 사용량(CU-시간 100, 송신 5GB), Pages Functions 요청 수(하루 10만), Actions backup 실행 기록.
@@ -101,14 +114,17 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 
 ## 9. AI 데이터 처리: 운영자 확인표 (P0-5)
 - [ ] 운영 `.env`의 `GEMINI_API_KEY`는 **결제가 연결된 유료 등급 프로젝트** 키다. 무료 등급은 Google이 입력과 출력을 제품 개선에 쓰고 사람이 검토할 수 있다(Gemini API 추가 약관). 무료 등급 키는 운영에 넣지 않는다.
-- [ ] `UDCP_AI_FREELLMAPI_URL`, `FREELLMAPI_API_KEY`는 운영에 두지 않는다. `render.yaml`에는 없다. 이 라우터는 여러 무료 공급자로 요청을 돌리므로, 어느 나라 어느 회사로 가는지와 학습에 쓰이는지를 처리방침에 적을 수 없다.
-- [ ] `UDCP_AI_FREE_MODEL`은 `gemini:`로 시작한다(기본값 `gemini:gemini-3.5-flash-lite`).
+- [ ] 기본 채팅 모델은 FreeLLMAPI 라우터다(사용자 결정 2026-12-29). Hugging Face Space에 올리는 절차는 `deploy/freellm-space/README.md`. Render에 `UDCP_AI_FREELLMAPI_URL`, `FREELLMAPI_API_KEY`, `UDCP_FREELLM_BACKUP_TOKEN`을 넣으면 기본 모델이 `freellmapi:auto`가 된다. 빼면 예전처럼 `gemini:gemini-3.5-flash-lite`.
+- [ ] 에이전트와 데이터 가공의 내용은 라우터를 거쳐 무료 등급 공급자(Groq, Cerebras, NVIDIA, OpenRouter, Google, Mistral, Cohere 중 키를 넣은 곳)로 간다. 무료 등급은 학습에 쓰일 수 있다. 처리방침 4항(`Legal.tsx`)의 공급자 목록이 Space에 넣은 키(`~/.udcp/freellm_providers.env`)와 같은지 본다. 공급자를 더하면 처리방침부터 고친다.
+- [ ] `UDCP_AI_FREE_MODEL`은 비워 둔다. 넣으면 그 값이 라우터보다 먼저다.
 - [ ] 워크스페이스가 자기 AI 키를 등록하면 그 공급자와의 관계는 고객 책임이다. 처리방침에 그렇게 적혀 있는지 본다.
 - [ ] 처리방침 '4. 처리 위탁과 국외 이전' 표가 아래와 맞는지 본다. 바꿀 때는 `apps/control-center/src/pages/site/Legal.tsx`의 표에 붙여 넣는다(프런트엔드 담당이 반영).
 
 붙여 넣을 행(받는 곳 / 내용 / 국가):
 ```
 ['Google LLC', '에이전트와 데이터 가공의 AI 처리(Gemini API 유료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 이용자가 요청할 때만 보내며, Google은 이 내용을 모델 학습에 쓰지 않습니다', '미국'],
+['Hugging Face, Inc.', '무료 AI 모델 라우터 운영(Hugging Face Spaces)', '미국'],
+['Groq, Cerebras, NVIDIA, OpenRouter, Google, Mistral AI, Cohere', '에이전트와 데이터 가공의 AI 처리(무료 등급, 라우터가 요청마다 한 곳을 고름). 무료 등급은 입력과 출력을 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere)'],
 ['Render Services, Inc.', '서비스 서버와 세션 캐시 운영(Render, 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Neon', '데이터베이스 운영(Neon, AWS 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Cloudflare, Inc.', '데이터셋 파일과 암호화한 백업 사본 보관(R2)', '미국 등 Cloudflare 데이터센터 소재국'],
@@ -116,7 +132,7 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 ```
 표 다음 문단:
 ```
-국외 이전의 근거: 「개인정보 보호법」 제28조의8 제1항 제3호(서비스 제공 계약의 이행을 위한 처리위탁·보관으로서 처리방침에 공개). 이전 시기와 방법: 서비스 이용 시점에 암호화된 네트워크(TLS)로 전송합니다. 보유 기간: 위탁 계약이 끝나거나 회원이 탈퇴할 때까지이며, 백업 사본은 최대 14일 뒤 삭제됩니다. 에이전트와 AI 가공 기능을 쓰지 않으면 Gemini로는 내용이 전송되지 않습니다. 서버 보관과 백업은 서비스 제공에 꼭 필요하므로, 이를 거부하면 서비스를 이용할 수 없습니다.
+국외 이전의 근거: 「개인정보 보호법」 제28조의8 제1항 제3호(서비스 제공 계약의 이행을 위한 처리위탁·보관으로서 처리방침에 공개). 이전 시기와 방법: 서비스 이용 시점에 암호화된 네트워크(TLS)로 전송합니다. 보유 기간: 위탁 계약이 끝나거나 회원이 탈퇴할 때까지이며, 백업 사본은 최대 14일 뒤 삭제됩니다. 에이전트와 AI 가공 기능을 쓰지 않으면 AI 공급자로는 내용이 전송되지 않습니다. 서버 보관과 백업은 서비스 제공에 꼭 필요하므로, 이를 거부하면 서비스를 이용할 수 없습니다.
 ```
 - `Legal.tsx`가 원본이다(Render·Neon·Cloudflare·GitHub·Brevo, 국외 이전 세부 표 포함). 위 행은 요약이고, 다르면 `Legal.tsx`를 따른다. 운영 지표 내보내기는 꺼져 있다(`UDCP_OTLP_URL` 없음). 확인 필요(사용자): R2 버킷 위치, Brevo 대신 다른 메일 릴레이를 쓰면 그 회사와 국가로 바꾼다. 법률 문구는 최종적으로 사람(법무 또는 개인정보 담당)이 확인한다.
 

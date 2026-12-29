@@ -30,6 +30,21 @@ def test_health_uses_real_db():
     assert len(r.headers["x-trace-id"]) == 32
 
 
+def test_health_caches_the_db_verdict(monkeypatch):
+    """Anonymous probes must not wake Neon on every call (review H3): one DB check per HEALTH_TTL."""
+    from udcp import main
+
+    class Down:
+        def connect(self):
+            raise ConnectionError("db down")
+    monkeypatch.setattr(main, "_HEALTH", {"at": float("-inf"), "err": None})  # restored afterwards
+    assert client.get("/api/v1/health").status_code == 200
+    monkeypatch.setattr(main, "engine", Down())
+    assert client.get("/api/v1/health").status_code == 200  # cached verdict: the DB is not touched
+    main._HEALTH["at"] = float("-inf")
+    assert client.get("/api/v1/health").json()["error_code"] == "DB.CONNECTION_FAILED"
+
+
 def test_traceparent_is_propagated():
     r = client.get("/api/v1/health", headers={"traceparent": f"00-{TRACE}-b7ad6b7169203331-01"})
     assert r.headers["x-trace-id"] == TRACE

@@ -26,20 +26,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: backup
-    env:
+    env:  # secrets are step-level, only on the steps that run our code (not on checkout, apt or third-party actions)
       APP_ENV: production
       PG_DATABASE: udcp
-      PG_DUMP_DSN: ${{ secrets.BACKUP_DSN }}
-      BACKUP_PUBKEY: ${{ secrets.BACKUP_PUBKEY }}
-      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
       BACKUP_S3_BUCKET: cdp-product-002
-      BACKUP_S3_ACCESS_KEY: ${{ secrets.BACKUP_S3_ACCESS_KEY }}
-      BACKUP_S3_SECRET_KEY: ${{ secrets.BACKUP_S3_SECRET_KEY }}
       BACKUP_S3_REGION: auto
-      S3_ENDPOINT: ${{ secrets.SRC_S3_ENDPOINT }}
       S3_BUCKET_RAW: cdp-product-001
-      S3_ACCESS_KEY: ${{ secrets.SRC_S3_ACCESS_KEY }}
-      S3_SECRET_KEY: ${{ secrets.SRC_S3_SECRET_KEY }}
       S3_REGION: auto
       UDCP_FREE_TIER_GUARD: "on"
     steps:
@@ -48,6 +40,15 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Required settings are present (no symmetric-key fallback here)
+        env:
+          PG_DUMP_DSN: ${{ secrets.BACKUP_DSN }}
+          BACKUP_PUBKEY: ${{ secrets.BACKUP_PUBKEY }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_ACCESS_KEY: ${{ secrets.BACKUP_S3_ACCESS_KEY }}
+          BACKUP_S3_SECRET_KEY: ${{ secrets.BACKUP_S3_SECRET_KEY }}
+          S3_ENDPOINT: ${{ secrets.SRC_S3_ENDPOINT }}
+          S3_ACCESS_KEY: ${{ secrets.SRC_S3_ACCESS_KEY }}
+          S3_SECRET_KEY: ${{ secrets.SRC_S3_SECRET_KEY }}
         run: |
           for v in PG_DUMP_DSN BACKUP_PUBKEY BACKUP_S3_ENDPOINT BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY; do
             if [ -z "${!v}" ]; then echo "::error::backup: $v is not set in environment 'backup'"; exit 1; fi
@@ -65,7 +66,18 @@ jobs:
       - name: Backup
         working-directory: apps/api-server
         run: PYTHONPATH=. uv run --no-sync python ../../scripts/backup.py backup
+        env:
+          PG_DUMP_DSN: ${{ secrets.BACKUP_DSN }}
+          BACKUP_PUBKEY: ${{ secrets.BACKUP_PUBKEY }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_ACCESS_KEY: ${{ secrets.BACKUP_S3_ACCESS_KEY }}
+          BACKUP_S3_SECRET_KEY: ${{ secrets.BACKUP_S3_SECRET_KEY }}
+          S3_ENDPOINT: ${{ secrets.SRC_S3_ENDPOINT }}
+          S3_ACCESS_KEY: ${{ secrets.SRC_S3_ACCESS_KEY }}
+          S3_SECRET_KEY: ${{ secrets.SRC_S3_SECRET_KEY }}
       - name: Free-plan usage (fails at 80%)
         if: success() || failure()
         working-directory: apps/api-server
         run: PYTHONPATH=. uv run --no-sync python ../../scripts/backup.py usage-check
+        env:  # reads platform.free_* only
+          PG_DUMP_DSN: ${{ secrets.BACKUP_DSN }}

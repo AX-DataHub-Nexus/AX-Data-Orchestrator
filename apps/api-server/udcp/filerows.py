@@ -17,6 +17,7 @@ from .errors import UdcpError
 
 KINDS = (".csv", ".tsv", ".xlsx", ".json", ".jsonl", ".ndjson", ".zip")
 MAX_ENTRIES = 200
+MAX_CELLS = 400_000  # rows x columns held in memory for one file (Render free: 512 MB with the API in the same process)
 _UNSAFE = re.compile(r"(^|[\\/])\.\.([\\/]|$)|^[\\/]|^[A-Za-z]:")
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -94,6 +95,7 @@ def _table(rows_in, limit: int) -> tuple[list[dict], bool]:
     if head is None:
         return [], False
     cols, rows = _header(list(head)[:profile.MAX_FIELDS]), []
+    limit = min(limit, MAX_CELLS // max(len(cols), 1))  # 200 columns x 100k one-character rows was 1.2 GB: cap cells
     for r in it:
         if len(rows) >= limit:
             return rows, True
@@ -143,9 +145,9 @@ def _xlsx(b: bytes, cap: int) -> tuple[list[dict], bool]:
                       for si in ET.fromstring(_read(z, "xl/sharedStrings.xml", budget)).findall("m:si", _NS)]
         if path not in names or _UNSAFE.search(path):
             raise UdcpError("DATA.NO_RECORDS", "sheet part missing")
-        grid = []
+        grid, cells = [], 0
         for row in ET.fromstring(_read(z, path, budget)).iterfind("m:sheetData/m:row", _NS):
-            if len(grid) > profile.MAX_ROWS:
+            if len(grid) > profile.MAX_ROWS or cells > MAX_CELLS:
                 break
             vals: list = []
             for c in row.findall("m:c", _NS):
@@ -169,23 +171,25 @@ def _xlsx(b: bytes, cap: int) -> tuple[list[dict], bool]:
                 vals += [None] * (i - len(vals) + 1)
                 vals[i] = val
             grid.append(vals)
+            cells += len(vals)
     except ET.ParseError:
         raise UdcpError("VAL.UNSUPPORTED_FILE", "malformed xlsx") from None
     return _table(grid, profile.MAX_ROWS)
 
 
 def _jsonl(b: bytes) -> tuple[list[dict], bool]:
-    rows = []
+    rows, cells = [], 0
     for n, line in enumerate(_text(b).splitlines(), 1):
         if not line.strip():
             continue
-        if len(rows) >= profile.MAX_ROWS:
+        if len(rows) >= profile.MAX_ROWS or cells >= MAX_CELLS:
             return rows, True
         try:
             v = json.loads(line)
         except (ValueError, RecursionError):
             raise UdcpError("VAL.UNSUPPORTED_FILE", f"line {n} is not JSON") from None
         rows.append(profile.flatten(v) if isinstance(v, dict) else {"value": v})
+        cells += len(rows[-1])
     return rows, False
 
 

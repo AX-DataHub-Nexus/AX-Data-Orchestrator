@@ -17,7 +17,6 @@
 """
 import hashlib
 import hmac
-import ipaddress
 import json
 import logging
 import os
@@ -360,13 +359,8 @@ def verify_id_token(p: dict, idt: str, nonce: str) -> dict:
 
 
 def _client_net(request: Request) -> str:
-    """The rate-limit identity of a client: its IPv4 address, or its IPv6 /64 (one host owns a whole /64)."""
-    host = request.client.host if request.client else "-"
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return host
-    return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else host
+    """The rate-limit identity of a client (ratelimit.net)."""
+    return ratelimit.net(request.client.host if request.client else "-")
 
 
 def _csrf_ok(request: Request) -> bool:

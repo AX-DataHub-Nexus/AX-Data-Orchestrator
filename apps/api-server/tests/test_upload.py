@@ -102,6 +102,21 @@ def test_upload_lands_a_version_in_parts_and_cleans_up(ws, monkeypatch):
     assert client.delete(f"/api/v1/datasets/{did}", headers=h(u, tid)).status_code == 204
 
 
+def test_a_wide_file_is_cut_by_cells_not_only_rows():
+    data = (",".join(f"c{i}" for i in range(200)) + "\n" + "1\n" * 100_000).encode()  # 200 KB that held 1.2 GB
+    got, _, _, cut = filerows.rows("a.csv", data, 10 << 20)
+    assert cut and len(got) * 200 <= filerows.MAX_CELLS
+
+
+def test_upload_parts_are_capped_per_person_a_day(ws, monkeypatch):
+    u, tid = ws
+    monkeypatch.setattr(datasets, "UPLOAD_PARTS_PER_DAY", 2)
+    uid = str(uuid.uuid4())
+    codes = [_post(u, tid, b"a\n1\n", filename="x.csv", upload_id=uid, part=n, parts=5).status_code for n in range(3)]
+    assert codes == [202, 202, 429]
+    assert storage.keys(f"staging/{tid}/{uid}/") != [] and not storage.keys(f"raw/{tid}/staging/")  # outside raw/
+
+
 def test_upload_errors_are_catalog_codes(ws, monkeypatch):
     u, tid = ws
     r = _post(u, tid, b"MZ", filename="x.exe")

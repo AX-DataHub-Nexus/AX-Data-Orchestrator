@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .config import APP_ENV, EGRESS_IPS
-from . import freetier, metrics, ratelimit, storage, tracing
+from . import freellm, freetier, metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
 from .redact import install as install_redaction
@@ -40,6 +40,7 @@ from .pipelines import router as pipelines_router
 from .apitokens import router as apitokens_router
 from .webhooks import router as webhooks_router
 from .tenants import router as tenants_router
+from .platform_admin import router as platform_admin_router
 from .session import check_environment as check_identity, dev_router as dev_session_router, router as session_router
 
 install_redaction()
@@ -195,7 +196,8 @@ class InFlight:
 
 class OriginLock:
     """ADR-0016 §1, outermost: with UDCP_ORIGIN_SECRET set, only the Pages Function (which adds X-Origin-Auth) gets in;
-    everything else is a 404, except the uptime probe on LIVEZ. Only then is X-Client-IP (CF-Connecting-IP, set by the
+    everything else is a 404, except the uptime probe on LIVEZ and the FreeLLMAPI router's backup target (freellm.PATH,
+    called by the router itself and guarded by its own bearer token; the client IP is not trusted there). Only then is X-Client-IP (CF-Connecting-IP, set by the
     Function after dropping the incoming one) trusted as the client address for rate limits, free-tier and audit."""
 
     def __init__(self, app):
@@ -204,7 +206,7 @@ class OriginLock:
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "lifespan"):  # no websockets here: refuse them before anything else runs
             return await send({"type": "websocket.close", "code": 1008})
-        if scope["type"] != "http" or not ORIGIN_SECRET or scope["path"] == LIVEZ:
+        if scope["type"] != "http" or not ORIGIN_SECRET or scope["path"] in (LIVEZ, freellm.PATH):
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
         if not hmac.compare_digest(headers.get(b"x-origin-auth", b""), ORIGIN_SECRET):
@@ -296,6 +298,8 @@ app.include_router(billing_router)
 app.include_router(pipelines_router)
 app.include_router(apitokens_router)
 app.include_router(webhooks_router)
+app.include_router(platform_admin_router)
+app.include_router(freellm.router)
 
 
 @app.get(LIVEZ)
@@ -305,17 +309,28 @@ def livez():
     return {"status": "UP"}
 
 
+HEALTH_TTL = 300
+_HEALTH: dict = {"at": float("-inf"), "err": None}
+
+
 @app.get("/api/v1/health")
 def health():
-    try:
-        with engine.connect() as c:
-            c.execute(text("select 1"))
-    except Exception as e:
-        raise UdcpError("DB.CONNECTION_FAILED", type(e).__name__)
+    """Readiness. The DB verdict is cached HEALTH_TTL for every caller: anonymous probes must not keep Neon awake
+    (ADR-0016 §3). /livez never touches the DB."""
+    if time.monotonic() - _HEALTH["at"] >= HEALTH_TTL:
+        try:
+            with engine.connect() as c:
+                c.execute(text("select 1"))
+            err = None
+        except Exception as e:  # noqa: BLE001  (cached as a verdict, re-raised below)
+            err = type(e).__name__
+        _HEALTH.update(at=time.monotonic(), err=err)
+    if _HEALTH["err"]:
+        raise UdcpError("DB.CONNECTION_FAILED", _HEALTH["err"])
     return {"status": "HEALTHY", "environment": APP_ENV, "components": {"postgres": "HEALTHY"}}
 
 
-STATUS_TTL = 60
+STATUS_TTL = 300
 _STATUS: dict = {"at": 0.0, "body": None}
 _STATUS_LOCK = threading.Lock()
 

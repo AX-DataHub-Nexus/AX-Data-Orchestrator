@@ -319,5 +319,5 @@ class EgressMeter:
 
 def _ip_ok(scope) -> bool:
     from . import ratelimit
-    ip = (scope.get("client") or ("?", 0))[0]
+    ip = ratelimit.net((scope.get("client") or ("?", 0))[0])
     return ratelimit.take(f"ip:{ip}", scope["path"].rsplit("/", 1)[-1], IP_RATE, 60)
