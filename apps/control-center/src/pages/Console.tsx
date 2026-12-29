@@ -68,11 +68,8 @@ const MENU: Section[] = [
     { to: '/app/audit', icon: 'log', label: '활동 기록', hint: '변경·접근 감사 기록', managers: true }] },
 ]
 
-function NavLink({ item, path, compact = false }: { item: Item; path: string; compact?: boolean }) {
+function NavLink({ item, path }: { item: Item; path: string }) {
   const active = path === item.to
-  const ref = useRef<HTMLAnchorElement>(null)
-  // the mobile row scrolls sideways: keep the current page in view
-  useEffect(() => { if (compact && active) ref.current?.scrollIntoView({ inline: 'center', block: 'nearest' }) }, [compact, active])
   if (!item.to) {
     return (
       <span aria-disabled="true" className="flex h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-semibold text-grey-400">
@@ -81,14 +78,14 @@ function NavLink({ item, path, compact = false }: { item: Item; path: string; co
     )
   }
   return (
-    <a ref={ref} href={appUrl(item.to)} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
-      className={`relative flex shrink-0 items-center gap-3 rounded-lg px-3 transition-colors duration-150 ${compact ? 'h-11' : 'min-h-11 py-1.5'} ${
+    <a href={appUrl(item.to)} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
+      className={`relative flex min-h-11 shrink-0 items-center gap-3 rounded-lg px-3 py-1.5 transition-colors duration-150 ${
         active ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink active:bg-grey-100'}`}>
-      {active && <span aria-hidden="true" className={`absolute rounded-full bg-primary ${compact ? 'inset-x-3 bottom-0 h-0.5' : 'inset-y-2.5 left-0 w-[3px]'}`} />}
+      {active && <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-[3px] rounded-full bg-primary" />}
       <Icon name={item.icon} className={`size-[18px] shrink-0 ${active ? 'text-primary' : 'text-sub'}`} />
       <span className="min-w-0">
         <span className={`block whitespace-nowrap text-[14px] ${active ? 'font-semibold' : 'font-medium'}`}>{item.label}</span>
-        {!compact && <span className="block truncate text-[12px] text-sub">{item.hint}</span>}
+        <span className="block truncate text-[12px] text-sub max-md:hidden">{item.hint}</span>
       </span>
     </a>
   )
@@ -139,6 +136,13 @@ export function Console({ path }: { path: string }) {
   const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [inviting, setInviting] = useState(() => Boolean(sessionStorage.getItem(INVITE_KEY)))
+  const [drawer, setDrawer] = useState(false)  // the phone menu
+  const drawerRef = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = drawerRef.current
+    if (drawer && d && !d.open) d.showModal()
+    if (!drawer && d?.open) d.close()
+  }, [drawer])
   const [guide, setGuide] = useState(false)  // opened from the home page's 'Nexus 둘러보기', never on its own
   // /app/w/<slug>/<page>: the workspace is in the address. here is the page as /app/<page>, the same for every workspace.
   const ws = /^\/app\/w(?:\/([^/]*))?(\/.*)?$/.exec(path)
@@ -203,67 +207,78 @@ export function Console({ path }: { path: string }) {
     )
   }
 
+  // the same menu in both places: the desktop sidebar and the phone drawer
+  const side = (
+    <>
+      {me && me.memberships.length > 0 && (
+        <div className="px-4 pb-2 pt-4">
+          <Select label="워크스페이스" tone="filled" value={membership?.tenant_id ?? ''} onChange={(t) => { setDrawer(false); switchTo(t) }}
+            options={wsOptions(me.memberships)} />
+          {membership && <p className="mt-2 px-1 text-[12px] text-sub">내 역할 · <span className="font-semibold text-body">{ROLE_KO[membership.role]}</span></p>}
+        </div>
+      )}
+      <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-3 overflow-y-auto px-3 py-3 md:gap-5">
+        {menu.map((g) => (
+          <div key={g.title}>
+            <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-normal text-sub">{g.title}</p>
+            <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={here} /></li>)}</ul>
+          </div>
+        ))}
+      </nav>
+      <div className="border-t border-grey-100 p-3 max-md:grid max-md:grid-cols-2">
+        <p className="col-span-2 truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
+        {ACCOUNT.map((n) => (
+          <a key={n.to} data-go href={appUrl(n.to!)} aria-current={here === n.to ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(n.to!) }}
+            className={`flex h-11 md:h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors ${here === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
+            <Icon name={n.icon} className={`size-[18px] ${here === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
+          </a>
+        ))}
+        {me?.platform_admin && (
+          <a href="/admin" onClick={(e) => { e.preventDefault(); navigate('/admin') }}
+            className="flex h-11 md:h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink">
+            <Icon name="shield" className="size-[18px] text-sub" />운영자 콘솔
+          </a>
+        )}
+        <button className="flex h-11 md:h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
+          <Icon name="logout" className="size-[18px] text-sub" />로그아웃
+        </button>
+        <Help onTour={membership ? () => { setDrawer(false); setGuide(true) } : undefined} label={<><Icon name="search" className="size-[18px] text-sub" />도움말 · 문의</>}
+          className="flex h-11 md:h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" />
+      </div>
+    </>
+  )
+  const chat = here === '/app/assistant' && !inviting && !!membership && (membership.state ?? 'ACTIVE') === 'ACTIVE'
   return (
     <div className="flex min-h-screen bg-grey-50">
       <a href="#main" className={skip}>본문으로 건너뛰기</a>
       <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 flex-col border-r border-grey-200 bg-white md:flex">
         <a href="/" className="flex h-16 items-center border-b border-grey-100 px-6" aria-label="Nexus 홈"><Wordmark /></a>
-        {me && me.memberships.length > 0 && (
-          <div className="px-4 pb-2 pt-4">
-            <Select label="워크스페이스" tone="filled" value={membership?.tenant_id ?? ''} onChange={switchTo}
-              options={wsOptions(me.memberships)} />
-            {membership && <p className="mt-2 px-1 text-[12px] text-sub">내 역할 · <span className="font-semibold text-body">{ROLE_KO[membership.role]}</span></p>}
-          </div>
-        )}
-        <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-5 overflow-y-auto px-3 py-3">
-          {menu.map((g) => (
-            <div key={g.title}>
-              <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-normal text-sub">{g.title}</p>
-              <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={here} /></li>)}</ul>
-            </div>
-          ))}
-        </nav>
-        <div className="border-t border-grey-100 p-3">
-          <p className="truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
-          {ACCOUNT.map((n) => (
-            <a key={n.to} href={appUrl(n.to!)} aria-current={here === n.to ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(n.to!) }}
-              className={`flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors ${here === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
-              <Icon name={n.icon} className={`size-[18px] ${here === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
-            </a>
-          ))}
-          {me?.platform_admin && (
-            <a href="/admin" onClick={(e) => { e.preventDefault(); navigate('/admin') }}
-              className="flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink">
-              <Icon name="shield" className="size-[18px] text-sub" />운영자 콘솔
-            </a>
-          )}
-          <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
-            <Icon name="logout" className="size-[18px] text-sub" />로그아웃
-          </button>
-          <Help onTour={membership ? () => setGuide(true) : undefined} label={<><Icon name="search" className="size-[18px] text-sub" />도움말 · 문의</>}
-            className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" />
-        </div>
+        {side}
       </aside>
+      <dialog ref={drawerRef} onClose={() => setDrawer(false)} aria-label="메뉴"
+        onClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).closest('nav a, [data-go]')) setDrawer(false) }}
+        className="drawer m-0 h-dvh max-h-none w-[min(320px,86vw)] overflow-hidden rounded-r-3xl bg-white p-0 backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col">
+        {drawer && <>
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-grey-100 pl-6 pr-2">
+            <a href="/" aria-label="Nexus 홈"><Wordmark /></a>
+            <button type="button" onClick={() => setDrawer(false)} aria-label="메뉴 닫기" className="grid size-11 place-items-center rounded-full text-sub active:bg-grey-100"><Icon name="x" className="size-5" /></button>
+          </div>
+          {side}
+        </>}
+      </dialog>
 
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-10 border-b border-grey-200 bg-white/95 backdrop-blur md:hidden">
-          <div className="flex h-14 items-center justify-between gap-3 px-4">
-            <Wordmark />
-            {me && me.memberships.length > 1 && (  // the sidebar switcher is desktop-only
-              <Select label="워크스페이스" size="sm" tone="filled" className="min-w-0 max-w-[200px] flex-1" value={membership?.tenant_id ?? ''}
-                onChange={switchTo}
-                options={wsOptions(me.memberships)} />
-            )}
-            <span className="-mr-2 flex shrink-0">
-              <Help label="도움말" onTour={membership ? () => setGuide(true) : undefined} className="h-11 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" />
-              <button className="h-11 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" onClick={() => void logout()}>로그아웃</button>
-            </span>
-          </div>
-          <nav aria-label="콘솔 메뉴 (모바일)" className="no-scrollbar flex gap-1 overflow-x-auto px-3">
-            {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={here} compact />)}
-          </nav>
+        <header className="sticky top-0 z-10 flex h-14 items-center gap-1 border-b border-grey-200 bg-white/95 px-2 backdrop-blur md:hidden">
+          <button type="button" onClick={() => setDrawer(true)} aria-label="메뉴 열기" aria-haspopup="dialog" aria-expanded={drawer} className="grid size-11 shrink-0 place-items-center rounded-lg text-body active:bg-grey-100"><Icon name="menu" className="size-5" /></button>
+          <p className="min-w-0 flex-1 leading-tight">
+            <span className="block truncate text-[15px] font-bold text-ink">{pageName}</span>
+            {wsName && <span className="block truncate text-[12px] text-sub">{wsName}</span>}
+          </p>
         </header>
-        <main id="main" tabIndex={-1} className={`mx-auto grid outline-none ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
+        <main id="main" tabIndex={-1} className={`mx-auto px-4 outline-none sm:px-5 md:px-8 ${
+          // the chat fills exactly what is left under the header, notices included, so its composer stays at the bottom
+          chat ? 'flex h-[calc(100dvh-56px)] max-w-[960px] flex-col gap-3 pt-3 md:h-dvh md:min-h-[32rem]'
+            : `grid grid-cols-[minmax(0,1fr)] gap-6 py-6 md:py-10 ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'}`}`}>
           {me && <ErrorBox error={error} />}
           {me && !me.consent_required && <NoticeBanner />}
           {me?.legal_updated && <LegalNotice version={me.legal_version ?? ''} onDone={() => void refresh()} />}
@@ -288,7 +303,7 @@ export function Console({ path }: { path: string }) {
               : <Overview tenant={membership.tenant_id} name={membership.name} manager={manager} canEdit={membership.role !== 'viewer'} onTour={() => setGuide(true)} />
             )}</PageGuard>}
               {kept.map((p) => (
-                <div key={membership.tenant_id + p} hidden={p !== here}>
+                <div key={membership.tenant_id + p} hidden={p !== here} className="min-h-0 flex-1">
                   <PageGuard>{p === '/app/assistant' ? <Assistant tenant={membership.tenant_id} role={membership.role} active={p === here} />
                     : <Pipelines tenant={membership.tenant_id} role={membership.role} active={p === here} />}</PageGuard>
                 </div>

@@ -178,6 +178,11 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
   dialog[open] { opacity: 0; transform: scale(0.97); }
   dialog[open]::backdrop { opacity: 0; }
 }
+/* Phones: dialogs come up from the bottom edge, the menu comes in from the left. */
+@starting-style {
+  dialog.drawer[open] { opacity: 1; transform: translateX(-100%); }
+  @media (width < 40rem) { dialog.sheet[open] { opacity: 1; transform: translateY(100%); } }
+}
 @media (prefers-reduced-motion: reduce) { .select-pop { transition: none; transform: none; } }
 
 /* Entrances: content rises in; .reveal opens a row's details by animating its grid track (no measured heights). */
