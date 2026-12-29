@@ -4,6 +4,7 @@ import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
 import { APIS, DATA, OPEN_DATA, PRODUCTS, TOTAL } from './data'
 import { CtaBand, Link, ServiceTile, SiteShell, SnapRow, type SiteProps } from './Shell'
+import { Film } from './Film'
 import { AssistantSample, FlowCanvas } from './visuals'
 
 const i = (n: number) => ({ '--i': n }) as CSSProperties
@@ -24,11 +25,11 @@ export function Home(p: SiteProps) {
             원하는 데이터를 말하면,<br />키 하나로 연결돼요
           </h1>
           <p data-reveal style={i(1)} className="mx-auto mt-6 max-w-[36rem] text-[17px] leading-[1.7] text-body md:text-[19px]">
-            연결하고, 표 하나로 정리하고, 팀의 API로 내보내요. 어디서 받는지는 AI 에이전트가 찾아 드리고, 키는 암호화해 보관해요.
+            API·PostgreSQL·MySQL·파일을 표 하나로 정리해 팀의 API로 내보내요. 어디서 받는지는 AI 에이전트가 찾아 드리고, 키는 암호화해 보관해요.
           </p>
           <div data-reveal style={i(2)} className="mx-auto mt-9 flex max-w-[320px] flex-col gap-2.5 md:max-w-none md:flex-row md:justify-center md:gap-3">
             <button id="hero-cta" className={btn('primary', 'lg')} onClick={p.onStart}>{cta}</button>
-            <a href="#how" className={btn('grey', 'lg')}>어떻게 되는지 보기</a>
+            <a href="#film" className={btn('grey', 'lg')}>어떻게 되는지 보기</a>
           </div>
           <p data-reveal style={i(3)} className="mt-5 text-[14px] font-medium text-sub">연결 {TOTAL}가지 · 공개 데이터 {OPEN_DATA.length}곳 · 카드 등록 없음</p>
         </div>
@@ -36,6 +37,8 @@ export function Home(p: SiteProps) {
           <WorldMap />
         </figure>
       </section>
+
+      <Film />
 
       <section id="how" aria-labelledby="how-title" className="scroll-mt-16 border-t border-grey-100">
         <div className="mx-auto grid max-w-[1200px] gap-14 px-6 py-16 md:grid-cols-[6fr_5fr] md:gap-20 md:py-32">
@@ -103,7 +106,7 @@ export function Home(p: SiteProps) {
           <div>
             <h2 id="conn-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[44px]">회사 데이터도<br />연결 방식 그대로</h2>
             <p data-reveal style={i(1)} className="mt-5 max-w-xl text-[17px] leading-[1.75] text-body">
-              DB, 파일 저장소, API까지 {TOTAL}가지를 골라 연결해요. 연결 방식(프로토콜)마다 실제 서버로 확인했고, 저장하는 순간 접속해 보고 결과를 그대로 알려 드려요.
+              {TOTAL}가지를 골라 연결하고, API와 PostgreSQL·MySQL 방식 데이터는 표로 가져와요. 저장하는 순간 실제로 접속해 보고 결과를 그대로 알려 드려요.
             </p>
           </div>
           <Link to="/integrations" className={more}>연결 서비스 전체 보기<Arrow /></Link>

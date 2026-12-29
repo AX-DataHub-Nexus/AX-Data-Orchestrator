@@ -9,7 +9,7 @@ function csp(): Plugin {
   const policy = [
     "default-src 'self'", "base-uri 'self'", "object-src 'none'", "form-action 'self' https://*.tosspayments.com",
     "script-src 'self' https://js.tosspayments.com", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-    "font-src 'self' data:", "connect-src 'self' https://*.tosspayments.com", "frame-src https://*.tosspayments.com",
+    "font-src 'self' data:", "media-src 'self' blob:", "connect-src 'self' https://*.tosspayments.com", "frame-src https://*.tosspayments.com",
   ].join('; ')
   return { name: 'csp', apply: 'build', transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: policy }, injectTo: 'head-prepend' }] }
 }

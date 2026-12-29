@@ -1,11 +1,12 @@
 # Security headers for every response from Pages (ADR-0016 §1, moved from infrastructure/caddy/Caddyfile).
+# media-src blob: the home film plays from memory, because Pages answers no Range requests and Safari needs them (site/Film.tsx).
 # Billing (UDCP_BILLING=on) loads js.tosspayments.com: add its origins to script-src/frame-src/connect-src then.
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
 
 # Vite content-hashes every file in /assets/. A missing one (an old chunk after a deploy) gets assets/404.html with

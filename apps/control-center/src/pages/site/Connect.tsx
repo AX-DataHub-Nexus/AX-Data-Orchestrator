@@ -24,7 +24,7 @@ export function Connect(p: SiteProps) {
   return (
     <SiteShell {...p} title="데이터 연결">
       <PageHero {...p} title={<>어디에 있든,<br />연결 방식 그대로</>} visual={<CheckSample />}
-        lead="API, 데이터베이스, 파일 저장소를 키 하나로 연결해요. 저장하는 순간 실제로 접속해 보고, 됐는지 안 됐는지 그 자리에서 알려 드려요." />
+        lead="API, 데이터베이스, 파일 저장소를 키 하나로 연결해요. 저장하는 순간 접속해 보고 결과를 알려 드려요. 표로 가져오는 건 API와 PostgreSQL·MySQL 방식이에요." />
 
       <Features label="연결 방식 여덟 가지" title={<>여덟 가지 방식으로<br />연결해요</>} lead="서비스마다 따로 만들지 않고 연결 방식 단위로 지원해요. 같은 방식을 쓰는 서비스는 그대로 연결돼요."
         items={FAMILIES.map(([i, t, d, list]) => [i, t, <>{d}<span className="mt-5 flex flex-wrap gap-2">{list.map((s) => (
