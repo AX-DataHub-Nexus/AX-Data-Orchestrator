@@ -118,9 +118,9 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       </div>
 
       {paid && <Card title="충전하기">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {b.packs.map((p) => (
-            <div key={p.amount} className="grid content-start gap-2 rounded-xl border border-grey-200 p-4 transition-colors hover:border-grey-300">
+            <div key={p.amount} className="grid content-start gap-2 rounded-xl border border-grey-200 p-3 sm:p-4 transition-colors hover:border-grey-300">
               <p className="text-[20px] font-bold tabular-nums">{num(p.credits)}<span className="ml-1 text-[13px] font-medium text-sub">크레딧</span></p>
               <p className="flex flex-wrap items-center gap-2 text-[14px] tabular-nums text-sub">{won(p.amount)}</p>
               {manager && <button className={btn()} disabled={busy || !b.checkout.provider} onClick={() => void topup(p.amount)}>{b.checkout.provider ? '충전' : '결제 준비 중'}</button>}

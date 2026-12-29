@@ -62,11 +62,11 @@ export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: s
     <>
       <PageTitle title={name} sub="지금 상태와 남은 설정이에요." action={<button className={btn('grey', 'sm')} onClick={onTour}><Icon name="grid" />Nexus 둘러보기</button>} />
       <ErrorBox error={error} onRetry={data ? undefined : load} />
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         {stats.map(([label, value, to, note]) => (
-          <a key={label} href={to} onClick={go(to)} className="group rounded-[var(--radius-card)] border border-grey-200 bg-white px-5 py-4 transition-colors hover:border-grey-300 active:bg-grey-50">
+          <a key={label} href={to} onClick={go(to)} className="group rounded-[var(--radius-card)] border border-grey-200 bg-white px-3 py-3 sm:px-5 sm:py-4 transition-colors hover:border-grey-300 active:bg-grey-50">
             <p className="flex items-center justify-between text-[13px] font-medium text-sub">{label}<Icon name="chevron" className="size-4 text-grey-400 transition-transform group-hover:translate-x-0.5" /></p>
-            {data || error ? <p className="mt-1.5 text-[26px] font-bold leading-tight tracking-tight tabular-nums">{value}</p> : <span aria-hidden="true" className="mt-2 block h-8 w-20 animate-pulse rounded-lg bg-grey-100" />}
+            {data || error ? <p className="mt-1.5 text-[22px] sm:text-[26px] font-bold leading-tight tracking-tight tabular-nums">{value}</p> : <span aria-hidden="true" className="mt-2 block h-8 w-20 animate-pulse rounded-lg bg-grey-100" />}
             {label === '연결' && (note || failing > 0) && <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-sub">{note}{failing > 0 && <Chip tone="err">실패 {failing}개</Chip>}</p>}
           </a>
         ))}

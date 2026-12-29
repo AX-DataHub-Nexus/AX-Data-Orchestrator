@@ -4,7 +4,7 @@ import { logout } from '../lib/auth'
 import { Icon, Wordmark, type IconName } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
 import { CONTACT_HREF } from '../lib/operator'
-import { Help, NoticeBanner } from '../components/Help'
+import { Help, LegalNotice, NoticeBanner } from '../components/Help'
 import { Consent } from './Consent'
 import { btn, Empty, ErrorBox, ROLE_KO, Skeleton, skip } from '../lib/ui'
 import { page } from '../lib/lazy'
@@ -266,6 +266,7 @@ export function Console({ path }: { path: string }) {
         <main id="main" tabIndex={-1} className={`mx-auto grid outline-none ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
           {me && <ErrorBox error={error} />}
           {me && !me.consent_required && <NoticeBanner />}
+          {me?.legal_updated && <LegalNotice version={me.legal_version ?? ''} onDone={() => void refresh()} />}
           {inviting ? <AcceptInvite onJoined={joined} onCancel={stopInviting} />
             : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : loading)
             : me.consent_required ? <Consent version={me.legal_version ?? ''} onDone={() => void refresh()} />
