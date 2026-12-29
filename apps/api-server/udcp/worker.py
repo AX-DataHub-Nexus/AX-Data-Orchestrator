@@ -233,7 +233,7 @@ PURGE_TABLES = ("conversation_messages", "conversations", "dataset_versions", "d
 
 def _purge_one(s, r) -> None:
     # by prefix, not by row: objects whose row never landed (lost lease, failed delete) go too; idempotent on retry
-    keys = storage.keys(f"raw/{r.id}/") + storage.keys(f"data/{r.id}/")
+    keys = storage.keys(f"raw/{r.id}/") + storage.keys(f"data/{r.id}/") + storage.keys(f"staging/{r.id}/")
     for k in keys:
         storage.delete(k)
     for table in PURGE_TABLES:

@@ -279,6 +279,8 @@ def _staged(tid, did) -> str:
 
 
 UPLOAD_PART = 1536 * 1024  # under main.MAX_BODY (2 MB, also the Pages proxy cap): bigger files come in parts
+UPLOAD_PARTS_PER_DAY = int(os.environ.get("UDCP_UPLOAD_PARTS_PER_DAY", "40"))  # one person, one workspace
+UPLOAD_PARTS_SERVICE_PER_DAY = int(os.environ.get("UDCP_UPLOAD_PARTS_SERVICE_PER_DAY", "300"))  # ~450 MB, all of Nexus
 
 
 @router.post("/datasets/upload", status_code=201)
@@ -303,8 +305,14 @@ async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
         if len(buf) > UPLOAD_PART:
             raise UdcpError("VAL.FILE_TOO_LARGE", f"a part is at most {UPLOAD_PART} bytes")
     tid = ctx.tenant_id
+    # Every part is a PUT to R2 before any quota check runs on the assembled file: cap parts per person and for the
+    # whole service each day. shortcut: fixed daily counts (40 parts ~ 60 MB a person), tune with real sign-up numbers.
+    if not (ratelimit.take(tid, f"upload_part:{ctx.principal.sub}", UPLOAD_PARTS_PER_DAY, 86_400)
+            and ratelimit.take("service", "upload_part", UPLOAD_PARTS_SERVICE_PER_DAY, 86_400)):
+        raise UdcpError("RATE.LIMITED", "upload parts per day reached")
     if part < parts - 1:
-        await run_in_threadpool(storage.put, f"raw/{tid}/staging/{upload_id}/{part}", bytes(buf))
+        await run_in_threadpool(freetier.check_storage, tid, len(buf))
+        await run_in_threadpool(storage.put, _staging(tid, upload_id, part), bytes(buf))
         return JSONResponse({"part": part, "received": len(buf)}, status_code=202)
     data = await run_in_threadpool(_assemble, tid, upload_id, parts, bytes(buf))
     if not data:
@@ -319,10 +327,15 @@ async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
                                    request.state.trace_id)
 
 
+def _staging(tid, upload_id, part: int) -> str:
+    """Outside raw/: the offsite backup copies raw/ and data/, never half-sent uploads. The workspace purge removes it."""
+    return f"staging/{tid}/{upload_id}/{part}"
+
+
 def _assemble(tid, upload_id, parts: int, last: bytes) -> bytes:
     """Staged parts in order, then the last; the parts are deleted. shortcut: parts of an abandoned upload stay until
-    the workspace purge (raw/<tenant>/ prefix); add a sweep of raw/*/staging/ older than a day if they pile up."""
-    keys = [f"raw/{tid}/staging/{upload_id}/{n}" for n in range(parts - 1)]
+    the workspace purge (staging/<tenant>/ prefix); add a sweep of staging/ older than a day if they pile up."""
+    keys = [_staging(tid, upload_id, n) for n in range(parts - 1)]
     try:
         data = b"".join(storage.get(k) for k in keys) + last
     except UdcpError as e:
