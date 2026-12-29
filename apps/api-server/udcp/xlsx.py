@@ -7,6 +7,7 @@ import io
 import json
 import re
 import zipfile
+from collections.abc import Iterable
 from xml.sax.saxutils import escape
 
 _BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")  # not allowed in XML 1.0
@@ -39,16 +40,18 @@ def _cell(ref: str, v) -> str:
     return f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{s}</t></is></c>'
 
 
-def build(columns: list[str], rows: list[dict]) -> bytes:
+def build(columns: list[str], rows: Iterable[dict]) -> bytes:
+    """Rows are compressed into the sheet as they come, so only the finished file is held."""
     letters = [_col(i) for i in range(len(columns))]
-    lines = [f'<row r="1">{"".join(_cell(f"{c}1", n) for c, n in zip(letters, columns))}</row>']
-    for i, r in enumerate(rows, start=2):
-        lines.append(f'<row r="{i}">{"".join(_cell(f"{c}{i}", r.get(n)) for c, n in zip(letters, columns))}</row>')
-    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/'
-             'spreadsheetml/2006/main"><sheetData>' + "".join(lines) + "</sheetData></worksheet>")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, body in _FILES.items():
             z.writestr(name, body)
-        z.writestr("xl/worksheets/sheet1.xml", sheet)
+        with z.open("xl/worksheets/sheet1.xml", "w") as sheet:
+            sheet.write(('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/'
+                         'spreadsheetml/2006/main"><sheetData>').encode())
+            sheet.write(f'<row r="1">{"".join(_cell(f"{c}1", n) for c, n in zip(letters, columns))}</row>'.encode())
+            for i, r in enumerate(rows, start=2):
+                sheet.write(f'<row r="{i}">{"".join(_cell(f"{c}{i}", r.get(n)) for c, n in zip(letters, columns))}</row>'.encode())
+            sheet.write(b"</sheetData></worksheet>")
     return buf.getvalue()

@@ -1,24 +1,28 @@
-import { Component, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Component, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type Me, type Membership } from '../lib/api'
 import { logout } from '../lib/auth'
 import { Icon, Wordmark, type IconName } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
 import { CONTACT_HREF, STATUS_HREF } from '../lib/operator'
-import { btn, Empty, ErrorBox, ROLE_KO, Skeleton } from '../lib/ui'
+import { btn, Empty, ErrorBox, ROLE_KO, Skeleton, skip } from '../lib/ui'
+import { page } from '../lib/lazy'
+import { Select } from '../lib/select'
 import { AcceptInvite, INVITE_KEY } from './AcceptInvite'
-import { Assistant } from './Assistant'
 import { Audit } from './Audit'
-import { Billing } from './Billing'
 import { CreateWorkspace } from './CreateWorkspace'
-import { Data } from './Data'
-import { ApiDocs } from './ApiDocs'
 import { Members } from './Members'
 import { Overview } from './Overview'
-import { Pipelines } from './Pipelines'
 import { Security } from './Security'
-import { Sources } from './Sources'
-import { Tutorial, TUTORIAL_KEY } from './Tutorial'
-import { Select } from '../lib/select'
+import { Tutorial } from './Tutorial'
+
+// Heavy pages load on first visit: React Flow (Pipelines), the chat, the connection dialog, dataset detail and charts.
+const Assistant = page(() => import('./Assistant').then((m) => m.Assistant))
+const Pipelines = page(() => import('./Pipelines').then((m) => m.Pipelines))
+const Sources = page(() => import('./Sources').then((m) => m.Sources))
+const Data = page(() => import('./Data').then((m) => m.Data))
+const ApiDocs = page(() => import('./ApiDocs').then((m) => m.ApiDocs))
+const Billing = page(() => import('./Billing').then((m) => m.Billing))
+const loading = <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
 
 const TENANT_KEY = 'udcp.tenant'
 // Pages with work in progress (a running chat, an unsaved pipeline) stay mounted once opened, hidden while you are
@@ -43,18 +47,19 @@ class PageGuard extends Component<{ children: ReactNode }, { failed: boolean }> 
 export type Item = { to?: string; icon: IconName; label: string; hint: string; managers?: boolean }
 export type Section = { title: string; purpose: string; items: Item[] }
 const ACCOUNT: Item[] = [
-  { to: '/app/billing', icon: 'settings', label: '설정', hint: '크레딧과 사용 내역' },
+  { to: '/app/billing', icon: 'settings', label: '사용량 · 결제', hint: 'AI 사용 횟수와 크레딧' },
   { to: '/app/security', icon: 'shield', label: '보안 · 기기 관리', hint: '로그인 기기' },
 ]
 // One menu definition drives the sidebar and the first-run tutorial (Tutorial.tsx).
 const MENU: Section[] = [
   { title: '시작', purpose: '지금 상태와 아직 끝나지 않은 설정이 보여요.', items: [
     { to: '/app', icon: 'grid', label: '홈', hint: '현황과 할 일' }] },
-  { title: '데이터', purpose: 'DB와 외부 서비스를 연결하고, 연결된 표를 열어 보고, 블록으로 이어 원하는 데이터로 가공해요.', items: [
+  { title: '데이터', purpose: 'DB와 외부 서비스를 연결하고, 연결된 표를 열어 보고, 블록으로 이어 가공한 뒤 팀의 API로 내보내요.', items: [
     { to: '/app/sources', icon: 'plug', label: '데이터 연결', hint: 'DB, 저장소, API 추가' },
     { to: '/app/data', icon: 'table', label: '데이터셋', hint: '연결된 표와 파일' },
-    { to: '/app/pipelines', icon: 'layers', label: '데이터 가공', hint: '블록을 이어 결과 데이터 만들기' }] },
-  { title: 'AI 분석', purpose: '연결된 데이터에 대해 물어보면 답하고, 필요한 작업을 제안해요. 매달 무료 사용량이 있고, 그 뒤로는 크레딧으로 써요.', items: [
+    { to: '/app/pipelines', icon: 'layers', label: '데이터 가공', hint: '블록을 이어 결과 데이터 만들기' },
+    { to: '/app/api-docs', icon: 'code', label: 'API', hint: '데이터셋을 API로 내보내기' }] },
+  { title: 'AI 분석', purpose: '연결된 데이터에 대해 물어보면 답하고, 필요한 작업을 제안해요. 매달 AI 사용 횟수가 주어지고, 그 뒤로는 크레딧으로 써요.', items: [
     { to: '/app/assistant', icon: 'spark', label: '에이전트', hint: '데이터에 대해 묻기' }] },
   { title: '관리', purpose: '팀원 권한을 정하고, 누가 무엇을 바꿨는지 확인해요.', items: [
     { to: '/app/members', icon: 'users', label: '멤버', hint: '초대와 역할 관리' },
@@ -63,6 +68,9 @@ const MENU: Section[] = [
 
 function NavLink({ item, path, compact = false }: { item: Item; path: string; compact?: boolean }) {
   const active = path === item.to
+  const ref = useRef<HTMLAnchorElement>(null)
+  // the mobile row scrolls sideways: keep the current page in view
+  useEffect(() => { if (compact && active) ref.current?.scrollIntoView({ inline: 'center', block: 'nearest' }) }, [compact, active])
   if (!item.to) {
     return (
       <span aria-disabled="true" className="flex h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-semibold text-grey-400">
@@ -71,7 +79,7 @@ function NavLink({ item, path, compact = false }: { item: Item; path: string; co
     )
   }
   return (
-    <a href={appUrl(item.to)} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
+    <a ref={ref} href={appUrl(item.to)} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
       className={`relative flex shrink-0 items-center gap-3 rounded-lg px-3 transition-colors duration-150 ${compact ? 'h-11' : 'min-h-11 py-1.5'} ${
         active ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink active:bg-grey-100'}`}>
       {active && <span aria-hidden="true" className={`absolute rounded-full bg-primary ${compact ? 'inset-x-3 bottom-0 h-0.5' : 'inset-y-2.5 left-0 w-[3px]'}`} />}
@@ -129,7 +137,7 @@ export function Console({ path }: { path: string }) {
   const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [inviting, setInviting] = useState(() => Boolean(sessionStorage.getItem(INVITE_KEY)))
-  const [guide, setGuide] = useState(() => !localStorage.getItem(TUTORIAL_KEY))
+  const [guide, setGuide] = useState(false)  // opened from the home page's 'Nexus 둘러보기', never on its own
   // /app/w/<slug>/<page>: the workspace is in the address. here is the page as /app/<page>, the same for every workspace.
   const ws = /^\/app\/w(?:\/([^/]*))?(\/.*)?$/.exec(path)
   const slug = ws ? ws[1] ?? '' : null
@@ -169,9 +177,13 @@ export function Console({ path }: { path: string }) {
   }
   const manager = membership?.role === 'owner' || membership?.role === 'admin'
   const menu = MENU.map((g) => ({ ...g, items: g.items.filter((n) => !n.managers || manager) })).filter((g) => g.items.length > 0)
+  const pageName = [...MENU.flatMap((g) => g.items), ...ACCOUNT].find((n) => n.to === here)?.label ?? '콘솔'
+  const wsName = membership?.name
+  useEffect(() => { document.title = `${pageName}${wsName ? ` · ${wsName}` : ''} — Nexus` }, [pageName, wsName])
 
   return (
     <div className="flex min-h-screen bg-grey-50">
+      <a href="#main" className={skip}>본문으로 건너뛰기</a>
       <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 flex-col border-r border-grey-200 bg-white md:flex">
         <a href="/" className="flex h-16 items-center border-b border-grey-100 px-6" aria-label="Nexus 홈"><Wordmark /></a>
         {me && me.memberships.length > 0 && (
@@ -184,7 +196,7 @@ export function Console({ path }: { path: string }) {
         <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-5 overflow-y-auto px-3 py-3">
           {menu.map((g) => (
             <div key={g.title}>
-              <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-wide text-sub">{g.title}</p>
+              <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-normal text-sub">{g.title}</p>
               <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={here} /></li>)}</ul>
             </div>
           ))}
@@ -222,33 +234,33 @@ export function Console({ path }: { path: string }) {
             {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={here} compact />)}
           </nav>
         </header>
-        <main className={`mx-auto grid ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
+        <main id="main" tabIndex={-1} className={`mx-auto grid outline-none ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
           {me && <ErrorBox error={error} />}
           {inviting ? <AcceptInvite onJoined={joined} onCancel={stopInviting} />
-            : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>)
+            : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : loading)
             : me.memberships.length === 0 ? <CreateWorkspace onCreated={(id) => void refresh(id)} />
             : slug === null ? <div role="status" aria-label="워크스페이스를 여는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
             : !membership ? <NoWorkspace ms={me.memberships} onPick={switchTo} />
             : membership?.state === 'DELETION_SCHEDULED' ? <Scheduled m={membership} onRestored={() => void refresh()} />
             : membership?.state === 'SUSPENDED' ? <Suspended m={membership} />
-            : membership && <>{!KEEP.includes(here) && <PageGuard key={`${membership.tenant_id}:${here}`}>{(
+            : membership && <Suspense fallback={loading}>{!KEEP.includes(here) && <PageGuard key={`${membership.tenant_id}:${here}`}>{(
               !PATHS.includes(here) ? <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/app')}>홈으로</button>} />
               : here === '/app/audit' && !manager ? <Empty icon="lock" title="관리자만 볼 수 있어요" body="활동 기록은 소유자와 관리자에게만 보여요. 필요하면 워크스페이스 소유자에게 역할 변경을 요청하세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button>} />
               : here === '/app/sources' ? <Sources tenant={membership.tenant_id} role={membership.role} />
               : here === '/app/data' ? <Data tenant={membership.tenant_id} role={membership.role} />
-              : here === '/app/api-docs' ? <ApiDocs key={window.location.search} tenant={membership.tenant_id} />
+              : here === '/app/api-docs' ? <ApiDocs key={window.location.search} tenant={membership.tenant_id} role={membership.role} />
               : here === '/app/members' ? <Members tenant={membership.tenant_id} role={membership.role} me={me.sub} slug={membership.slug} onChanged={() => void refresh()} />
               : here === '/app/audit' && manager ? <Audit tenant={membership.tenant_id} />
               : here === '/app/billing' ? <Billing tenant={membership.tenant_id} role={membership.role} />
               : here === '/app/security' ? <Security />
-              : <Overview tenant={membership.tenant_id} name={membership.name} manager={manager} canEdit={membership.role !== 'viewer'} />
+              : <Overview tenant={membership.tenant_id} name={membership.name} manager={manager} canEdit={membership.role !== 'viewer'} onTour={() => setGuide(true)} />
             )}</PageGuard>}
               {kept.map((p) => (
                 <div key={membership.tenant_id + p} hidden={p !== here}>
                   <PageGuard>{p === '/app/assistant' ? <Assistant tenant={membership.tenant_id} role={membership.role} active={p === here} />
                     : <Pipelines tenant={membership.tenant_id} role={membership.role} active={p === here} />}</PageGuard>
                 </div>
-              ))}</>}
+              ))}</Suspense>}
         </main>
         <Tutorial open={guide && !inviting && !!membership} sections={menu} onClose={() => setGuide(false)} />
       </div>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { BrandMark, Icon, Wordmark, type IconName } from '../../lib/icons'
+import { BrandMark } from '../../lib/brandmark'
+import { Icon, Wordmark, type IconName } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
-import { btn, Chip } from '../../lib/ui'
+import { btn, Chip, skip } from '../../lib/ui'
 import { LINKS, PRODUCTS, type Service } from './data'
 import { CONTACT_HREF, OPERATOR, OPERATOR_DRAFT, STATUS_HREF } from '../../lib/operator'
 
@@ -19,7 +20,7 @@ export function Link({ to, className, children, onNavigate }: { to: string; clas
 }
 
 export function SiteShell({ title, children, ...nav }: SiteProps & { title?: string; children: ReactNode }) {
-  useEffect(() => { document.title = title ? `${title} — Nexus` : 'Nexus — 원하는 데이터를 말하면, 키 하나로 연결' }, [title])
+  useEffect(() => { document.title = title ? `${title} — Nexus` : 'Nexus — 데이터를 연결하고, 정리하고, API로' }, [title])
   // Scroll reveal: mark blocks as they enter; until JS runs, everything is simply visible.
   useEffect(() => {
     const root = document.documentElement
@@ -33,19 +34,46 @@ export function SiteShell({ title, children, ...nav }: SiteProps & { title?: str
   const cta = nav.signedIn ? '콘솔로 가기' : '무료로 시작하기'
   return (
     <div className="min-h-screen bg-white">
+      <a href="#main" className={skip}>본문으로 건너뛰기</a>
       <Header {...nav} cta={cta} />
-      <main>{children}</main>
+      <main id="main" tabIndex={-1} className="outline-none">{children}</main>
       <Footer {...nav} cta={cta} />
     </div>
   )
 }
 
 type NavProps = SiteProps & { cta: string }
+
+// "애니메이션 멈춤": stops the marquee, hub ping, flow dots and the map pulses (WorldMap listens for MOTION_EVENT).
+export const MOTION_KEY = 'udcp.motion', MOTION_EVENT = 'udcp:motion'
+function MotionToggle() {
+  const [off, setOff] = useState(() => localStorage.getItem(MOTION_KEY) === 'off')
+  useEffect(() => {
+    if (off) document.documentElement.dataset.motion = 'off'
+    else delete document.documentElement.dataset.motion
+    window.dispatchEvent(new Event(MOTION_EVENT))
+  }, [off])
+  const flip = () => { localStorage.setItem(MOTION_KEY, off ? 'on' : 'off'); setOff(!off) }  // a UI preference, not a secret
+  return (
+    <button type="button" aria-pressed={off} onClick={flip} title={off ? '애니메이션 다시 켜기' : '애니메이션 멈춤'}
+      className="grid size-10 place-items-center rounded-[10px] text-body hover:bg-grey-100 hover:text-ink">
+      <span className="sr-only">애니메이션 멈춤</span>
+      <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true" fill="currentColor">{off ? <path d="M8 5.5v13l11-6.5z" /> : <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />}</svg>
+    </button>
+  )
+}
 const navLink = 'rounded-[10px] px-3.5 py-2 text-[15px] font-medium text-body transition-colors hover:bg-grey-100 hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink'
 
 function Header({ signedIn, cta, onStart, onLogin }: NavProps) {
   const [mobile, setMobile] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
   const close = () => setMobile(false)
+  useEffect(() => {
+    if (!mobile) return
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMobile(false); toggle.current?.focus() } }
+    document.addEventListener('keydown', esc)
+    return () => document.removeEventListener('keydown', esc)
+  }, [mobile])
   return (
     <header className="sticky top-0 z-30 border-b border-grey-100 bg-white/90 backdrop-blur-md">
       <nav aria-label="주요 메뉴" className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-6">
@@ -55,9 +83,10 @@ function Header({ signedIn, cta, onStart, onLogin }: NavProps) {
           {LINKS.map(([to, t]) => <Link key={to} to={to} className={navLink}>{t}</Link>)}
         </div>
         <div className="flex items-center gap-2">
+          <MotionToggle />
           {!signedIn && <button className={`${btn('grey', 'sm')} max-md:hidden`} onClick={onLogin}>로그인</button>}
           <button className={`${btn('primary', 'sm')} max-[380px]:hidden`} onClick={onStart}>{cta}</button>
-          <button className="grid size-10 place-items-center rounded-[10px] text-ink hover:bg-grey-100 md:hidden" aria-expanded={mobile}
+          <button ref={toggle} className="grid size-10 place-items-center rounded-[10px] text-ink hover:bg-grey-100 md:hidden" aria-expanded={mobile}
             aria-controls="mobile-menu" aria-label={mobile ? '메뉴 닫기' : '메뉴 열기'} onClick={() => setMobile((m) => !m)}>
             <Icon name={mobile ? 'x' : 'menu'} className="size-5" />
           </button>
@@ -262,9 +291,9 @@ export function ServiceTile({ s: [name, how, icon, beta] }: { s: Service }) {
 export function CtaBand({ onStart, signedIn, title = '지금 워크스페이스를 만들어 보세요' }: { onStart: () => void; signedIn: boolean; title?: string }) {
   return (
     <section className="mx-auto max-w-[1200px] px-5 pb-24 md:px-6 md:pb-32">
-      <div data-reveal className="cta-panel relative overflow-hidden rounded-[32px] px-6 py-16 text-center md:py-20">
+      <div data-reveal className="brand-panel relative overflow-hidden rounded-[32px] px-6 py-16 text-center md:py-20">
         <h2 className="relative mx-auto max-w-2xl text-[30px] font-bold leading-tight tracking-[-0.03em] text-white text-balance md:text-[42px]">{title}</h2>
-        <p className="relative mt-4 text-[17px] text-white/85">팀원은 메일로 초대하면 돼요.</p>
+        <p className="relative mt-4 text-[17px] text-white">팀원은 메일로 초대하면 돼요.</p>
         <button className="relative mt-10 inline-flex h-14 items-center rounded-2xl bg-white px-7 text-[17px] font-semibold text-primary-text transition-[background-color,transform] duration-150 hover:bg-primary-weak active:scale-[0.98]" onClick={onStart}>{signedIn ? '콘솔로 가기' : '무료로 시작하기'}</button>
       </div>
     </section>

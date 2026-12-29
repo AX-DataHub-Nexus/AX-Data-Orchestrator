@@ -59,7 +59,7 @@ type = "forbidden"
 source_modules = ["udcp.config", "udcp.errors", "udcp.redact", "udcp.db", "udcp.egress", "udcp.vault",
   "udcp.state_machine", "udcp.ratelimit", "udcp.presets", "udcp.mail", "udcp.provisioning", "udcp.profile",
   "udcp.sample", "udcp.storage", "udcp.s3probe", "udcp.dbprobe", "udcp.sshtunnel", "udcp.oracleprobe",
-  "udcp.mongoprobe", "udcp.mssqlprobe", "udcp.metrics", "udcp.tracing"]
+  "udcp.mongoprobe", "udcp.mssqlprobe", "udcp.metrics", "udcp.tracing", "udcp.traceexport"]
 forbidden_modules = ["udcp.main", "udcp.worker", "udcp.rekey", "udcp.assistant", "udcp.pipelines", "udcp.tuning",
   "udcp.research", "udcp.browse", "udcp.connections", "udcp.datasets", "udcp.billing", "udcp.members",
   "udcp.apitokens", "udcp.webhooks", "udcp.tenants", "udcp.notify", "udcp.audit", "udcp.auth",

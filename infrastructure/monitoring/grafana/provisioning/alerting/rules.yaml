@@ -68,7 +68,7 @@ groups:
         for: 5m
         noDataState: OK
         execErrState: Error
-        annotations: {summary: '워커가 KEK 키링(/run/udcp/kek)을 읽지 못했어요. 연결 키를 쓰는 작업이 모두 실패해요. 호스트의 udcp-secrets.service 상태를 확인하세요(docs/security/security-architecture.md §3).'}
+        annotations: {summary: '워커가 KEK 키링(UDCP_KEK_FILE)을 읽지 못했어요. 연결 키를 쓰는 작업이 모두 실패해요. 비밀 파일(udcp_kek)이 있는지 확인하세요(docs/security/security-architecture.md §3).'}
         labels: {severity: critical}
       - uid: udcp-disk-low
         title: 디스크 여유 10% 미만

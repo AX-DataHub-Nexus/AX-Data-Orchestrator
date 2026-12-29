@@ -1,9 +1,9 @@
 import { day } from '../lib/labels'
 import { useCallback, useEffect, useState } from 'react'
 import { api, type ApiToken, type DatasetSummary } from '../lib/api'
-import { Dialog, dialogFooter } from '../lib/dialog'
+import { Dialog, dialogFooter, useConfirm } from '../lib/dialog'
 import { Select } from '../lib/select'
-import { btn, CopyButton, Card, Chip, Empty, ErrorBox, Field, input, Skeleton } from '../lib/ui'
+import { btn, CopyButton, Card, Chip, Empty, ErrorBox, Field, input, ROLE_KO, Skeleton } from '../lib/ui'
 
 // Workspace API tokens for scripts and servers (owners and admins). The token itself is shown once, right after making it.
 const SCOPE_KO: Record<string, string> = { datasets: '데이터셋', pipelines: '가공', connections: '연결', briefs: '니즈', assistant: '에이전트' }
@@ -15,6 +15,7 @@ export function ApiTokens({ tenant }: { tenant: string }) {
   const [datasets, setDatasets] = useState<DatasetSummary[]>([])
   const [made, setMade] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [ask, confirmEl] = useConfirm()
   const load = useCallback(() => api<ApiToken[]>('/api-tokens', { tenant }).then(setList, setError), [tenant])
   useEffect(() => { void load() }, [load])
   // names for 'datasets/<id>' scopes and the picker; a failure only leaves ids unnamed
@@ -33,16 +34,17 @@ export function ApiTokens({ tenant }: { tenant: string }) {
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const revoke = async (id: string, name: string) => {
-    if (!window.confirm(`'${name}' 토큰을 폐기할까요? 이 토큰을 쓰는 스크립트는 바로 멈춰요.`)) return
+    if (!(await ask({ title: `'${name}' 토큰을 폐기할까요?`, body: '이 토큰을 쓰는 스크립트는 바로 멈추고, 되돌릴 수 없어요.', ok: '폐기', tone: 'danger' }))) return
     try { await api(`/api-tokens/${id}`, { tenant, method: 'DELETE' }); void load() } catch (err) { setError(err) }
   }
   const live = list?.filter((t) => !t.revoked_at && new Date(t.expires_at) > new Date()) ?? []
   const newBtn = <button className={btn()} onClick={() => setForm({ name: '', role: 'viewer', days: '90', scope: '', ids: [] })}>토큰 만들기</button>
   return (
     <>
+      {confirmEl}
       <ErrorBox error={error} />
       {list === null ? <Skeleton className="h-40" count={1} /> : live.length === 0
-        ? <Empty icon="key" title="API 토큰이 없어요" body="스크립트나 다른 서버가 이 워크스페이스의 API를 부를 때 써요. 토큰은 편집자나 보기 전용 권한만 가질 수 있어요." action={newBtn} />
+        ? <Empty icon="key" title="API 토큰이 없어요" body="스크립트나 다른 서버가 이 워크스페이스의 API를 부를 때 써요. 토큰은 편집자나 뷰어 권한만 가질 수 있어요." action={newBtn} />
         : <Card title="API 토큰" action={newBtn}>
           <ul className="divide-y divide-grey-100">
             {live.map((t) => (
@@ -50,9 +52,9 @@ export function ApiTokens({ tenant }: { tenant: string }) {
                 <span className="min-w-0"><b>{t.name}</b><span className="ml-2 font-mono text-[13px] text-sub">{t.prefix}…</span>
                   <span className="block text-[13px] text-sub">{day(t.expires_at)}까지 · {t.last_used_at ? `마지막 사용 ${day(t.last_used_at)}` : '아직 안 씀'}</span></span>
                 <span className="flex items-center gap-2">
-                  <Chip tone="grey">{t.role === 'editor' ? '편집자' : '보기 전용'}</Chip>
+                  <Chip tone="grey">{ROLE_KO[t.role]}</Chip>
                   {t.scopes && <Chip tone="blue">{t.scopes.map(scopeLabel).join('·')}만</Chip>}
-                  <button className={btn('grey', 'sm')} onClick={() => void revoke(t.id, t.name)}>폐기</button>
+                  <button className={btn('grey', 'sm')} aria-label={`폐기: ${t.name}`} onClick={() => void revoke(t.id, t.name)}>폐기</button>
                 </span>
               </li>
             ))}
@@ -65,7 +67,7 @@ export function ApiTokens({ tenant }: { tenant: string }) {
             <input className={input} required maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="예: 매일 밤 적재 스크립트" />
           </Field>
           <Select label="권한" value={form.role} onChange={(v) => setForm({ ...form, role: v })}
-            options={[{ value: 'viewer', label: '보기 전용', hint: '읽기만 해요' }, { value: 'editor', label: '편집자', hint: '연결·데이터셋을 만들고 바꿔요' }]} />
+            options={[{ value: 'viewer', label: ROLE_KO.viewer, hint: '읽기만 해요' }, { value: 'editor', label: '편집자', hint: '연결·데이터셋을 만들고 바꿔요' }]} />
           <Select label="쓸 수 있는 곳" value={form.scope} onChange={(v) => setForm({ ...form, scope: v })}
             options={[{ value: '', label: form.ids.length ? '고른 데이터셋만' : '워크스페이스 API 전체' },
               { value: 'datasets', label: '데이터셋만', hint: form.ids.length ? '데이터셋을 고르면 쓸 수 없어요' : '목록·행·내보내기', disabled: form.ids.length > 0 },

@@ -10,12 +10,14 @@ from html import escape
 
 import httpx
 
-from .config import (BREVO_API_KEY, CONSOLE_URL, MAIL_FROM, MAIL_TRANSPORT, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT,
+from .config import (APP_ENV, BREVO_API_KEY, CONSOLE_URL, MAIL_FROM, MAIL_TRANSPORT, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT,
                      SMTP_STARTTLS, SMTP_USER)
 from .errors import UdcpError
 
 log = logging.getLogger("udcp.mail")
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"  # a fixed platform host, like billing's TOSS_API; freetier counts it
+if APP_ENV == "production" and MAIL_TRANSPORT == "smtp":
+    log.warning("MAIL_TRANSPORT=smtp in production: Render free blocks outbound 587, set MAIL_TRANSPORT=brevo (ADR-0016)")
 ROLE_KO = {"owner": "소유자", "admin": "관리자", "editor": "편집자", "viewer": "뷰어"}  # = console lib/ui.tsx ROLE_KO
 
 

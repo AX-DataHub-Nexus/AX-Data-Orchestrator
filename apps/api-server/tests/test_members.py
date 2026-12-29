@@ -134,7 +134,7 @@ def test_audit_chain_records_and_detects_tampering(user):
     owner, guest = user(), user()
     tid = workspace(owner)
     join(owner, tid, guest, "viewer")
-    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
     assert r["chain_intact"] is True
     assert [e["action"] for e in reversed(r["events"])] == ["tenant.created", "invitation.created", "member.joined"]
     quick = client.get("/api/v1/audit-events?limit=6&verify=false", headers=h(owner, tid)).json()
@@ -145,7 +145,7 @@ def test_audit_chain_records_and_detects_tampering(user):
     admin = create_engine(f"postgresql+psycopg://{e['PG_ADMIN_USER']}:{e['PG_ADMIN_PASSWORD']}@127.0.0.1:{e['PG_PORT']}/{e['PG_DATABASE']}")
     with admin.begin() as c:
         c.execute(text("update audit.audit_events set detail = '{\"role\": \"owner\"}' where tenant_id = :t and seq = 3"), {"t": tid})
-    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
     assert r["chain_intact"] is False and r["first_broken_seq"] == 3
     admin.dispose()
 
@@ -182,10 +182,10 @@ def test_pruned_audit_keeps_a_verifiable_chain(user, monkeypatch):
     client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune@example.com", "role": "viewer"})
     monkeypatch.setattr(worker, "KEEP_AUDIT", "0 days")
     assert worker.prune_audit(only=tid) >= 2
-    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
     assert r["events"] == [] and r["chain_intact"] is True
     client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune2@example.com", "role": "viewer"})
-    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
     assert r["events"][0]["seq"] == 3 and r["chain_intact"] is True  # continues after the anchor (seq 1-2 pruned)
 
 

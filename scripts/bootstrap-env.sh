@@ -9,7 +9,7 @@ rand() { openssl rand -base64 "$1" | tr -d '/+=\n' | head -c "$2"; }
 if [[ -f .env && "${1:-}" != "--force" ]]; then
   # Existing env: only add keys introduced later (no rotation). --force regenerates and rotates everything.
   added=0
-  for k in PG_MIGRATOR_PASSWORD PG_SYSTEM_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_DEV_TEST_CLIENT_SECRET MYSQL_FIXTURE_PASSWORD MYSQL_FIXTURE_ROOT_PASSWORD CLICKHOUSE_FIXTURE_PASSWORD MONGO_FIXTURE_PASSWORD ES_FIXTURE_PASSWORD OPENBAO_FIXTURE_TOKEN KEYCLOAK_BFF_CLIENT_SECRET KEYCLOAK_DIRECTORY_CLIENT_SECRET DEV_LOGIN_PASSWORD; do
+  for k in PG_MIGRATOR_PASSWORD PG_SYSTEM_PASSWORD MYSQL_FIXTURE_PASSWORD MYSQL_FIXTURE_ROOT_PASSWORD CLICKHOUSE_FIXTURE_PASSWORD MONGO_FIXTURE_PASSWORD ES_FIXTURE_PASSWORD DEV_LOGIN_PASSWORD; do
     grep -q "^$k=" .env || { echo "$k=$(rand 32 32)" >> .env; added=$((added+1)); }
   done
   # SQL Server rejects a password without upper, lower, digit and symbol classes: the suffix guarantees them
@@ -25,11 +25,6 @@ PG_APP_PASSWORD=$(rand 32 32)
 PG_READER_PASSWORD=$(rand 32 32)
 PG_MIGRATOR_PASSWORD=$(rand 32 32)
 PG_SYSTEM_PASSWORD=$(rand 32 32)
-KEYCLOAK_DB_PASSWORD=$(rand 32 32)
-KEYCLOAK_ADMIN_PASSWORD=$(rand 24 24)
-KEYCLOAK_DEV_TEST_CLIENT_SECRET=$(rand 32 32)
-KEYCLOAK_BFF_CLIENT_SECRET=$(rand 32 32)
-KEYCLOAK_DIRECTORY_CLIENT_SECRET=$(rand 32 32)
 DEV_LOGIN_PASSWORD=$(rand 32 32)
 VALKEY_PASSWORD=$(rand 32 32)
 S3_ACCESS_KEY=udcp$(rand 12 12)
@@ -42,7 +37,6 @@ MONGO_FIXTURE_PASSWORD=$(rand 32 32)
 MSSQL_FIXTURE_PASSWORD=$(rand 32 28)aA1-
 ES_FIXTURE_PASSWORD=$(rand 32 32)
 ORACLE_FIXTURE_PASSWORD=Ox$(rand 32 24)
-OPENBAO_FIXTURE_TOKEN=$(rand 32 32)
 VAULT_KEK_DEV="dev-k1:$(openssl rand -base64 32)"
 BACKUP_KEY="$(openssl rand -base64 32)"
 
@@ -97,24 +91,16 @@ ES_FIXTURE_PORT=19200
 ES_FIXTURE_PASSWORD=${ES_FIXTURE_PASSWORD}
 ORACLE_FIXTURE_PORT=11521
 ORACLE_FIXTURE_PASSWORD=${ORACLE_FIXTURE_PASSWORD}
-OPENBAO_FIXTURE_PORT=18200
-OPENBAO_FIXTURE_TOKEN=${OPENBAO_FIXTURE_TOKEN}
 
-# Identity (Keycloak realm "udcp"). Dev test client is for automated tests only and never exists in production realms.
-KEYCLOAK_PORT=18080
+# Mail (Mailpit) and sign-in. DEV_LOGIN_PASSWORD is the development-only email/password login.
 MAILPIT_PORT=18025
 MAILPIT_SMTP_PORT=11025
-KEYCLOAK_DB_PASSWORD=${KEYCLOAK_DB_PASSWORD}
-KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD}
-KEYCLOAK_DEV_TEST_CLIENT_SECRET=${KEYCLOAK_DEV_TEST_CLIENT_SECRET}
-KEYCLOAK_BFF_CLIENT_SECRET=${KEYCLOAK_BFF_CLIENT_SECRET}
-KEYCLOAK_DIRECTORY_CLIENT_SECRET=${KEYCLOAK_DIRECTORY_CLIENT_SECRET}
 DEV_LOGIN_PASSWORD=${DEV_LOGIN_PASSWORD}
-# Google OAuth client (Web application) — fill in yourself, never paste into chat. Then: make keycloak-sync
+# Google OAuth client (Web application) — fill in yourself, never paste into chat.
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
-# Secrets Vault KEK keyring for this environment (first = current). Production: KMS/OpenBao, never .env.
+# Secrets Vault KEK keyring for this environment (first = current). Production: UDCP_KEK_FILE, never .env.
 UDCP_VAULT_KEYS_DEVELOPMENT=${VAULT_KEK_DEV}
 EOF
 

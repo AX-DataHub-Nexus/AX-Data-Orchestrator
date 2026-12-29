@@ -16,7 +16,7 @@ export const ValueCell = memo(function ValueCell({ v, num }: { v: unknown; num?:
   return (
     <span className="grid min-w-0 justify-items-start gap-1">
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} title={open ? '접기' : '펼쳐 보기'}
-        className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md bg-grey-100 px-1.5 py-0.5 font-mono text-[12px] text-body hover:bg-grey-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md bg-grey-100 px-1.5 py-0.5 font-mono text-[12px] text-body hover:bg-grey-200">
         <span aria-hidden="true" className="shrink-0 text-sub">{open ? '▾' : '▸'}</span><span className="min-w-0 truncate">{short}</span>
       </button>
       {open && <pre className="max-h-60 max-w-full overflow-auto whitespace-pre rounded-md border border-grey-200 bg-grey-50 p-2 font-mono text-[12px] leading-relaxed text-ink">{JSON.stringify(v, null, 2)}</pre>}

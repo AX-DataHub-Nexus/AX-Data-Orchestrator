@@ -28,13 +28,25 @@
   --color-warn-weak: #fff4e6;
   --color-err: #c4202e;
   --color-err-weak: #ffeeee;
+  --color-primary-weak-hover: #dcebfd;
+  --color-err-weak-hover: #ffe0e0;
+  /* input and select borders: 3.3:1 on white (WCAG 1.4.11) */
+  --color-field: #848e9a;
+  /* flow-diagram connectors (site illustrations) */
+  --color-edge: #c5ccd3;
+  /* chart series: primary, orange, purple; each at least 3.9:1 on white and none reads as a status colour */
+  --color-series-1: #2a6de6;
+  --color-series-2: #d9580f;
+  --color-series-3: #8250df;
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --radius-card: 14px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
 }
 
 @layer base {
-  html { -webkit-text-size-adjust: 100%; }
+  :root { color-scheme: light; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 72px; }
   body { @apply bg-white font-sans text-ink antialiased; font-feature-settings: "tnum" 0; letter-spacing: -0.01em; word-break: keep-all; overflow-wrap: anywhere; }
   h1, h2, h3 { letter-spacing: -0.025em; text-wrap: balance; }
   /* Figures line up in columns: times, table cells and anything marked as data use fixed-width digits. */
@@ -113,7 +125,7 @@
   .hub-dot::after { display: none; }
   .marquee { mask-image: none; }
   .marquee-track { flex-wrap: wrap; width: auto; }
-  .marquee-track [aria-hidden] { display: none; }
+  .marquee-track > ul[aria-hidden] { display: none; }
 }
 
 /* Hero backdrop: the copy column stays clean, the continents carry the edges. */
@@ -136,8 +148,8 @@
 .hero-wash { background: radial-gradient(56% 70% at 50% 0%, #ebf3fe 0%, rgb(235 243 254 / 0.55) 38%, rgb(255 255 255 / 0) 100%); }
 .window { box-shadow: 0 1px 2px rgb(0 23 51 / 0.04), 0 12px 24px -8px rgb(0 23 51 / 0.06), 0 40px 80px -24px rgb(0 23 51 / 0.16); }
 .canvas-dots { background-image: radial-gradient(circle, #d9dee4 1px, transparent 1.3px); background-size: 20px 20px; background-position: 10px 10px; }
-.cta-panel { background: linear-gradient(155deg, #4a8af5 0%, #2a6de6 50%, #1a4fb8 100%); }
-.cta-panel::before {
+.brand-panel { background: var(--color-primary); }
+.brand-panel::before {
   content: ""; position: absolute; inset: 0; opacity: 0.5;
   background-image: radial-gradient(circle, rgb(255 255 255 / 0.22) 1px, transparent 1.3px); background-size: 22px 22px;
   mask-image: radial-gradient(70% 90% at 50% 100%, #000, transparent);
@@ -193,7 +205,7 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
 .splash-glow { position: absolute; left: 28px; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 999px;
   background: radial-gradient(circle, rgb(42 109 230 / 0.22), transparent 68%);
   translate: calc(var(--mx) * -18px) calc(var(--my) * -18px); transition: translate 600ms var(--ease-out);
-  animation: splash-glow 2.4s ease-in-out 0.6s infinite backwards; }
+  animation: splash-glow 2.4s ease-in-out 0.6s 1 backwards; }
 .splash-tile { transform-box: fill-box; transform-origin: center; animation: splash-tile 380ms var(--ease-out) backwards; }
 .splash-route { stroke-dasharray: 1; stroke-dashoffset: 0; animation: splash-draw 460ms cubic-bezier(0.65, 0, 0.35, 1) 160ms backwards; }
 .splash-node { transform-box: fill-box; transform-origin: center; animation: splash-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards; animation-delay: calc(520ms + var(--i) * 90ms); }
@@ -213,6 +225,10 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
   .splash[data-done] .splash-lockup { transform: none; }
 }
 
-/* Hero 3D network (components/DataNetwork.tsx): kept off the copy column, strongest at the edges. */
-.network-backdrop { mask-image: radial-gradient(ellipse 34% 46% at 50% 38%, rgb(0 0 0 / 0.08), #000 78%), linear-gradient(to bottom, #000 60%, transparent); mask-composite: intersect; }
-.network-fallback { background: radial-gradient(40% 60% at 12% 40%, rgb(42 109 230 / 0.10), transparent 70%), radial-gradient(36% 50% at 88% 40%, rgb(42 109 230 / 0.08), transparent 70%); }
+/* "애니메이션 멈춤" (site header): a choice that holds even without an OS reduced-motion setting (WCAG 2.2.2). */
+[data-motion="off"] .marquee-track, [data-motion="off"] .hub-dot::after { animation-play-state: paused; }
+[data-motion="off"] .flow-dot { display: none; }
+
+/* Pipeline canvas: connection points large enough to hit (WCAG 2.5.8). */
+.react-flow .react-flow__handle { width: 12px; height: 12px; }
+.react-flow .react-flow__handle::after { content: ""; position: absolute; inset: -6px; border-radius: 999px; }

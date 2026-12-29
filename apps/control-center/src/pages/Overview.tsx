@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AuditPage, type Connection, type DatasetSummary, type Invitation, type Member } from '../lib/api'
+import { api, type ApiToken, type AuditPage, type Connection, type DatasetSummary, type Invitation, type Member } from '../lib/api'
 import { Icon } from '../lib/icons'
-import { ACTION_KO, ago } from '../lib/labels'
+import { ACTION_KO, ago, STATE } from '../lib/labels'
 import { appUrl, navigate } from '../lib/nav'
-import { btn, Card, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
 
-type Data = { members: Member[]; conns: Connection[]; sets: DatasetSummary[]; invites: Invitation[] | null; audit: AuditPage | null }
+type Data = { members: Member[]; conns: Connection[]; sets: DatasetSummary[]; invites: Invitation[] | null; audit: AuditPage | null; pipes: number; tokens: number | null }
 
 // "1분 데모": a key-free World Bank connection (sources.py world_bank, auth none) and one sample dataset, via the same calls
 // as AddDialog and NewHttpDataset. Path and records_path copy the preset's first sample.
 const DEMO = { preset: 'world_bank', name: '세계은행 지표 (데모)', dataset: '한·미·일 GDP (데모)',
   path: '/country/KR;US;JP/indicator/NY.GDP.MKTP.CD?format=json&date=2000:2025&per_page=1000', records_path: '1' }
 
-export function Overview({ tenant, name, manager, canEdit }: { tenant: string; name: string; manager: boolean; canEdit: boolean }) {
+export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: string; name: string; manager: boolean; canEdit: boolean; onTour: () => void }) {
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [demoBusy, setDemoBusy] = useState(false)
@@ -24,7 +24,10 @@ export function Overview({ tenant, name, manager, canEdit }: { tenant: string; n
       api<DatasetSummary[]>('/datasets', { tenant }),
       manager ? api<Invitation[]>('/invitations', { tenant }) : null,
       manager ? api<AuditPage>('/audit-events?limit=6&verify=false', { tenant }) : null,
-    ]).then(([members, conns, sets, invites, audit]) => setData({ members, conns, sets, invites, audit }), setError)
+      api<{ items: unknown[] }>('/pipelines', { tenant }).then((r) => r.items.length, () => 0),
+      // API tokens are listed for owners and admins only; for others the step links to the API page without a tick
+      manager ? api<ApiToken[]>('/api-tokens', { tenant }).then((t) => t.filter((x) => !x.revoked_at && new Date(x.expires_at) > new Date()).length, () => null) : null,
+    ]).then(([members, conns, sets, invites, audit, pipes, tokens]) => setData({ members, conns, sets, invites, audit, pipes, tokens }), setError)
   }, [tenant, manager])
   useEffect(load, [load])
   const demo = async () => {
@@ -37,29 +40,34 @@ export function Overview({ tenant, name, manager, canEdit }: { tenant: string; n
     } catch (err) { setError(err); setDemoBusy(false); load() }
   }
 
-  const connected = data?.conns.filter((c) => c.state === 'CONNECTED').length
-  const stats = [
-    ['연결된 서비스', data ? `${connected}/${data.conns.length}` : '—', '/app/sources'],
+  const connected = data?.conns.filter((c) => c.state === 'CONNECTED').length ?? 0
+  const failing = data?.conns.filter((c) => STATE[c.state][1] === 'err').length ?? 0
+  const stats: [string, string, string, string?][] = [
+    ['연결', data ? `${data.conns.length}개` : '—', '/app/sources', data && data.conns.length ? `정상 ${connected}개` : undefined],
     ['멤버', data ? `${data.members.length}명` : '—', '/app/members'],
-    ['대기 중인 초대', data?.invites ? `${data.invites.length}건` : '—', '/app/members'],
-  ] as const
+    manager ? ['대기 중인 초대', data?.invites ? `${data.invites.length}건` : '—', '/app/members'] : ['데이터셋', data ? `${data.sets.length}개` : '—', '/app/data'],
+  ]
+  // the product path: connect -> dataset -> process -> publish as API. Inviting is optional, so a solo user can finish.
   const steps = [
     { label: '워크스페이스 만들기', done: true },
-    { label: '데이터 연결하기', done: (connected ?? 0) > 0, to: '/app/sources' },
-    { label: '팀원 초대하기', done: (data?.members.length ?? 0) > 1, to: '/app/members' },
+    { label: '데이터 연결하기', done: connected > 0, to: '/app/sources' },
     { label: '데이터셋 만들기', done: (data?.sets.length ?? 0) > 0, to: '/app/data' },
+    { label: '데이터 가공하기 (파이프라인 1개 저장)', done: (data?.pipes ?? 0) > 0, to: '/app/pipelines' },
+    { label: 'API로 공개하기 (API 토큰 만들기)', done: (data?.tokens ?? 0) > 0, to: '/app/api-docs' },
   ]
+  const allDone = !!data && steps.every((s) => s.done)
   const go = (to: string) => (e: React.MouseEvent) => { e.preventDefault(); navigate(to) }
 
   return (
     <>
-      <PageTitle title={name} sub="지금 상태와 남은 설정이에요." />
+      <PageTitle title={name} sub="지금 상태와 남은 설정이에요." action={<button className={btn('grey', 'sm')} onClick={onTour}><Icon name="grid" />Nexus 둘러보기</button>} />
       <ErrorBox error={error} onRetry={data ? undefined : load} />
       <div className="grid gap-3 sm:grid-cols-3">
-        {stats.map(([label, value, to]) => (
+        {stats.map(([label, value, to, note]) => (
           <a key={label} href={to} onClick={go(to)} className="group rounded-[var(--radius-card)] border border-grey-200 bg-white px-5 py-4 transition-colors hover:border-grey-300 active:bg-grey-50">
             <p className="flex items-center justify-between text-[13px] font-medium text-sub">{label}<Icon name="chevron" className="size-4 text-grey-400 transition-transform group-hover:translate-x-0.5" /></p>
-            {data ? <p className="mt-1.5 text-[26px] font-bold leading-tight tracking-tight tabular-nums">{value}</p> : <span aria-hidden="true" className="mt-2 block h-8 w-20 animate-pulse rounded-lg bg-grey-100" />}
+            {data || error ? <p className="mt-1.5 text-[26px] font-bold leading-tight tracking-tight tabular-nums">{value}</p> : <span aria-hidden="true" className="mt-2 block h-8 w-20 animate-pulse rounded-lg bg-grey-100" />}
+            {label === '연결' && (note || failing > 0) && <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-sub">{note}{failing > 0 && <Chip tone="err">실패 {failing}개</Chip>}</p>}
           </a>
         ))}
       </div>
@@ -73,7 +81,7 @@ export function Overview({ tenant, name, manager, canEdit }: { tenant: string; n
         </Card>
       )}
 
-      <Card title="시작하기">
+      {allDone ? <p className="flex items-center gap-2 rounded-[var(--radius-card)] border border-grey-200 bg-white px-5 py-4 text-[15px] text-body"><Icon name="check" className="size-5 text-primary" />시작하기를 모두 마쳤어요. 연결부터 API 공개까지 준비됐어요.</p> : <Card title="시작하기">
         <ol className="-mx-2 divide-y divide-grey-100">
           {steps.map((s, i) => {
             const row = (
@@ -81,7 +89,7 @@ export function Overview({ tenant, name, manager, canEdit }: { tenant: string; n
                 <span className={`grid size-6 shrink-0 place-items-center rounded-full text-[12px] font-semibold tabular-nums ${s.done ? 'bg-primary text-white' : 'border border-grey-300 text-sub'}`}>
                   {s.done ? <Icon name="check" className="size-3.5" /> : i + 1}
                 </span>
-                <span className={`flex-1 text-[15px] ${s.done ? 'text-sub line-through decoration-grey-300' : 'font-semibold text-ink'}`}>{s.label}</span>
+                <span className={`flex-1 text-[15px] ${s.done ? 'text-sub line-through decoration-grey-300' : 'font-semibold text-ink'}`}>{s.done && <span className="sr-only">완료: </span>}{s.label}</span>
                 {!s.done && s.to && <Icon name="chevron" className="size-5 text-grey-400" />}
               </>
             )
@@ -94,7 +102,11 @@ export function Overview({ tenant, name, manager, canEdit }: { tenant: string; n
             )
           })}
         </ol>
-      </Card>
+        {manager && (data?.members.length ?? 0) < 2 && (
+          <p className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-grey-100 pt-3 text-[14px] text-sub">선택: 함께 쓸 팀원이 있다면 초대해요.
+            <a href={appUrl('/app/members')} onClick={go('/app/members')} className="font-semibold text-primary-text hover:underline">팀원 초대하기</a></p>
+        )}
+      </Card>}
 
       {manager && (
         <Card title="최근 활동" action={

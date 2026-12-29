@@ -14,7 +14,7 @@ const SIZE = {
 
 export function Select({ value, onChange, options, placeholder = '고르세요', size = 'md', id, label, required, disabled, tone = 'outline', className = '' }: {
   value: string; onChange: (v: string) => void; options: Option[]; placeholder?: string; size?: keyof typeof SIZE
-  id?: string; label?: string; required?: boolean; disabled?: boolean; tone?: 'outline' | 'filled'; className?: string
+  id?: string; label: string; required?: boolean; disabled?: boolean; tone?: 'outline' | 'filled'; className?: string
 }) {
   const auto = useId()
   const btnId = id ?? auto
@@ -90,10 +90,10 @@ export function Select({ value, onChange, options, placeholder = '고르세요',
   return (
     <div ref={root} className={`relative ${className}`}>
       <button type="button" id={btnId} role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={listId}
-        aria-label={label} aria-activedescendant={open ? `${listId}-${active}` : undefined} disabled={disabled}
+        aria-label={label} aria-activedescendant={open && options.length ? `${listId}-${active}` : undefined} disabled={disabled}
         onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKey}
-        className={`flex w-full items-center justify-between gap-2 text-left text-ink transition-[border-color,box-shadow,background-color] focus:outline-none focus-visible:ring-4 focus-visible:ring-primary/15 disabled:opacity-50 ${SIZE[size]} ${
-          tone === 'filled' ? 'bg-grey-100 font-semibold hover:bg-grey-200' : `border bg-white ${open ? 'border-primary ring-4 ring-primary/15' : 'border-grey-200 hover:border-grey-300'}`}`}>
+        className={`flex w-full items-center justify-between gap-2 text-left text-ink transition-[border-color,box-shadow,background-color] disabled:opacity-50 ${SIZE[size]} ${
+          tone === 'filled' ? 'bg-grey-100 font-semibold hover:bg-grey-200' : `border bg-white ${open ? 'border-primary ring-4 ring-primary/15' : 'border-field hover:border-body'}`}`}>
         <span className={`flex min-w-0 items-center gap-2 ${current ? '' : 'text-sub'}`}>{current?.icon}<span className="truncate">{current?.label ?? placeholder}</span></span>
         <Icon name="chevron" className={`size-4 shrink-0 text-sub transition-transform duration-200 ${open ? '-rotate-90' : 'rotate-90'}`} />
       </button>

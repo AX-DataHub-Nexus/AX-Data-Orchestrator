@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type Catalog, type CatalogItem, type Connection, type Preset } from '../../lib/api'
-import { BrandMark, Icon, type IconName } from '../../lib/icons'
+import { BrandMark } from '../../lib/brandmark'
+import { Icon, type IconName } from '../../lib/icons'
 import { ago, STATE, unusable } from '../../lib/labels'
 import { navigate } from '../../lib/nav'
 import { TableView } from '../../pages/TableView'

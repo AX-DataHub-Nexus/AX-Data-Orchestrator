@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, stream, type Conversation, type ConversationDetail, type AiModels, type ChatReply, type ChatTurn, type Proposal, type Role, type Workspace } from '../lib/api'
 import { BrandMark, Icon } from '../lib/icons'
 import { AI_BRAND, hint } from '../lib/labels'
@@ -12,7 +12,11 @@ import { PipelineCard } from '../components/assistant/PipelineCard'
 import { ChoicesCard } from '../components/assistant/ChoicesCard'
 import { SourcesCard } from '../components/assistant/SourcesCard'
 import { type ConnectInput, ConnectionCard } from '../components/assistant/ConnectionCard'
-import { AiKeys } from '../components/assistant/AiKeys'
+import { page } from '../lib/lazy'
+
+const AiKeys = page(() => import('../components/assistant/AiKeys').then((m) => m.AiKeys))  // managers only, on demand
+// a pasted string that looks like a key: the only time the composer repeats the key warning
+const KEYISH = /\b(sk-|sk_live_|AIza|github_pat_|ghp_|hf_|xox[abp]-)|[A-Za-z0-9_-]{32,}/
 
 // Gemini only (the server enforces it): a monthly free allowance, then credits; a workspace's own Gemini key costs no credits.
 // The AI proposes; a person approves through the normal endpoints.
@@ -33,6 +37,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   const remember = useCallback((id: string | null) => { try { if (id) sessionStorage.setItem(chatKey, id); else sessionStorage.removeItem(chatKey) } catch { /* storage blocked: chat still works, just not restored */ } }, [chatKey])
   const recall = useCallback(() => { try { return sessionStorage.getItem(chatKey) } catch { return null } }, [chatKey])
   const [status, setStatus] = useState<string | null>(null)
+  const [said, setSaid] = useState('')  // screen readers: set when a send finishes, not when an old conversation opens
   const [convs, setConvs] = useState<Conversation[] | 'loading' | null>(null)  // null: dialog closed
   const live = useRef<AbortController | null>(null)  // the answer being streamed; leaving or starting over closes it
   useEffect(() => () => live.current?.abort(), [])
@@ -41,7 +46,8 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   useEffect(() => { api<Workspace>('/tenants/current', { tenant }).then(setWs, setError) }, [tenant])
   // analysis failed: still offer the questions that need no connection data
   useEffect(() => { if (active) starters(tenant).then(setTips, () => setTips([{ title: '데이터셋 품질 점검', prompt: '지금 가진 데이터셋의 품질을 점검하고 개선점을 알려 줘', why: '연결 분석을 못 해서 기본 질문을 보여 드려요' }])) }, [tenant, active])
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [msgs, busy])
+  // smooth only between turns: per streamed fragment it queues animations, and reduced motion means none
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: busy || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [msgs, busy])
   // the free allowance changes with every message: refetch after each one and when the tab comes back, newest request wins
   const modelsReq = useRef<AbortController | null>(null)
   const loadModels = useCallback(() => {
@@ -68,6 +74,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
     if (!message.trim() || busy || !ready) return
     setBusy(true)
     setError(null)
+    setSaid('답을 만드는 중이에요')
     // optimistic: this message spends one free answer; loadModels() in finally brings the server's number
     if (fp?.source !== 'workspace') setModels((m) => m && m.free.model === m.default && m.free.left > 0 ? { ...m, free: { ...m.free, left: m.free.left - 1 } } : m)
     setMsgs((m) => [...m, { role: 'user', text: message }, { role: 'assistant', text: '' }])
@@ -83,9 +90,11 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
       last((m) => ({ ...m, text: r.reply || '(답이 비어 있어요)', proposals: r.proposals }))
       setCid(r.conversation_id)
       remember(r.conversation_id)
+      setSaid('답이 도착했어요')
     } catch (err) {
       if (ctl.signal.aborted) return  // closed on purpose (new conversation or another one opened)
       setError(err)
+      setSaid('')
       setMsgs((m) => m.slice(0, -2))
       setText(message)
     } finally { setBusy(false); setStatus(null); loadModels() }
@@ -117,7 +126,8 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   }
 
   return (
-    <section aria-label="에이전트" className="-my-8 flex h-[calc(100dvh-109px)] flex-col md:-my-12 md:h-dvh">
+    <section aria-labelledby="assistant-h" className="-my-8 flex h-[calc(100dvh-109px)] min-h-[28rem] flex-col md:-my-12 md:h-dvh">
+      <h1 id="assistant-h" className="sr-only">에이전트</h1>
       <header className="mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 pt-4 md:pt-6">
         <span className="inline-flex min-h-8 items-center gap-2 text-[13px] text-sub">
           {fp && <>{fp.source === 'workspace' ? <BrandMark name={AI_BRAND[fp.id]} className="size-5 rounded-md" /> : <Icon name="spark" className="size-4 text-primary" />}{hint(fp, models!.default.slice(fp.id.length + 1), models?.free)}</>}
@@ -129,14 +139,14 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
         </div>
       </header>
       {/* announce start and end only: a live region over the streamed text would read every fragment */}
-      <p className="sr-only" aria-live="polite">{busy ? '답을 만드는 중이에요' : msgs.at(-1)?.role === 'assistant' ? '답이 도착했어요' : ''}</p>
+      <p className="sr-only" aria-live="polite">{said}</p>
       <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pt-4">
         {msgs.length === 0 ? (
           <div className="mx-auto grid max-w-[720px] gap-8 pt-[7vh]">
             <div className="rise grid justify-items-center gap-4 text-center">
-              <span className="grid size-12 place-items-center rounded-xl border border-grey-200 bg-white text-primary shadow-sm"><Icon name="spark" className="size-6" /></span>
+              <span className="grid size-12 place-items-center rounded-xl border border-grey-200 bg-white text-primary"><Icon name="spark" className="size-6" /></span>
               <div className="grid gap-2">
-                <h1 className="text-[26px] font-bold tracking-tight text-ink">Nexus 데이터 에이전트</h1>
+                <h2 className="text-[26px] font-bold tracking-tight text-ink">Nexus 데이터 에이전트</h2>
                 <p className="mx-auto max-w-[520px] text-[15px] leading-relaxed text-sub">필요한 데이터를 말하면 출처 조사, 연결, 가공, API 제공까지 단계별로 제안해요. 모든 실행은 승인한 뒤에만 이뤄져요.</p>
               </div>
               <ol className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[13px] text-sub" aria-label="진행 단계">
@@ -151,7 +161,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
                 {tips === null && [0, 1, 2, 3].map((i) => <div key={i} className="h-[72px] animate-pulse rounded-xl bg-grey-50" />)}
                 {tips?.map((t, i) => (
                   <button key={t.title} disabled={!ready} onClick={() => void send(t.prompt)} style={{ '--i': i + 2 } as React.CSSProperties}
-                    className="rise group flex items-center gap-3 rounded-xl border border-grey-200 bg-white px-4 py-3.5 text-left transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-grey-200 disabled:hover:shadow-none">
+                    className="rise group flex items-center gap-3 rounded-xl border border-grey-200 bg-white px-4 py-3.5 text-left transition-colors hover:border-grey-300 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-grey-200">
                     <span className="grid min-w-0 flex-1 gap-0.5">
                       <span className="text-[15px] font-semibold text-ink">{t.title}</span>
                       <span className="truncate text-[13px] text-sub">{t.why}</span>
@@ -169,14 +179,14 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
               if (m.role === 'user') return (
                 // eslint-disable-next-line react/no-array-index-key -- chat turns are append-only
                 <div key={i} className="rise flex justify-end">
-                  <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary-weak px-4 py-2.5 text-[15px] leading-[1.7] text-ink sm:max-w-[560px]">{m.text}</p>
+                  <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary-weak px-4 py-2.5 text-[15px] leading-[1.7] text-ink sm:max-w-[560px]"><span className="sr-only">나: </span>{m.text}</p>
                 </div>
               )
               if (!m.text && !m.proposals && !streaming) return null
               return (
                 // eslint-disable-next-line react/no-array-index-key -- chat turns are append-only
                 <div key={i} className="rise min-w-0 max-w-[680px]">
-                  <article className="rounded-2xl rounded-tl-md border border-grey-200 bg-white px-5 py-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+                  <article className="rounded-2xl rounded-tl-md border border-grey-200 bg-white px-5 py-4">
                     <header className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-sub">
                       <span className="grid size-6 place-items-center rounded-full bg-primary/10 text-primary"><Icon name="spark" className={`size-3.5 ${streaming ? 'animate-pulse' : ''}`} /></span>
                       Nexus 에이전트
@@ -204,17 +214,24 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
       </div>
       <div className="mx-auto w-full max-w-[760px] pb-5 pt-2">
         <ErrorBox error={error} />
-        <form className="flex items-end gap-2 rounded-2xl border border-grey-200 bg-white p-2 pl-4 shadow-[0_2px_8px_rgb(0_0_0/0.04)] transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
+        {models && !ready && (
+          <div role="status" className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-grey-200 bg-grey-50 px-3 py-2.5 text-[13px] text-body">
+            <span>지금 쓸 수 있는 AI가 없어요. {manager ? 'AI 키를 넣으면 바로 쓸 수 있어요.' : '관리자에게 AI 키 연결을 요청하거나 다음 달 무료 사용량을 기다려 주세요.'}</span>
+            {manager && <button type="button" className={btn('primary', 'sm')} onClick={() => setKeysOpen(true)}><Icon name="key" />AI 키 넣기</button>}
+          </div>
+        )}
+        <form className="flex items-end gap-2 rounded-2xl border border-field bg-white p-2 pl-4 transition-colors focus-within:border-primary" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
           <label htmlFor="ask" className="sr-only">메시지</label>
           <textarea id="ask" rows={1} maxLength={8000} value={text} disabled={!ready} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text) } }}
-            placeholder={ready ? '필요한 데이터와 쓰려는 곳을 적어 주세요' : models ? '쓸 수 있는 AI가 없어요. AI 키를 넣거나 다음 달 무료 사용량을 기다려 주세요' : 'AI를 준비하고 있어요'} className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] focus:outline-none disabled:cursor-not-allowed" />
-          <button aria-label="보내기" className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-white transition-colors hover:bg-primary-press focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/25 disabled:bg-grey-200" disabled={busy || !text.trim() || !ready}>
+            placeholder={ready ? '필요한 데이터와 쓰려는 곳을 적어 주세요' : models ? 'AI를 쓸 수 없어요' : 'AI를 준비하고 있어요'} className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] focus:outline-hidden disabled:cursor-not-allowed" />
+          <button aria-label="보내기" className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-white transition-colors hover:bg-primary-press disabled:bg-grey-200" disabled={busy || !text.trim() || !ready}>
             <Icon name="arrow" className="size-5 -rotate-90" />
           </button>
         </form>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-sub">
-          <span className="inline-flex items-center gap-1"><Icon name="shield" className="size-3.5" />제안은 승인한 뒤에만 실행돼요</span><span aria-hidden="true" className="text-grey-300">|</span><span>비밀번호와 키는 대화에 적지 말고 연결 카드에 넣어 주세요</span><span aria-hidden="true" className="max-sm:hidden text-grey-300">|</span><span className="max-sm:hidden">Enter 보내기 · Shift+Enter 줄바꿈</span>
+          <span className="inline-flex items-center gap-1"><Icon name="shield" className="size-3.5" />제안은 승인한 뒤에만 실행돼요</span><span aria-hidden="true" className="max-sm:hidden text-grey-300">|</span><span className="max-sm:hidden">Enter 보내기 · Shift+Enter 줄바꿈</span>
+          {KEYISH.test(text) && <span role="alert" className="basis-full text-center font-semibold text-err">키나 비밀번호처럼 보여요. 대화에 적지 말고 연결 카드의 입력란에 넣어 주세요.</span>}
         </div>
         <Dialog open={convs !== null} onClose={() => setConvs(null)} title="지난 대화">
           <p className="mb-3 flex items-center gap-1.5 text-[13px] text-sub"><Icon name="clock" className="size-3.5" />대화는 마지막 메시지 후 30일이 지나면 자동으로 지워져요.</p>
@@ -231,7 +248,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
             </ul>
           )}
         </Dialog>
-        {manager && <AiKeys tenant={tenant} open={keysOpen} onClose={() => setKeysOpen(false)} onChanged={loadModels} />}
+        {manager && keysOpen && <Suspense fallback={null}><AiKeys tenant={tenant} open={keysOpen} onClose={() => setKeysOpen(false)} onChanged={loadModels} /></Suspense>}
       </div>
     </section>
   )

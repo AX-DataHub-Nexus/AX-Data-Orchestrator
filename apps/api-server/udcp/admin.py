@@ -6,6 +6,9 @@
   python -m udcp.admin credit adjust <slug> <amount> <reason>
   python -m udcp.admin refund <order_id> [--amount KRW] [--reason "..."]
   python -m udcp.admin usage                              free-plan usage vs hard stop this month (ADR-0015 §8)
+  python -m udcp.admin allow add|remove|list [entry]      invite-only sign-up allowlist (email or domain), no redeploy
+  python -m udcp.admin waitlist                           people refused by the allowlist (kept 90 days)
+  python -m udcp.admin today                              morning check: last 24 h sign-ups, waitlist, runs, failures, usage
 
 The system role only finds rows across workspaces; every change goes through tenant_session (RLS) with its audit
 event in the same transaction, like the worker's own sweeps.
@@ -15,6 +18,7 @@ import logging
 import getpass
 import os
 import sys
+import time
 from urllib.parse import quote
 
 from sqlalchemy import text
@@ -139,12 +143,73 @@ def refund(order_id: str, amount: int | None, reason: str, by: str) -> dict:
     return {"state": "REFUNDED", "amount": amount, "credits": credits}
 
 
+def allow(action: str, entry: str | None, by: str) -> list[str]:
+    """The DB signup allowlist (tenants.signup_allowed). -> the entries after the change."""
+    with system_engine().begin() as c:
+        if action != "list":
+            e = (entry or "").strip().lower().lstrip("@")
+            if not e:
+                raise UdcpError("VAL.INVALID_INPUT", "an email or domain is required")
+            if action == "add":
+                c.execute(text("insert into platform.signup_allow (entry, added_by) values (:e, :b) on conflict do nothing"),
+                          {"e": e, "b": by[:100]})
+            else:
+                c.execute(text("delete from platform.signup_allow where entry = :e"), {"e": e})
+            logging.getLogger("udcp.admin").warning("operator %s: allow %s", by, action)
+        return list(c.execute(text("select entry from platform.signup_allow order by added_at")).scalars())
+
+
+def waitlist() -> list[dict]:
+    with system_engine().connect() as c:
+        return [dict(r) for r in c.execute(text("select email, created_at from platform.waitlist order by created_at"))
+                .mappings()]
+
+
+def today() -> list[str]:
+    """Counts only, never an address: safe to paste into a chat."""
+    with system_engine().connect() as c:
+        n = c.execute(text("""select
+              (select count(*) from platform.tenants where created_at > now() - interval '1 day') as workspaces,
+              (select count(*) from (select user_sub from platform.consents where doc = 'terms' group by user_sub
+                 having min(accepted_at) > now() - interval '1 day') x) as people,
+              (select count(*) from platform.waitlist) as waitlist,
+              (select count(*) from platform.waitlist where created_at > now() - interval '1 day') as waitlist_new""")).one()
+        lines = [f"new workspaces     {n.workspaces}", f"new people         {n.people} (first terms consent)",
+                 f"waitlist           {n.waitlist} (+{n.waitlist_new} today)"]
+        runs = c.execute(text("""select state, count(*) from platform.jobs where created_at > now() - interval '1 day'
+            group by state order by state""")).all()
+        lines.append("runs               " + (", ".join(f"{st} {n}" for st, n in runs) or "none"))
+        fails = c.execute(text("""select kind, count(*) from platform.jobs where state = 'FAILED'
+            and updated_at > now() - interval '1 day' group by kind order by kind""")).all()
+        lines.append(f"failures           {sum(n for _, n in fails)}" + "".join(f", {k} {n}" for k, n in fails))
+    try:
+        from .config import OPTIONAL_MAIL_PER_DAY
+        from .ratelimit import _client
+        kv, day = _client(), int(time.time() // 86_400)
+        sent = [int(kv.get(k) or 0) for k in kv.scan_iter(f"t:*:rl:mail:optional:{day}")]
+        lines.append(f"optional mail      {sum(min(n, OPTIONAL_MAIL_PER_DAY) for n in sent)} "
+                     f"({sum(n >= OPTIONAL_MAIL_PER_DAY for n in sent)} workspaces at the {OPTIONAL_MAIL_PER_DAY}/day cap)")
+        for key, name in (("udcp:backup:last_ok", "backup"), ("udcp:backup:restore_ok", "restore-check")):
+            t = kv.get(key)
+            lines.append(f"{name:<18} " + (f"{(time.time() - float(t)) / 3600:.1f} h ago" if t else "no record"))
+    except Exception as e:  # Valkey down: the DB counts above still help
+        lines.append(f"valkey             unreadable ({type(e).__name__})")
+    from . import freetier
+    lines += [f"{n:<18} {100 * used / cap:5.1f}% of the free plan" for n, (used, cap) in freetier.usage().items()]
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m udcp.admin")
     ap.add_argument("--by", default=getpass.getuser(), help="operator name for the audit trail")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("usage")
+    sub.add_parser("waitlist")
+    sub.add_parser("today")
+    p = sub.add_parser("allow", help="invite-only sign-up allowlist (UDCP_SIGNUP=invite)")
+    p.add_argument("action", choices=["add", "remove", "list"])
+    p.add_argument("entry", nargs="?", help="email, or a Google Workspace domain")
     for name in ("suspend", "resume"):
         p = sub.add_parser(name)
         p.add_argument("slug")
@@ -173,6 +238,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"guard {'on' if freetier.on() else 'OFF (UDCP_FREE_TIER_GUARD != on: nothing is refused)'}")
             for name, (used, cap) in freetier.usage().items():
                 print(f"{name:<18} {used:>15,} / {cap:>15,}  {100 * used / cap:5.1f}%")
+        elif a.cmd == "allow":
+            for e in allow(a.action, a.entry, a.by):
+                print(e)
+        elif a.cmd == "waitlist":
+            for r in waitlist():
+                print(f"{r['created_at']:%Y-%m-%d %H:%M}  {r['email']}")
+        elif a.cmd == "today":
+            print("\n".join(today()))
         elif a.cmd in ("suspend", "resume"):
             print(f"{a.slug}: {set_state(a.slug, 'SUSPENDED' if a.cmd == 'suspend' else 'ACTIVE', a.reason, a.by)}")
         elif a.cmd == "credit":

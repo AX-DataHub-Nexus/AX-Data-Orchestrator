@@ -16,12 +16,15 @@ import socket
 import threading
 import time
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
-import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from . import egress
+
+if TYPE_CHECKING:
+    import paramiko
 
 DEADLINE = 10.0  # wall clock for TCP + SSH handshake + auth + opening the channel
 LIFETIME = 130.0  # the whole forwarded session: above the 120 s statement_timeout of the longest probe
@@ -52,12 +55,12 @@ def keypair() -> tuple[str, str]:
     return private, f"{public} udcp"
 
 
-def fingerprint(key: paramiko.PKey) -> str:
+def fingerprint(key: "paramiko.PKey") -> str:
     """The form `ssh-keygen -lf` prints, so the customer can compare it on the bastion."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
-def _pump(chan: paramiko.Channel, sock: socket.socket, end: float) -> None:
+def _pump(chan: "paramiko.Channel", sock: socket.socket, end: float) -> None:
     try:
         while time.monotonic() < end:  # a bastion trickling bytes cannot hold the worker past the lifetime
             r, _, _ = select.select([chan, sock], [], [], max(0.1, end - time.monotonic()))
@@ -79,6 +82,8 @@ def _pump(chan: paramiko.Channel, sock: socket.socket, end: float) -> None:
 @contextmanager
 def tunnel(cfg: dict, secret: dict):
     """Yield the local port that reaches cfg['host']:cfg['port'] as the bastion sees it."""
+    import paramiko  # about 8 MiB: loaded by the first tunnel, not at boot
+
     ssh, deadline = cfg["ssh"], time.monotonic() + DEADLINE
     left = lambda: max(0.1, deadline - time.monotonic())  # noqa: E731
     ip = egress.pin(ssh["host"], ssh["port"], plain=False)  # SSH is encrypted; private bastions need the allowlist

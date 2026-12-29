@@ -42,7 +42,7 @@ docs 폴더의 목차입니다. 상세 설계 문서는 원래 작성한 언어(
 | [ADR-0012](adr/ADR-0012-free-tier-operations.md) | 무료 기준 운영: 네트워크, 배포, 백업, 알림, KMS |
 | [ADR-0013](adr/ADR-0013-internal-model-growth.md) | 내부 모델 성장 루프(철회, 기록용) |
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | 구독 대신 크레딧 충전 |
-| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro 무료 분산 호스팅(제안, 비활성) |
+| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro 무료 분산 호스팅(ADR-0016으로 대체, 파일 삭제) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | 카드 없는 호스팅: Cloudflare Pages, Render, Neon, R2(작성 중) |
 
 ## database/
@@ -53,7 +53,7 @@ docs 폴더의 목차입니다. 상세 설계 문서는 원래 작성한 언어(
 
 | 문서 | 내용 |
 |---|---|
-| [deploy.md](operations/deploy.md) | GCP e2-micro + R2 운영 배포(ADR-0015, 실제 미실행) |
+| [deploy.md](operations/deploy.md) | Cloudflare Pages + Render + Neon + R2 운영 배포(ADR-0016) |
 | [infrastructure.md](operations/infrastructure.md) | Docker Compose 인프라 구성 |
 | [retry-recovery.md](operations/retry-recovery.md) | 재시도와 장애 복구 정책 |
 | [live-verification.md](operations/live-verification.md) | 실제 계정·키가 있어야 확인할 수 있는 항목 |

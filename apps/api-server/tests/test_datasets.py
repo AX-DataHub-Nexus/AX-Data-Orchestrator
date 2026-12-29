@@ -662,6 +662,8 @@ def test_a_web_page_table_becomes_a_dataset_and_robots_txt_is_honoured(ws, base)
     # the result as an OpenAPI document: typed from the profile, members only
     spec = client.get(f"/api/v1/datasets/{d['id']}/openapi.json", headers=h(u, tid)).json()
     assert spec["openapi"] == "3.1.0" and f"/datasets/{d['id']}/rows" in spec["paths"]
+    from udcp.config import CONSOLE_URL
+    assert spec["servers"] == [{"url": CONSOLE_URL.rstrip("/") + "/api/v1"}]  # the public origin, never the API host
     assert spec["components"]["schemas"]["Row"]["properties"]["가격"]["type"] == ["integer", "null"]
     assert client.get(f"/api/v1/datasets/{d['id']}/openapi.json").status_code == 401
     bad = client.post("/api/v1/datasets", headers=h(u, tid), json={
@@ -708,6 +710,33 @@ def test_jsonl_reads_plain_and_gzip_objects_and_caches_by_bytes(monkeypatch):
     datasets._jsonl("new")
     assert sum(map(len, datasets._cache.values())) <= 40 and "new" in datasets._cache and "k0" not in datasets._cache
     datasets._cache.clear()
+
+
+def test_big_versions_page_from_a_bounded_disk_cache(monkeypatch):
+    import gzip
+    import os
+    from udcp import datasets
+    monkeypatch.setattr(datasets, "CACHE_BYTES", 0)  # every version counts as big
+    monkeypatch.setattr(datasets, "DISK_BYTES", 250)
+    blobs = {f"k{i}": "\n".join(json.dumps({"i": i, "n": n}) for n in range(5)).encode() for i in range(4)}
+    monkeypatch.setattr(storage, "get", lambda k: gzip.compress(blobs[k]))
+    try:
+        for k in blobs:
+            assert datasets._jsonl(k) == blobs[k]
+        paths = [p for p, _ in datasets._disk.values()]
+        assert sum(n for _, n in datasets._disk.values()) <= 250 and "k3" in datasets._disk and "k0" not in datasets._disk
+        assert sorted(os.listdir(datasets._disk_dir())) == sorted(os.path.basename(p) for p in paths)  # evicted: unlinked
+        monkeypatch.setattr(storage, "get", lambda k: pytest.fail("cached object downloaded again"))
+        v = type("V", (), {"id": 1, "data_key": "k3", "row_count": 5, "fields": [{"name": "i"}, {"name": "n"}]})
+        monkeypatch.setattr(datasets, "_version", lambda *a: v)
+        assert datasets._read(None, None, 2, 3) == ([{"i": 3, "n": 3}, {"i": 3, "n": 4}], 5, 1)
+        assert datasets._read(None, None, 2, 9) == ([], 5, 1)
+        assert datasets._read(None, None, 1, 1, where={"i": "3"}) == ([{"i": 3, "n": 1}], 5, 1)
+        datasets._forget("k3")
+        assert "k3" not in datasets._disk and not os.path.exists(paths[-1])
+    finally:
+        for k in blobs:
+            datasets._forget(k)
 
 
 def test_append_and_upsert_write_modes_and_equals_filters(ws, base):

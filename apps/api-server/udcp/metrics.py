@@ -2,7 +2,9 @@
 
 The API pushes its request and 5xx counters; the worker pushes a heartbeat, the backup and restore-check ages,
 disk and memory headroom, and the TLS certificate expiry of UDCP_PUBLIC_HOST. Pushing is opt-in: it runs only
-when UDCP_OTLP_URL is set (tests set it empty). A push that fails is dropped: alerts see the gap, nothing blocks.
+when UDCP_OTLP_URL is set (tests set it empty; production on Render leaves it empty, ADR-0016 §7). A push that fails
+is dropped: alerts see the gap, nothing blocks. A push never reads Postgres: a read every PUSH_EVERY would keep Neon
+from its 5-minute idle sleep and spend its 100 CU-hours, so free-tier gauges are the values this process cached.
 """
 import logging
 import os
@@ -68,13 +70,10 @@ def worker() -> list[dict]:
                 out.append(_gauge(name, float(v)))
     except Exception as e:  # Valkey down: the backup gauges go missing and their alerts fire
         log.warning("backup marks unreadable: %s", type(e).__name__)
-    try:  # free-plan usage vs cap per counter (ADR-0015 §8), for the "near the cap" alert
-        from . import freetier
-        if freetier.on():
-            for name, (used, cap) in freetier.usage().items():
-                out.append(_gauge(f"udcp_free_{name}_ratio", used / cap))
-    except Exception as e:  # noqa: BLE001  the gauges go missing and their alert sees no data
-        log.warning("free-tier usage unreadable: %s", type(e).__name__)
+    from . import freetier  # free-plan usage vs cap per counter (ADR-0015 §8), for the "near the cap" alert
+    if freetier.on():
+        for name, (used, cap) in freetier.cached_usage().items():
+            out.append(_gauge(f"udcp_free_{name}_ratio", used / cap))
     if host := os.environ.get("UDCP_PUBLIC_HOST"):
         try:
             out.append(_gauge("udcp_tls_cert_expiry", _cert_expiry(host)))

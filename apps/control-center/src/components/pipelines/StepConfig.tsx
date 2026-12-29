@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { api, type Catalog, type Dataset, type FieldSpec } from '../../lib/api'
 import { Select } from '../../lib/select'
-import { btn, ErrorBox } from '../../lib/ui'
+import { btn, ErrorBox, inputSm } from '../../lib/ui'
 import { type Cfg, type AiPlan, type Step, KINDS, OPS, list } from './model'
 import { suggest } from './suggest'
 
@@ -9,9 +9,7 @@ const EXAMPLES = ['지역별 매출 합계를 큰 순으로', '최근 30일 주�
 
 const AGG = [['count', '개수'], ['sum', '합계'], ['avg', '평균'], ['min', '최솟값'], ['max', '최댓값']] as const
 
-export const field = 'h-10 rounded-[12px] border border-grey-200 bg-white px-3 text-[14px] text-ink focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15'
-
-const small = `${field} w-full`
+const small = inputSm
 
 const labelCls = 'grid gap-1 text-[13px] font-semibold text-body'
 
@@ -38,34 +36,34 @@ export const Config = memo(function Config({ id, data, tenant, columns, disabled
       case 'source.table': return <TablePick tenant={tenant} cfg={c} disabled={disabled} onChange={onChange} />
       case 'source.sql': return (
         <label className={labelCls}>읽기 전용 쿼리
-          <textarea className="min-h-28 rounded-[12px] border border-grey-200 p-3 font-mono text-[13px] font-normal focus:border-primary focus:outline-none" disabled={disabled}
+          <textarea className="min-h-28 rounded-[12px] border border-field p-3 font-mono text-[13px] font-normal focus:border-primary focus:outline-hidden" disabled={disabled}
             value={String(c.sql ?? '')} onChange={(e) => onChange({ sql: e.target.value })} />
           <span className="font-normal text-sub">select·with로 시작하는 한 문장, 최대 5,000행을 읽어요.</span>
         </label>)
       case 'source.dataset': return <p className="text-[13px]">{String(c.label ?? '')} · 최대 5,000행</p>
       case 'filter': return <>{col('column', '열')}
-        <Select size="sm" value={String(c.op ?? 'eq')} onChange={(v) => onChange({ op: v })} options={OPS.map(([v, l]) => ({ value: v, label: l }))} disabled={disabled} />
+        <Select label="조건" size="sm" value={String(c.op ?? 'eq')} onChange={(v) => onChange({ op: v })} options={OPS.map(([v, l]) => ({ value: v, label: l }))} disabled={disabled} />
         {c.op !== 'empty' && c.op !== 'not_empty' && <label className={labelCls}>값
           <input className={small} disabled={disabled} value={String(c.value ?? '')} onChange={(e) => onChange({ value: e.target.value })} /></label>}</>
       case 'select': return cols('columns', '남길 열')
       case 'rename': return (
         <label className={labelCls}>바꿀 이름 (원래이름=새이름, 한 줄에 하나)
-          <textarea className="min-h-24 rounded-[12px] border border-grey-200 p-3 text-[13px] font-normal focus:border-primary focus:outline-none" disabled={disabled}
+          <textarea className="min-h-24 rounded-[12px] border border-field p-3 text-[13px] font-normal focus:border-primary focus:outline-hidden" disabled={disabled}
             defaultValue={Object.entries((c.mapping as Cfg) ?? {}).map(([a, b]) => `${a}=${b}`).join('\n')}
             onChange={(e) => onChange({ mapping: Object.fromEntries(e.target.value.split('\n').map((l) => l.split('=').map((s) => s.trim())).filter((p) => p.length === 2 && p[0] && p[1])) })} />
         </label>)
       case 'join': return <>{col('left_key', '왼쪽 키 열')}{col('right_key', '오른쪽 키 열')}
-        <Select size="sm" value={String(c.how ?? 'inner')} disabled={disabled} onChange={(v) => onChange({ how: v })}
+        <Select label="합치는 방식" size="sm" value={String(c.how ?? 'inner')} disabled={disabled} onChange={(v) => onChange({ how: v })}
           options={[{ value: 'inner', label: '양쪽에 다 있는 행만' }, { value: 'left', label: '왼쪽 행은 모두 남기기' }]} /></>
       case 'aggregate': {
         const m = ((c.metrics as Cfg[] | undefined) ?? [{ op: 'count' }])[0]
         return <>{cols('group_by', '묶을 열 (비우면 전체)')}
-          <Select size="sm" value={String(m.op ?? 'count')} disabled={disabled} onChange={(v) => onChange({ metrics: [{ ...m, op: v }] })} options={AGG.map(([v, l]) => ({ value: v, label: l }))} />
+          <Select label="계산 방법" size="sm" value={String(m.op ?? 'count')} disabled={disabled} onChange={(v) => onChange({ metrics: [{ ...m, op: v }] })} options={AGG.map(([v, l]) => ({ value: v, label: l }))} />
           {m.op !== 'count' && <label className={labelCls}>계산할 열
             <input className={small} list={dl} disabled={disabled} value={String(m.column ?? '')} onChange={(e) => onChange({ metrics: [{ ...m, column: e.target.value }] })} /></label>}</>
       }
       case 'sort': return <>{col('column', '기준 열')}
-        <Select size="sm" value={c.desc ? 'desc' : 'asc'} disabled={disabled} onChange={(v) => onChange({ desc: v === 'desc' })}
+        <Select label="정렬 순서" size="sm" value={c.desc ? 'desc' : 'asc'} disabled={disabled} onChange={(v) => onChange({ desc: v === 'desc' })}
           options={[{ value: 'asc', label: '오름차순' }, { value: 'desc', label: '내림차순' }]} /></>
       case 'limit': return (
         <label className={labelCls}>남길 행 수
@@ -89,7 +87,7 @@ function TablePick({ tenant, cfg, disabled, onChange }: { tenant: string; cfg: C
     <div className="grid gap-2">
       <ErrorBox error={error} />
       {cat && !cat.at ? <button className={btn('weak', 'sm')} disabled={disabled} onClick={() => void read()}>표 목록 읽기</button> : (
-        <Select size="sm" value={cfg.table ? `${cfg.schema ?? 'public'}.${cfg.table}` : ''} placeholder="표를 고르세요" disabled={disabled} options={tables}
+        <Select label="표" size="sm" value={cfg.table ? `${cfg.schema ?? 'public'}.${cfg.table}` : ''} placeholder="표를 고르세요" disabled={disabled} options={tables}
           onChange={(v) => { const i = v.indexOf('.'); onChange({ schema: v.slice(0, i), table: v.slice(i + 1) }) }} />
       )}
       <p className="flex items-center justify-between gap-2 text-[12px] text-sub">처음 5,000행을 읽어요.
@@ -121,7 +119,7 @@ function AiConfig({ cfg, disabled, onChange, tenant, source }: { cfg: Cfg; disab
   return (
     <div className="grid gap-2.5">
       <label className={labelCls}>어떤 결과가 필요하세요?
-        <textarea className="min-h-24 rounded-[12px] border border-grey-200 p-3 text-[14px] font-normal leading-relaxed focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15"
+        <textarea className="min-h-24 rounded-[12px] border border-field p-3 text-[14px] font-normal leading-relaxed focus:border-primary focus:outline-hidden focus:ring-4 focus:ring-primary/15"
           disabled={disabled} maxLength={1000} placeholder="예: 지역별 매출 합계를 큰 순으로 보여 줘" value={ask} onChange={(e) => onChange({ instruction: e.target.value })} />
       </label>
       <div className="flex min-w-0 flex-wrap gap-1.5">
@@ -138,7 +136,7 @@ function AiConfig({ cfg, disabled, onChange, tenant, source }: { cfg: Cfg; disab
           <ol className="grid gap-0.5 pl-4 text-[12px] text-body [list-style:decimal]">
             {plan.steps.map((st, i) => <li key={i}>{KINDS[st.type]?.label ?? st.type}{st.why ? ` · ${st.why}` : ''}</li>)}
           </ol>
-          <span className="truncate text-[11px] text-sub" title={plan.model}>{plan.model}</span>
+          <span className="truncate text-[12px] text-sub" title={plan.model}>{plan.model}</span>
         </div>
       )}
     </div>

@@ -1,4 +1,6 @@
-import { BRANDS, LOGOS } from './brands'
+// BrandMark lives in ./brandmark so the brand data (lib/brands) stays out of the first-load chunk.
+// Re-exported for the agent pages that still import it from here.
+export { BrandMark } from './brandmark'
 
 // Inline SVG icons (stroke 1.75, 24 grid). Decorative by default: pair with visible text or pass a label.
 const P: Record<string, string> = {
@@ -44,7 +46,7 @@ export function Icon({ name, className = 'size-4', label }: { name: IconName; cl
 }
 
 // Nexus mark: an N drawn as one route from a source node (bottom left) to a destination node (top right).
-// Same artwork as public/brand/*.svg; the wordmark is Pretendard Bold outlined to paths, so no text is rendered.
+// Same artwork as brand/ (source files); the wordmark is Pretendard Bold outlined to paths, so no text is rendered.
 const NEXUS_TEXT = 'M55.78 8.5H52.69V18.03H52.55L46 8.5H43.26V23.5H46.37V13.97H46.5L53.08 23.5H55.78ZM62.92 23.73C65.69 23.73 67.56 22.36 67.99 20.29H65.07C64.76 20.97 64.01 21.43 62.98 21.43C61.4 21.43 60.39 20.37 60.39 18.67H68.07V17.8C68.07 13.97 65.75 12.1 62.79 12.1C59.5 12.1 57.36 14.45 57.36 17.93C57.36 21.49 59.48 23.73 62.92 23.73ZM60.39 16.75C60.44 15.45 61.44 14.4 62.85 14.4C64.22 14.4 65.17 15.38 65.17 16.75ZM72.13 12.25H68.96L72.19 17.86L68.83 23.5H72.02L74.22 19.58L76.46 23.5H79.6L76.23 17.86L79.52 12.25H76.35L74.22 16.21ZM88.05 18.71C88.05 20.25 86.99 21.06 85.87 21.06C84.67 21.06 83.9 20.21 83.9 18.88V12.25H80.84V19.42C80.84 22.05 82.37 23.65 84.63 23.65C86.33 23.65 87.53 22.77 88.05 21.47H88.17V23.5H91.11V12.25H88.05ZM99.49 15.59H102.37C102.21 13.45 100.45 12.1 97.61 12.1C94.71 12.1 92.84 13.45 92.86 15.61C92.84 17.26 93.96 18.38 96.1 18.8L97.96 19.17C99.02 19.4 99.49 19.75 99.49 20.33C99.49 21.06 98.75 21.51 97.63 21.51C96.51 21.51 95.79 21.06 95.64 20.16H92.55C92.8 22.36 94.58 23.73 97.63 23.73C100.61 23.73 102.6 22.24 102.62 20.02C102.6 18.4 101.55 17.43 99.37 16.97L97.36 16.56C96.3 16.33 95.89 15.94 95.91 15.44C95.89 14.76 96.66 14.28 97.65 14.28C98.67 14.28 99.37 14.8 99.49 15.59Z'
 
 // Ink tile, white route, and one blue node where the data lands. inverse: the white tile for dark backgrounds.
@@ -61,30 +63,12 @@ function Mark({ inverse = false }: { inverse?: boolean }) {
   )
 }
 
-export function Logo({ className = 'size-8', inverse = false }: { className?: string; inverse?: boolean }) {
-  return <svg viewBox="0 0 32 32" className={className} aria-hidden="true"><Mark inverse={inverse} /></svg>
-}
-
 export function Wordmark({ className = 'h-8 w-auto', inverse = false }: { className?: string; inverse?: boolean }) {
   return (
     <svg viewBox="0 0 104 32" className={className} role="img" aria-label="Nexus">
       <Mark inverse={inverse} />
       <path className={inverse ? 'fill-white' : 'fill-ink'} d={NEXUS_TEXT} />
     </svg>
-  )
-}
-
-/** A service's logo on a tile: Simple Icons mark, else the vendor's original file, else the neutral initial. */
-export function BrandMark({ name, className = 'size-10 rounded-xl', plain = false }: { name: string; className?: string; plain?: boolean }) {
-  const b = BRANDS[name]
-  const file = b ? undefined : LOGOS[name]
-  return (
-    <span aria-hidden="true" className={`grid shrink-0 place-items-center overflow-hidden ${b?.dark ? 'bg-ink' : plain ? 'bg-grey-50' : 'bg-white ring-1 ring-grey-200'} ${className}`}>
-      {b
-        ? <svg viewBox="0 0 24 24" className="size-[52%]" fill={b.hex}><path d={b.path} /></svg>
-        : file ? <img src={file} alt="" className="size-[60%] object-contain" loading="lazy" decoding="async" />
-        : <span className="text-[0.95em] font-bold text-sub">{name[0]}</span>}
-    </span>
   )
 }
 

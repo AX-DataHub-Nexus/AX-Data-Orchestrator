@@ -8,13 +8,13 @@ import os
 import re
 import socket
 import ssl
+import sys
 import tempfile
 import threading
 import time
 from contextlib import ExitStack, contextmanager
 from urllib.parse import urlencode
 
-import paramiko
 import psycopg
 import pymysql
 
@@ -209,9 +209,10 @@ def classify(exc: Exception | None) -> tuple[str, str | None]:
         return "CONNECTION_FAILED", "NET.SSH_HOST_KEY_UNVERIFIED"
     if isinstance(exc, sshtunnel.KeyRejected):
         return "AUTH_FAILED", "AUTH.SSH_KEY_REJECTED"
-    if isinstance(exc, paramiko.ChannelException):  # sshd said no to forwarding (AllowTcpForwarding, PermitOpen)
+    paramiko = sys.modules.get("paramiko")  # loaded by the first tunnel; without it there is no SSH error to match
+    if paramiko and isinstance(exc, paramiko.ChannelException):  # sshd said no to forwarding (AllowTcpForwarding, PermitOpen)
         return "PERMISSION_DENIED", "NET.SSH_FORWARD_DENIED"
-    if isinstance(exc, (paramiko.SSHException, EOFError)):
+    if isinstance(exc, EOFError) or (paramiko and isinstance(exc, paramiko.SSHException)):
         return "CONNECTION_FAILED", "NET.SSH_FAILED"
     if isinstance(exc, psycopg.errors.ConnectionTimeout):
         return "TIMEOUT", "TIMEOUT.CONNECT"

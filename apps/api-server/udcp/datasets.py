@@ -7,6 +7,7 @@
 - HTTP connections are read with a GET path; Postgres-family connections with one read-only query through the same
   guard the agent uses (browse.readonly_query: read-only session, one statement, 5 s timeout), up to DB_ROWS rows.
 """
+import atexit
 import csv
 import gzip
 import hashlib
@@ -15,11 +16,16 @@ import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 import threading
 import uuid
 from collections import OrderedDict
-from collections.abc import Sequence
-from typing import Literal
+from collections.abc import Iterable, Sequence
+from contextlib import contextmanager, nullcontext
+from functools import cache
+from itertools import islice
+from typing import BinaryIO, Literal
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -31,6 +37,7 @@ from . import egress, freetier, profile, ratelimit, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
+from .config import APP_ENV, CONSOLE_URL
 from .connections import EDITORS, _request, classify
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
@@ -38,7 +45,9 @@ from .presets import PRESETS
 from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1")
-MAX_RAW = 20 * 1024 * 1024
+_PROD = APP_ENV == "production"  # ADR-0016 §4: one 512 MB process runs the API and the worker
+MAX_RAW = int(os.environ.get("UDCP_MAX_RAW_MB", "10" if _PROD else "20")) * 1024 * 1024
+_MB = f"{MAX_RAW // (1024 * 1024)} MB"
 log = logging.getLogger("udcp.datasets")
 PREVIEW_ROWS = 50
 MAX_DATASETS, RUNS_PER_DAY = 30, 60  # per workspace: disk on one VM
@@ -46,7 +55,7 @@ MAX_DATASETS, RUNS_PER_DAY = 30, 60  # per workspace: disk on one VM
 STORAGE_QUOTA = int(os.environ.get("UDCP_STORAGE_QUOTA_MB", "250")) * 1024 * 1024
 KEEP_VERSIONS = 10  # per dataset; older versions and their objects are deleted after each new one
 DB_ROWS = 10_000  # rows one database ingest reads; more is reported as truncated
-XLSX_MAX_ROWS = int(os.environ.get("UDCP_XLSX_MAX_ROWS", "50000"))  # an xlsx is built whole in memory; CSV streams
+XLSX_MAX_ROWS = int(os.environ.get("UDCP_XLSX_MAX_ROWS", "15000" if _PROD else "50000"))  # an xlsx is built whole in memory; CSV streams
 CSV_BATCH = 1000  # rows per streamed chunk: one yield per row costs more than the rows themselves
 UPSTREAM_DEPTH = 5  # how far one new version may ripple through pipeline-backed datasets
 
@@ -147,7 +156,7 @@ def brief_fields(s, brief_id) -> list[str]:
 
 # ---- datasets ----------------------------------------------------------------------------------------------------
 
-def column_names(rows: list[dict]) -> list[str]:
+def column_names(rows: Iterable[dict]) -> list[str]:
     """Every key of every row, in first-seen order."""
     out: dict[str, None] = {}
     for r in rows:
@@ -322,14 +331,16 @@ def list_datasets(ctx: TenantCtx = Depends(tenant)):
 
 def get_dataset(ctx: TenantCtx, did) -> dict:
     with tenant_session(ctx.tenant_id) as s:
-        r = s.execute(text(LIST + " where d.id = :d"), {"d": did}).mappings().one_or_none()
+        # the latest version's detail rides on the same query: the console polls this, one round trip less
+        r = s.execute(text(LIST.replace("v.suggestions,", "v.suggestions, v.fields, v.profile,") + " where d.id = :d"),
+                      {"d": did}).mappings().one_or_none()
         if r is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
-        v = s.execute(text("select id, row_count, fields, profile, suggestions, created_at from platform.dataset_versions "
-                           "where dataset_id = :d order by created_at desc limit 1"), {"d": did}).mappings().one_or_none()
         history = s.execute(text("select id, row_count, created_at from platform.dataset_versions where dataset_id = :d "
                                  "order by created_at desc limit 20"), {"d": did}).mappings().all()
-    return _summary(r) | {"latest": dict(v) if v else None, "versions": [dict(h) for h in history]}
+    latest = {"id": r["version_id"], "created_at": r["version_at"]} | \
+        {k: r[k] for k in ("row_count", "fields", "profile", "suggestions")} if r["version_id"] else None
+    return _summary(r) | {"latest": latest, "versions": [dict(h) for h in history]}
 
 
 @router.get("/datasets/{did}")
@@ -350,18 +361,69 @@ def _version(ctx: TenantCtx, did, version=None):
     return v
 
 
-CACHE_BYTES = 64 * 1024 * 1024
+CACHE_BYTES = int(os.environ.get("UDCP_JSONL_CACHE_MB", "16" if _PROD else "64")) * 1024 * 1024
 _cache: OrderedDict[str, bytes] = OrderedDict()
 _cache_lock = threading.Lock()
+# Versions too big for the memory LRU are kept decompressed in temp files, so a page does not download and gunzip the
+# whole object again. shortcut: assumes the temp dir is disk (on tmpfs this is memory: set UDCP_JSONL_DISK_MB=0).
+DISK_BYTES = int(os.environ.get("UDCP_JSONL_DISK_MB", "64" if _PROD else "256")) * 1024 * 1024
+_disk: OrderedDict[str, tuple[str, int]] = OrderedDict()  # key -> (path, size)
 
 
-def _jsonl(key: str) -> bytes:
-    """The JSONL of one version, decompressed. Objects are write-once, so a key's bytes never change: an LRU bounded
-    by total bytes saves re-downloading the whole object for every page."""
+@cache
+def _disk_dir() -> str:
+    d = tempfile.mkdtemp(prefix="udcp-jsonl-")  # 0700, per process
+    atexit.register(shutil.rmtree, d, True)
+    return d
+
+
+def _unlink(path: str) -> None:
+    try:
+        os.unlink(path)  # an already open reader keeps its data
+    except OSError:
+        pass
+
+
+def _spill(key: str, data: bytes) -> None:
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=_disk_dir(), delete=False) as f:
+            path = f.name
+            f.write(data)
+    except OSError as e:  # a full or missing temp dir only costs speed
+        log.warning("jsonl disk cache unavailable (%s)", type(e).__name__)
+        if path:
+            _unlink(path)
+        return
+    with _cache_lock:
+        if old := _disk.pop(key, None):
+            _unlink(old[0])
+        _disk[key] = (path, len(data))
+        while sum(size for _, size in _disk.values()) > DISK_BYTES:
+            _unlink(_disk.popitem(last=False)[1][0])
+
+
+def _forget(key: str) -> None:
+    with _cache_lock:
+        _cache.pop(key, None)
+        if old := _disk.pop(key, None):
+            _unlink(old[0])
+
+
+def _open(key: str) -> BinaryIO:
+    """The JSONL of one version, decompressed, to read line by line. Objects are write-once, so a key's bytes never
+    change: an LRU bounded by total bytes (memory, or disk for big ones) saves re-downloading it for every page."""
     with _cache_lock:
         if key in _cache:
             _cache.move_to_end(key)
-            return _cache[key]
+            return io.BytesIO(_cache[key])  # shares the bytes, no copy
+        if key in _disk:
+            try:
+                f = open(_disk[key][0], "rb")
+                _disk.move_to_end(key)
+                return f
+            except OSError:  # removed under us
+                del _disk[key]
     raw = storage.get(key)
     data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw  # gzip since 0031; older versions are plain
     if len(data) <= CACHE_BYTES // 4:  # one big version must not evict everything else
@@ -369,7 +431,14 @@ def _jsonl(key: str) -> bytes:
             _cache[key] = data
             while sum(map(len, _cache.values())) > CACHE_BYTES:
                 _cache.popitem(last=False)
-    return data
+    elif len(data) <= DISK_BYTES:
+        _spill(key, data)
+    return io.BytesIO(data)
+
+
+def _jsonl(key: str) -> bytes:
+    with _open(key) as f:
+        return f.read()
 
 
 def _eq_text(v) -> str:
@@ -387,16 +456,17 @@ def _read(ctx: TenantCtx, did, limit: int | None = None, offset: int = 0, versio
         unknown = set(where) - {f.get("name") for f in v.fields or []}
         if unknown:
             raise UdcpError("VAL.INVALID_INPUT", f"unknown column {sorted(unknown)[0][:100]!r}")
-        hits = [r for r in (json.loads(line) for line in _jsonl(v.data_key).splitlines() if line)
-                if all(_eq_text(r.get(c)) == x for c, x in where.items())]
-        return hits[offset:None if limit is None else offset + limit], len(hits), v.id
-    out = []
-    for line in _jsonl(v.data_key).splitlines()[offset:]:  # one JSON line per row, no blank lines
-        if limit is not None and len(out) >= limit:
-            break
-        if line:
-            out.append(json.loads(line))
-    return out, v.row_count, v.id
+        out, total = [], 0  # only the page is kept; every match is counted
+        with _open(v.data_key) as f:
+            for r in map(json.loads, f):
+                if all(_eq_text(r.get(c)) == x for c, x in where.items()):
+                    if total >= offset and (limit is None or len(out) < limit):
+                        out.append(r)
+                    total += 1
+        return out, total, v.id
+    with _open(v.data_key) as f:  # one JSON line per row, no blank lines; skipped rows are not parsed
+        lines = islice(f, offset, None if limit is None else offset + limit)
+        return [json.loads(line) for line in lines], v.row_count, v.id
 
 
 def _latest(ctx: TenantCtx, did, limit: int | None = None, offset: int = 0) -> tuple[list[dict], int]:
@@ -436,7 +506,7 @@ def dataset_openapi(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(t
         "openapi": "3.1.0",
         "info": {"title": f"Nexus 데이터셋: {d['name']}", "version": str((d.get("latest") or {}).get("id") or "none"),
                  "description": "최신 버전의 행을 페이지로 읽습니다. 데이터셋 읽기 권한이 있는 API 토큰이 필요합니다."},
-        "servers": [{"url": str(request.base_url).rstrip("/") + "/api/v1"}],
+        "servers": [{"url": CONSOLE_URL.rstrip("/") + "/api/v1"}],  # behind the proxy base_url is the Render host
         "security": [{"token": []}],
         "components": {"securitySchemes": {"token": {"type": "http", "scheme": "bearer", "description": "워크스페이스 API 토큰"}},
                        "schemas": {"Row": {"type": "object", "properties": props}}},
@@ -523,6 +593,7 @@ def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(te
 def _drop_objects(tenant_id, keys) -> None:
     """After the rows are gone (committed): an object left by a failed delete is unreachable, never dangling."""
     for k in (k for pair in keys for k in pair):
+        _forget(k)
         if k.startswith((f"raw/{tenant_id}/", f"data/{tenant_id}/")):
             try:
                 storage.delete(k)
@@ -540,23 +611,43 @@ def _cell(v) -> str:
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-_XLSX_SLOT = threading.Semaphore(1)  # an xlsx is built whole in memory: one at a time per process
+# The two memory peaks (an xlsx built whole, an ingest parsing RAW) never overlap in one process (ADR-0016 §4):
+# a busy xlsx export is refused, an ingest waits.
+HEAVY = threading.Semaphore(1)
+_XLSX_SLOT = HEAVY
+
+
+@contextmanager
+def _xlsx_slot():
+    """Taken before rows are read or parsed for an xlsx; a busy one is refused, not queued in memory."""
+    if not _XLSX_SLOT.acquire(blocking=False):
+        raise UdcpError("RATE.LIMITED", "another xlsx export is being built")
+    try:
+        yield
+    finally:
+        _XLSX_SLOT.release()
+
+
+def _xlsx_cap(rows: int) -> None:
+    if rows > XLSX_MAX_ROWS:
+        raise UdcpError("VAL.EXPORT_TOO_LARGE", f"{rows} rows; xlsx export takes up to {XLSX_MAX_ROWS}")
+
+
+def _table(cols: list[str], data: Iterable[dict], fmt: str, name: str) -> Response:
+    """For xlsx the caller holds _xlsx_slot."""
+    if fmt == "xlsx":
+        return Response(xlsx.build(cols, data), media_type=XLSX,
+                        headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
+    return StreamingResponse(_csv_lines(cols, data), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
 
 
 def table_file(cols: list[str], data: list[dict], fmt: str, name: str) -> Response:
     """CSV (UTF-8 BOM, formula-safe cells) or a one-sheet xlsx."""
     if fmt == "xlsx":
-        if len(data) > XLSX_MAX_ROWS:
-            raise UdcpError("VAL.EXPORT_TOO_LARGE", f"{len(data)} rows; xlsx export takes up to {XLSX_MAX_ROWS}")
-        if not _XLSX_SLOT.acquire(blocking=False):
-            raise UdcpError("RATE.LIMITED", "another xlsx export is being built")
-        try:
-            body = xlsx.build(cols, data)
-        finally:
-            _XLSX_SLOT.release()
-        return Response(body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
-    return StreamingResponse(_csv_lines(cols, data), media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+        _xlsx_cap(len(data))
+    with _xlsx_slot() if fmt == "xlsx" else nullcontext():
+        return _table(cols, data, fmt, name)
 
 
 def _csv_lines(cols: list[str], data):
@@ -578,20 +669,18 @@ def _csv_lines(cols: list[str], data):
 @router.get("/datasets/{did}/export.{fmt}")
 def export(did: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
     v = _version(ctx, did)
-    body = _jsonl(v.data_key)
-    with tenant_session(ctx.tenant_id) as s:
-        record(s, ctx.tenant_id, ctx.principal.sub, "dataset.exported", "dataset", str(did), {"rows": v.row_count, "format": fmt},
-               request.state.trace_id)
     if fmt == "xlsx":
-        if v.row_count > XLSX_MAX_ROWS:  # before parsing every row into memory
-            raise UdcpError("VAL.EXPORT_TOO_LARGE", f"{v.row_count} rows; xlsx export takes up to {XLSX_MAX_ROWS}")
-        data = [json.loads(line) for line in body.splitlines() if line]
-        return table_file(column_names(data), data, fmt, f"dataset-{did}")
-    cols: dict[str, None] = {}  # first pass: column names only, row by row
-    for line in body.splitlines():
-        if line:
-            cols.update(dict.fromkeys(json.loads(line)))
-    return table_file(list(cols), (json.loads(line) for line in body.splitlines() if line), fmt, f"dataset-{did}")
+        _xlsx_cap(v.row_count)
+    with _xlsx_slot() if fmt == "xlsx" else nullcontext():
+        f = _open(v.data_key)  # rows are parsed one at a time from here, never held as a list
+        with tenant_session(ctx.tenant_id) as s:
+            record(s, ctx.tenant_id, ctx.principal.sub, "dataset.exported", "dataset", str(did),
+                   {"rows": v.row_count, "format": fmt}, request.state.trace_id)
+        cols = [c["name"] for c in v.fields or []]  # first-seen order, as profile.analyze wrote them
+        if not cols or len(cols) >= profile.MAX_FIELDS:  # the profile stops there: read the names from the rows
+            cols = column_names(map(json.loads, f))
+            f.seek(0)
+        return _table(cols, map(json.loads, f), fmt, f"dataset-{did}")
 
 
 # ---- ingest (worker) ---------------------------------------------------------------------------------------------
@@ -642,7 +731,7 @@ def _get(preset: dict, url: str, headers: dict, budget: int) -> tuple[bytes, str
     if state != "CONNECTED":
         raise UdcpError(code or "NET.UNEXPECTED_RESPONSE", f"HTTP {reply.status}")
     if len(reply.body) >= budget:
-        raise UdcpError("VAL.INVALID_INPUT", "response larger than 20 MB; narrow the request")
+        raise UdcpError("VAL.INVALID_INPUT", f"response larger than {_MB}; narrow the request")
     m = _LINK_NEXT.search(reply.headers.get("link", ""))
     return reply.body, m.group(1) if m else None
 
@@ -665,7 +754,7 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
     Range paging: {start} and {end} in the path become 1..page_size, then the next range, up to max_pages.
     Paging (source.page_param, max_pages > 1): with next_path, the cursor found there goes back as page_param;
     without, page_param counts 1, 2, 3... It stops at an empty page, a missing or repeated cursor, max_pages, or
-    20 MB over all pages. RAW is then a JSON array of the page bodies as read."""
+    MAX_RAW over all pages. RAW is then a JSON array of the page bodies as read."""
     src = ds["source"]
     rp = src.get("records_path") or None
     if req is None:  # built-in synthetic rows: no network, one page
@@ -742,7 +831,7 @@ def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool]:
     truncated = result.get("truncated") or result.get("total", len(rows_)) > len(rows_)
     body = json.dumps({"pipeline_id": str(p["id"]), "graph": p["graph"], "rows": rows_}, ensure_ascii=False, default=str).encode()
     if len(body) >= MAX_RAW:
-        raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; add a limit or select step")
+        raise UdcpError("VAL.INVALID_INPUT", f"result larger than {_MB}; add a limit or select step")
     return rows_, body, truncated
 
 
@@ -755,12 +844,13 @@ def ingest(job) -> dict:
         if ds is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         wanted = brief_fields(s, ds["brief_id"])
-    if "pipeline_id" in ds["source"]:
-        rows_, body, truncated = _from_pipeline(tid, ds)
-        doc = None
-    else:
-        rows_, doc, body, truncated = _from_source(tid, ds)
-    return _store(job, tid, did, rows_, doc, body, truncated, wanted, ds["source"])
+    with HEAVY:  # waits for a running xlsx export or ingest; the lease heartbeat keeps going meanwhile
+        if "pipeline_id" in ds["source"]:
+            rows_, body, truncated = _from_pipeline(tid, ds)
+            doc = None
+        else:
+            rows_, doc, body, truncated = _from_source(tid, ds)
+        return _store(job, tid, did, rows_, doc, body, truncated, wanted, ds["source"])
 
 
 def _from_source(tid, ds) -> tuple[list[dict], object, bytes, bool]:
@@ -790,7 +880,7 @@ def _from_source(tid, ds) -> tuple[list[dict], object, bytes, bool]:
         body = json.dumps({"sql": ds["source"]["sql"], "columns": out["columns"], "rows": rows_, "truncated": truncated},
                           ensure_ascii=False, default=str).encode()
         if len(body) >= MAX_RAW:
-            raise UdcpError("VAL.INVALID_INPUT", "result larger than 20 MB; select fewer columns or rows")
+            raise UdcpError("VAL.INVALID_INPUT", f"result larger than {_MB}; select fewer columns or rows")
     else:
         req = None if preset.get("kind") == "sample" else _request(conn, secret, ds["source"]["path"])
         scrub = _scrub(secret)

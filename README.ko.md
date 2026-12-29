@@ -18,7 +18,7 @@ Nexus(코드명 UDCP)는 AI가 함께 일하는 데이터 플랫폼입니다. HT
 | 오브젝트 스토리지 | S3 호환: 로컬은 SeaweedFS, 운영은 Cloudflare R2 |
 | 인증 | API가 직접 처리하는 Google OIDC(BFF), 봉인된 세션 쿠키. 로컬 개발용 로그인은 개발 환경에서만 동작 |
 | AI | Gemini, 선택형 자체 호스팅 freellmapi 라우터, 워크스페이스 BYOK 키(Anthropic, OpenAI, Gemini 등) |
-| 비밀 관리 | 봉투 암호화(테넌트 DEK, KEK는 키링 또는 OpenBao/Vault Transit) |
+| 비밀 관리 | 봉투 암호화(테넌트 DEK, KEK는 개발은 env 키링, 운영은 비밀 파일) |
 | 관측 | OpenTelemetry, Prometheus, Loki, Tempo, Grafana(로컬), OTLP로 Grafana Cloud(운영) |
 | CI | GitHub Actions, Dependabot |
 
@@ -54,15 +54,10 @@ flowchart LR
 │   ├── state-machine/       # 상태 머신 정의(definitions.json)
 │   └── types/               # OpenAPI 문서와 생성된 TypeScript 타입(make types)
 ├── infrastructure/
-│   ├── docker/              # compose 파일(로컬, 스테이징, 운영)과 Dockerfile
-│   ├── postgres/            # 초기화 스크립트(DB 롤), WAL-G
-│   ├── monitoring/          # OTel, Prometheus, Tempo, Grafana 설정
-│   ├── gcp/                 # GCP VM 부트스트랩, 비밀 유닛, 결제 킬스위치(ADR-0015, 비활성)
-│   ├── caddy/               # 리버스 프록시 설정
-│   ├── keycloak/            # 예전 Keycloak realm(로그인 경로에서 쓰지 않음)
-│   └── openbao/             # OpenBao 설정(KEK용 KMS)
+│   ├── docker/              # 로컬 compose 파일(API 이미지는 apps/api-server/Dockerfile)
+│   ├── postgres/            # 초기화 스크립트(DB 롤)
+│   └── monitoring/          # OTel, Prometheus, Tempo, Grafana 설정
 ├── scripts/                 # env 생성, 점검, 백업, AI 평가, 테스트 정리
-├── prototypes/              # 참고용, 운영 코드 아님
 ├── docs/                    # 설계 문서, ADR, 운영, 보안(docs/README.ko.md 참고)
 ├── AGENTS.md                # 코딩 에이전트와 기여자 규칙
 └── Makefile                 # 모든 개발 명령(각 명령의 `##` 주석 참고)
@@ -74,7 +69,7 @@ flowchart LR
 
 ```sh
 make env        # 로컬 .env와 S3 자격 증명 생성(한 번만, .env와 .local/은 커밋 금지)
-make up         # 핵심 서비스: postgres, valkey, s3(mailpit, keycloak 포함). 관측까지 띄우려면 make up-obs
+make up         # 핵심 서비스: postgres, valkey, s3(mailpit 포함). 관측까지 띄우려면 make up-obs
 make migrate    # DB 마이그레이션 적용
 make verify     # 실제 접속·권한 점검, 모두 PASS여야 함
 ```
@@ -120,7 +115,7 @@ cd apps/control-center && npm install && npm run dev   # 콘솔: http://127.0.0.
 
 ## 배포
 
-운영 환경은 카드 등록이 필요 없는 무료 구성으로 옮기는 중입니다: Cloudflare Pages(콘솔), Render(API), Neon(Postgres), Cloudflare R2(스토리지). 결정 기록은 [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md)(작성 중)입니다. 이전의 GCP e2-micro VM 1대 구성([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md), [docs/operations/deploy.md](docs/operations/deploy.md))은 남겨 두었지만 쓰지 않습니다. 운영은 무료 플랜 안에서만 돌아가야 합니다([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md)). 배포는 명시적인 승인이 있어야 합니다.
+운영 환경은 카드 등록이 필요 없는 무료 구성으로 옮기는 중입니다: Cloudflare Pages(콘솔), Render(API), Neon(Postgres), Cloudflare R2(스토리지). 결정 기록은 [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md)(작성 중)입니다. 절차는 [docs/operations/deploy.md](docs/operations/deploy.md)에 있습니다. 이전의 GCP 구성([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md))은 폐기했고 파일도 지웠습니다. 운영은 무료 플랜 안에서만 돌아가야 합니다([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md)). 배포는 명시적인 승인이 있어야 합니다.
 
 ## 보안
 

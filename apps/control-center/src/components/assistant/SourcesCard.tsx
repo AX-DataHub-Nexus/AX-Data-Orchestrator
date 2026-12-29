@@ -38,14 +38,14 @@ export function SourcesCard({ p, tenant, edit, onPick }: { p: Proposal; tenant: 
             {s.samples.length > 0 && <p className="text-[13px] text-sub"><span className="font-semibold text-body">제공 항목</span> {s.samples.join(' · ')}</p>}
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {s.connection_id ? <>
-                {form ? <button type="button" aria-expanded={opened === n} className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => setOpened(opened === n ? null : n)}><Icon name="plug" className="size-4" />{opened === n ? '닫기' : '기존 연결 사용'}</button>
-                  : <button type="button" className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/data?connection=${s.connection_id}`)}><Icon name="table" className="size-4" />기존 연결 사용</button>}
+                {form ? <button type="button" aria-label={`기존 연결 사용: ${s.name}`} aria-expanded={opened === n} className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => setOpened(opened === n ? null : n)}><Icon name="plug" className="size-4" />{opened === n ? '닫기' : '기존 연결 사용'}</button>
+                  : <button type="button" aria-label={`기존 연결 사용: ${s.name}`} className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/data?connection=${s.connection_id}`)}><Icon name="table" className="size-4" />기존 연결 사용</button>}
                 <button type="button" className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => navigate('/app/pipelines')}><Icon name="layers" className="size-4" />데이터 가공</button>
               </> : s.needs_key && <Ext href={s.signup_url} kind="primary"><Icon name="key" className="size-4" />키 발급받기</Ext>}
               <Ext href={s.docs_url}>API 안내</Ext>
               {s.page !== s.signup_url && <Ext href={s.page}>원문 보기</Ext>}
-              {!s.connection_id && (form ? <button type="button" aria-expanded={opened === n} className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => setOpened(opened === n ? null : n)}><Icon name="plug" className="size-4" />{opened === n ? '연결 닫기' : '연결'}</button>
-                : s.preset && <button type="button" className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => onPick(`${s.name}(${s.preset}) 연결을 제안해 줘`)}><Icon name="plug" className="size-4" />이걸로 연결</button>)}
+              {!s.connection_id && (form ? <button type="button" aria-label={`연결: ${s.name}`} aria-expanded={opened === n} className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => setOpened(opened === n ? null : n)}><Icon name="plug" className="size-4" />{opened === n ? '연결 닫기' : '연결'}</button>
+                : s.preset && <button type="button" aria-label={`이걸로 연결: ${s.name}`} className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => onPick(`${s.name}(${s.preset}) 연결을 제안해 줘`)}><Icon name="plug" className="size-4" />이걸로 연결</button>)}
             </div>
             {opened === n && form && <ConnectionCard i={s.connection_id ? { ...form, connection_id: s.connection_id } : form} id={`${p.id}-${n}`} tenant={tenant} edit={edit} onAsk={onPick} />}
           </li>

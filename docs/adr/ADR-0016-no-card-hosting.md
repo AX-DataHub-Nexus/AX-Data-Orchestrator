@@ -1,4 +1,4 @@
-# ADR-0016 카드 없는 무료 호스팅: Cloudflare Pages + Render Free + Neon Free + Render Key Value + R2 — 상태: **제안 (2026-12-28)**
+# ADR-0016 카드 없는 무료 호스팅: Cloudflare Pages + Render Free + Neon Free + Render Key Value + R2 — 상태: **채택 (2026-12-29, 사용자 승인)**
 
 사용자 결정(2026-12-28): 신용카드를 등록하지 않는다. 그래서 GCP e2-micro(결제 계정이 필요하다)를 버린다. 콘솔은 Cloudflare Pages에, API는 Render 무료 웹 서비스에, DB는 Neon 무료에, 파일은 R2(앱 `cdp-product-001`, 백업 `cdp-product-002`)에 둔다. 캐시는 이 ADR에서 정한다.
 대체: ADR-0015의 호스팅 부분(§0 전제, §1 컴퓨트 배치, §2 DB 결정 D1, §1의 캐시 결정 D2, §4의 KEK 전달 경로, §5 관측·백업 배치, §8.2 GCP 지출 차단 스위치)과 그 P3·P5. ADR-0015의 §3(Google OIDC 직접, BFF 세션), §4의 봉투 암호화와 회전, §8.1의 Postgres 원장과 차단 구조는 **그대로 유지**한다. ADR-0007의 RLS 모델도 유지한다(§5에서 Neon에 맞게 조정).
@@ -69,19 +69,20 @@ UptimeRobot (5분) ──> ax-cdp-product.onrender.com/api/v1/livez
   - `worker.start_inprocess(stop: threading.Event)`를 둔다. 지금의 `main()`에서 신호 처리와 `basicConfig`만 빼고 같은 sweeper와 slot 루프를 쓴다. lifespan이 끝날 때 `stop.set()`을 부르고 현재 작업을 기다린다.
   - Render의 종료 유예 안에 못 끝난 작업은 lease(60초)가 끝난 뒤 다음 기동의 `reap`이 RETRYING으로 돌린다.
   - `UDCP_WORKER_SLOTS=1`, `WEB_CONCURRENCY=1`이다. 프로세스는 하나다.
-  - `python -m udcp.worker`는 로컬과 GCP 선택지를 위해 그대로 둔다.
+  - `python -m udcp.worker`는 로컬 개발을 위해 그대로 둔다(GCP 선택지는 2026-12-29 삭제).
 - **Neon을 재우는 대기 방식** (Neon 컴퓨트 월 100 CU-시간 때문에 필수):
   - 지금 slot은 1초마다 `claim`하고 sweeper는 30초마다 DB를 친다. 그러면 Neon이 5분 유휴에 한 번도 닿지 않는다. 0.25 CU × 730h = 182.5 CU-시간 > 100이라 월중에 DB가 멈춘다.
   - 바꾼다: 앱 엔진의 commit 이벤트가 `worker.wake`(threading.Event)를 켠다(`sqlalchemy.event.listen(engine, "commit", …)`, 한 줄). 작업을 넣는 트랜잭션이 commit되면 워커가 곧바로 깬다. 그 시점에는 DB가 이미 깨어 있다.
   - 쉴 때 대기 시간 = `clamp(다음 할 일까지, 5초, UDCP_SWEEP_EVERY)`. 다음 할 일은 쿼리 한 번으로 구한다: `least(min(jobs.next_attempt_at) where RETRYING, min(datasets.next_sync_at) of ACTIVE tenants, min(jobs.deadline_at) where RUNNING)`.
   - 운영 `UDCP_SWEEP_EVERY=3600`(기본 30은 유지)이다. 정리 작업(만료·보존·purge·notify·reconcile)은 한 시간에 한 번이다.
   - 예약 수집과 재시도는 제시간에 돈다. 쉬는 날에는 DB가 하루 약 24회 × 5분 = 약 2시간 깨어 있다. 0.25 CU면 월 약 15 CU-시간이고, 남는 약 85 CU-시간(0.25 CU로 약 340시간)이 사용자 몫이다.
-- **AGENTS.md 예외(사용자 승인 필요).** AGENTS.md는 "`udcp_system`은 API 프로세스에 두지 않는다"고 한다. 이 결정은 그 규칙을 운영에서만 깬다.
+- **AGENTS.md 예외(사용자 승인 2026-12-29, AGENTS.md 반영).** AGENTS.md는 "`udcp_system`은 API 프로세스에 두지 않는다"고 한다. 이 결정은 그 규칙을 운영에서만 깬다.
   - 근거: 프로세스를 둘로 나누면 512MB 안에서 Python 인터프리터를 하나 더 올려야 한다(P0 기준 약 +100MiB).
   - 근거: 같은 컨테이너, 같은 uid라 `/proc/<pid>/environ`으로 서로의 비밀을 읽을 수 있어 격리도 거의 없다.
   - 잃는 것: API RCE가 생기면 BYPASSRLS 자격 증명도 넘어간다. 다만 RLS 기준값 `app.tenant_id`는 `set_config`로 누구나 바꿀 수 있는 값이다. 그래서 API RCE는 지금도 모든 테넌트 행을 읽을 수 있고, KEK도 이미 API 메모리에 있다. RLS가 막는 것은 쿼리 실수이지 RCE가 아니다. 늘어나는 위험은 `udcp_system`에만 있는 권한(테넌트 생성·purge 등)이다.
   - 지키는 것: `system_engine()`은 워커 코드에서만 처음 만든다. API 라우터 모듈이 `provisioning.system_engine`을 import하지 않는다는 테스트를 둔다.
-  - AGENTS.md에 "운영(ADR-0016)에서만 예외" 한 줄을 넣는다(사용자 승인 뒤).
+  - AGENTS.md에 "운영(ADR-0016)에서만 예외" 한 줄을 넣었다(2026-12-29).
+  - 구현(2026-12-29): `UDCP_INPROCESS_WORKER`는 기본 꺼짐이다. 운영(Render)에서는 `=1`로 둔다(2026-12-29 사용자 승인). main.py는 워커를 `importlib`로 이름만 불러서 import 계약(main → provisioning 금지)이 라우터를 계속 지킨다.
 
 ## 3. 잠들기 방지와 예약 작업 (결정 3)
 - 750시간이면 31일 달(744시간)에도 **상시 켜 둔 무료 서비스 하나**가 들어간다. 워크스페이스 단위라 **무료 웹 서비스를 둘 이상 깨워 두면 안 된다**(스테이징 금지). 넘으면 모든 무료 서비스가 다음 달까지 정지된다.
@@ -171,7 +172,7 @@ P0 측정(ADR-0015 "P0 측정 결과", 별도 컨테이너 기준): api는 쉴 �
 | 카운터 | 이전(GCP) | 새 한도 | 새 기본값 |
 |---|---|---|---|
 | `egress_bytes`(API 응답 + 밖으로 나가는 모든 httpx 요청) | GCP 1GB, UTC-8 월 | **Render 송신 5GB/월**(같은 리전 내부망 제외) | `UDCP_FREE_EGRESS_SOFT_MB` 700→**3000**(내려받기·토큰 중단), `UDCP_FREE_EGRESS_MB` 850→**3500**(필수 경로만), `UDCP_FREE_EGRESS_RESERVE_MB` 900→**4000**. 월 경계는 **UTC**(`_TZ`에서 egress 항목 제거, Render 청구 주기 시작일은 확인 필요). 사람·워크스페이스 몫 50MB→**200MB** |
-| NIC 계수(`nic_tick`) | 호스트 tx_bytes | 없음(Render에 호스트가 없다) | `UDCP_NIC_TX_FILE`을 두지 않으면 자동으로 0. 앱이 못 보는 바이트(Neon으로 가는 쿼리, TLS, Render 프록시 헤더)는 5GB와 4GB 사이 약 1.1GB 여유로 덮는다. Render Metrics의 Outbound Bandwidth 그래프를 주 1회 대조한다 |
+| NIC 계수(`nic_tick`) | 호스트 tx_bytes | 없음(Render에 호스트가 없다) | 코드 삭제(2026-12-29). 앱이 못 보는 바이트(Neon으로 가는 쿼리, TLS, Render 프록시 헤더)는 5GB와 4GB 사이 약 1.1GB 여유로 덮는다. Render Metrics의 Outbound Bandwidth 그래프를 주 1회 대조한다 |
 | `r2_class_a`/`r2_class_b`/저장 | R2 | 같음 | 그대로(80만/800만/8GB, 사람 500MB, 워크스페이스 250MB). 이제 **과금을 막는 유일한 장치**다 |
 | Neon 컴퓨트 | — | 100 CU-시간 | 앱이 셀 수 없다. §2의 대기 방식과 0.25 CU 고정으로 쉴 때 약 15 CU-시간이다. 넘으면 정지(과금 없음). Neon 콘솔 사용량을 주 1회 본다 |
 | Neon 송신 | — | 5GB | 데이터셋 본문은 R2에 있고 DB에는 메타데이터만 있어 작다(추정). 위와 같이 본다 |
@@ -227,10 +228,11 @@ P0 측정(ADR-0015 "P0 측정 결과", 별도 컨테이너 기준): api는 쉴 �
 | F 인프라·운영 | `apps/api-server/Dockerfile`, `render.yaml`(새로, Blueprint: 무료 웹 + 무료 KV), `scripts/backup.py`, `scripts/test_backup_objects.py`, `.github/workflows/backup.yml`(새로), `.github/CODEOWNERS`, `infrastructure/postgres/init/roles.psql`, `database/migrations/versions/0025…`(빈 DB 수정), `database/migrations/versions/00xx_system_policies.py`(P0에서 BYPASSRLS가 막힐 때만), `docs/operations/deploy.md`, `.env.example`, `AGENTS.md`(예외 한 줄, 승인 뒤) | Dockerfile: GID 1000 그룹, `CMD`가 `$PORT`를 쓰고 `--proxy-headers` 없음, `MALLOC_ARENA_MAX=2`. backup.py: `PG_DUMP_DSN`이면 compose 대신 로컬 `pg_dump`, 공개키 봉인과 비밀키 복원, `udcp_backup` 롤. roles.psql: `udcp_backup`, Neon에서 돌리는 방법 주석. 비활성 표시(아래). database-reviewer 검토(roles·0025·정책) |
 
 - A와 B는 lifespan 한 줄에서만 만난다. B가 `worker.start_inprocess`를 부르고, A가 그 함수를 제공한다.
-- **쓰지 않게 되는 것(지우지 않고 첫 줄에 "GCP 선택지, 비활성(ADR-0016)" 표시)**: `infrastructure/docker/compose.prod.yaml`, `infrastructure/gcp/`(vm, secrets, billing-killswitch), `infrastructure/caddy/Caddyfile`, `web.Dockerfile`, `infrastructure/docker/postgres.Dockerfile`과 WAL-G `walg-pitr-check`(Neon PITR로 대체), `infrastructure/monitoring/otel-agent.yaml`, deploy.md의 GCP 절. `freetier`의 NIC 경로와 `vault`의 `/run/udcp/kek` 기본값은 GCP 선택지를 위해 코드에 남긴다.
+- **쓰지 않게 되는 것(2026-12-29 사용자 결정으로 삭제함, git 이력에만 남는다)**: `infrastructure/docker/compose.prod.yaml`, `infrastructure/gcp/`(vm, secrets, billing-killswitch), `infrastructure/caddy/Caddyfile`, `web.Dockerfile`, `infrastructure/docker/postgres.Dockerfile`과 WAL-G `walg-pitr-check`(Neon PITR로 대체), `infrastructure/monitoring/otel-agent.yaml`, `compose.staging.yaml`, deploy.md의 GCP 절, `backup.py`의 WAL-G·`restore-latest`·worker 안 KEK 검사 경로, `freetier`의 NIC 경로(`nic_tick`, `UDCP_NIC_TX_FILE`). `vault`의 KEK 기본 경로는 `/etc/secrets/udcp_kek`로 바꿨고, 운영(`APP_ENV=production`)은 호스트와 관계없이 `UDCP_ORIGIN_SECRET`이 없으면 시작을 거부한다.
 - 로컬 개발은 그대로 docker compose(postgres, valkey, s3, mailpit)를 쓴다. `make test`·`make e2e`·`make verify`는 단계마다 전부 PASS를 유지한다.
 
 ## 11. 위험
+- 원본 잠금·본문 한도가 거절한 응답(onrender.com 직접 요청 등)은 `EgressMeter` 바깥이라 송신량에 잡히지 않는다(응답당 약 300B). 앱에서 완전히 막을 수 없으므로 Render 대시보드의 대역폭으로 감시한다(2026-12-29 보안 검토 L1).
 - **R2 과금**: Cloudflare 계정에 결제 수단이 있으면, 앱 차단을 우회하는 R2 사용(콘솔에서 직접 업로드, 토큰 유출)이 청구된다. 토큰은 버킷 단위로 나누고 Cloudflare 사용량 알림을 켠다.
 - **장애로 바뀐 한도**: Render 시간·송신, Neon CU-시간·송신, Functions 10만이 소진되면 **다음 달(또는 UTC 자정)까지 서비스가 멈춘다**. Neon 컴퓨트와 Render 송신은 앱이 정확히 세지 못한다(추정과 여유분, 주간 점검).
 - 0.1 CPU: 기동 약 100초(외삽), 무거운 화면의 p95가 초 단위, 긴 CSV는 분 단위. Functions CPU 10ms가 긴 스트림에서 충분한지 확인이 필요하다.

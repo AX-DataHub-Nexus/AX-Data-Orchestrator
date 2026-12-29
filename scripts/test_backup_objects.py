@@ -101,11 +101,60 @@ except backup.UdcpError:
     pass
 assert checked == [4, 8, 12]
 backup.uploaded, checked[:] = 0, []
-backup.pg = lambda cmd, *a, **k: b"20" if "pg_database_size" in cmd else b"OK\n"
+
+# ADR-0016: public-key sealing. The runner holds BACKUP_PUBKEY only; only the offline private key opens the object.
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import tempfile  # noqa: E402
+
+from cryptography.exceptions import InvalidTag  # noqa: E402
+
+d = tempfile.mkdtemp()
+priv = f"{d}/backup.key"
+assert backup.keygen(priv) == 0 and os.stat(priv).st_mode & 0o777 == 0o600
+with contextlib.redirect_stdout(out := io.StringIO()):
+    backup.keygen(f"{d}/k2")
+assert out.getvalue().startswith("BACKUP_PUBKEY=") and "BACKUP_PUBKEY" not in Path(f"{d}/k2").read_text()
 try:
-    backup.pitr_base()  # base backup size checked before wal-g runs
-    raise AssertionError("pitr base backup not size-checked")
-except backup.UdcpError:
+    backup.keygen(priv)  # never overwrites a private key
+    raise AssertionError("keygen overwrote a key")
+except FileExistsError:
     pass
-assert checked == [20]
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey  # noqa: E402
+
+k = X25519PrivateKey.from_private_bytes(base64.b64decode(Path(priv).read_text()))
+os.environ["BACKUP_PUBKEY"] = base64.b64encode(k.public_key().public_bytes_raw()).decode()
+old_key = os.environ.pop("BACKUP_KEY")
+blob = backup.seal("pg/udcp/1.dump.enc", b"dump")
+assert blob.startswith(backup.MAGIC2) and backup.seal("pg/udcp/1.dump.enc", b"dump") != blob  # fresh key each time
+try:
+    backup.unseal("pg/udcp/1.dump.enc", blob)  # no private key at hand (the runner): cannot open
+    raise AssertionError("opened without the private key")
+except SystemExit:
+    pass
+os.environ["BACKUP_PRIVKEY_FILE"] = priv
+assert backup.unseal("pg/udcp/1.dump.enc", blob) == b"dump"
+for bad in (lambda: backup.unseal("pg/udcp/2.dump.enc", blob),  # renamed object: AAD mismatch
+            lambda: backup.unseal("pg/udcp/1.dump.enc", blob[:-1] + bytes([blob[-1] ^ 1]))):  # tampered
+    try:
+        bad()
+        raise AssertionError("tampered or renamed backup opened")
+    except InvalidTag:
+        pass
+os.environ["BACKUP_PRIVKEY_FILE"] = f"{d}/k2"  # the wrong private key
+try:
+    backup.unseal("pg/udcp/1.dump.enc", blob)
+    raise AssertionError("opened with another key")
+except InvalidTag:
+    pass
+os.chmod(priv, 0o644)
+os.environ["BACKUP_PRIVKEY_FILE"] = priv
+try:
+    backup.unseal("pg/udcp/1.dump.enc", blob)
+    raise AssertionError("world-readable private key accepted")
+except SystemExit:
+    pass
+os.environ["BACKUP_KEY"] = old_key  # old UDCPBK1 objects still open with the symmetric key
+del os.environ["BACKUP_PUBKEY"]
+assert backup.unseal("x", backup.seal("x", b"v1")) == b"v1"
 print("test_backup_objects: PASS")

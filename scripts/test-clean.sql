@@ -28,6 +28,7 @@ delete from platform.webhook_events where tenant_id in (select id from gone);  -
 delete from platform.connections    where tenant_id in (select id from gone);
 delete from audit.audit_events      where tenant_id in (select id from gone);
 delete from platform.invitations    where tenant_id in (select id from gone);
+delete from platform.notify_prefs   where tenant_id in (select id from gone);  -- replica mode skips the FK cascade
 delete from platform.memberships    where tenant_id in (select id from gone);
 delete from platform.state_transitions where tenant_id in (select id from gone);
 delete from platform.outbox         where tenant_id in (select id from gone);
@@ -35,4 +36,7 @@ delete from platform.idempotency_keys where tenant_id in (select id from gone);
 delete from platform.jobs           where tenant_id in (select id from gone);
 delete from platform.tenants        where id in (select id from gone);
 delete from platform.free_usage     where month like 'zz%' or counter = 'nic_tx_raw';  -- test_freetier's fake months and NIC reading (dev has no NIC file)
+delete from platform.consents       where user_sub like 'google:zz-test-%';  -- tests/idp.py identities
+delete from platform.waitlist       where email like 'zz-%@example.com' or email like 't-%@example.com';
+delete from platform.signup_allow   where added_by = 'zz_test';
 commit;

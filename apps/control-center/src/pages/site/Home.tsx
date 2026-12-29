@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react'
-import { DataNetwork } from '../../components/DataNetwork'
 import { Icon, type IconName } from '../../lib/icons'
 import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
@@ -17,21 +16,21 @@ export function Home(p: SiteProps) {
   return (
     <SiteShell {...p}>
       <section className="relative overflow-hidden text-center md:min-h-[calc(100svh-64px)]">
-        <DataNetwork className="network-backdrop pointer-events-none absolute inset-x-0 top-0 hidden h-[78%] md:block" />
         <div className="relative z-10 mx-auto max-w-[1200px] px-6 pt-14 md:pt-24">
           <p data-reveal className="mb-6 inline-flex items-center gap-2.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[14px] font-semibold text-primary-text ring-1 ring-primary-weak backdrop-blur">
-            <span className="hub-dot" aria-hidden="true" />AI 데이터 오케스트레이션 플랫폼
+            <span className="hub-dot" aria-hidden="true" />무료 베타 · 카드 등록 없이 시작해요
           </p>
           <h1 data-reveal className="mx-auto max-w-3xl text-[36px] font-bold leading-[1.2] tracking-[-0.04em] text-balance md:text-[64px] md:leading-[1.16]">
             원하는 데이터를 말하면,<br />키 하나로 연결돼요
           </h1>
           <p data-reveal style={i(1)} className="mx-auto mt-6 max-w-[36rem] text-[17px] leading-[1.7] text-body md:text-[19px]">
-            어디서 받을 수 있는지는 AI 에이전트가 찾아 드려요. 안내대로 키만 발급받으면 연결부터 데이터셋까지 이어져요.
+            연결하고, 표 하나로 정리하고, 팀의 API로 내보내요. 어디서 받는지는 AI 에이전트가 찾아 드리고, 키는 암호화해 보관해요.
           </p>
           <div data-reveal style={i(2)} className="mt-9 flex flex-wrap justify-center gap-3">
             <button id="hero-cta" className={btn('primary', 'lg')} onClick={p.onStart}>{cta}</button>
             <a href="#how" className={btn('grey', 'lg')}>어떻게 되는지 보기</a>
           </div>
+          <p data-reveal style={i(3)} className="mt-5 text-[14px] font-medium text-sub">연결 {TOTAL}가지 · 공개 데이터 {OPEN_DATA.length}곳 · 카드 등록 없음</p>
         </div>
         <figure id="hero-globe" className="relative z-0 mt-8 px-4 md:absolute md:inset-0 md:m-0 md:p-0">
           <WorldMap />
@@ -148,6 +147,7 @@ export function Home(p: SiteProps) {
           <div><div className="md:sticky md:top-28">
             <h2 id="trust-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">키를 맡기는 일이라<br />처음부터 이렇게 만들었어요</h2>
             <Link to="/security" className={`${more} mt-6`}>보안 자세히 보기<Arrow /></Link>
+            <Link to="/status" className={`${more} mt-3 flex w-fit`}>지금 서비스 상태 보기<Arrow /></Link>
           </div></div>
           <dl className="grid gap-x-10 sm:grid-cols-2">
             {TRUST.map(([ic, t, d], n) => (
@@ -165,8 +165,8 @@ export function Home(p: SiteProps) {
       <section aria-labelledby="price-title" className="mx-auto max-w-[1200px] px-6 py-24 md:py-32">
         <div className="grid gap-12 md:grid-cols-[5fr_7fr] md:gap-16">
           <div>
-            <h2 id="price-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">구독 없이,<br />쓴 만큼만</h2>
-            <p data-reveal style={i(1)} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body">연결과 데이터셋, 데이터 가공은 무료예요. 돈이 드는 건 AI뿐이고, 그것도 매달 무료 사용량이 있어요.</p>
+            <h2 id="price-title" data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">베타 기간에는<br />무료예요</h2>
+            <p data-reveal style={i(1)} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body">지금은 무료 베타라 결제를 받지 않아요. 카드 등록, 자동 결제, 구독도 없어요. AI는 매달 정해진 사용 횟수 안에서 써요.</p>
           </div>
           <dl data-reveal style={i(1)} className="grid divide-y divide-grey-200 border-y border-grey-200">
             {PRICE.map(([t, d]) => (
@@ -226,15 +226,14 @@ const TRUST: [IconName, string, string][] = [
 ]
 
 const PRICE: [string, string][] = [
-  ['무료', '데이터 연결, 공개 데이터 디렉터리, 데이터셋, 데이터 가공(AI 단계 제외)'],
-  ['AI 무료 사용량', '워크스페이스마다 매달 30건'],
-  ['그 뒤로는', '다음 달 1일에 다시 채워져요. 더 필요하면 내 Gemini 키를 넣어 이어서 쓸 수 있어요.'],
-  ['결제', '무료 베타 기간에는 유료 충전을 받지 않아요. 카드 등록, 자동 결제, 구독도 없어요.'],
+  ['무료', '데이터 연결, 공개 데이터 디렉터리, 데이터셋, 데이터 가공, 데이터셋 API'],
+  ['AI 사용 횟수', '워크스페이스마다 매달 30회. 다 쓰면 다음 달 1일에 다시 채워지고, 내 Gemini 키를 넣으면 이어서 쓸 수 있어요.'],
+  ['베타가 끝나면', 'AI를 더 쓸 때만 크레딧(1 크레딧 = 1원)을 충전해 써요. 구독료는 없고, 바뀌기 전에 미리 알려 드려요.'],
 ]
 
 const FAQ: [string, string][] = [
   ['공개 데이터 키는 누가 발급받나요?', '사용자가 직접 발급받아요. 에이전트가 발급 페이지와 절차, 승인에 걸리는 시간을 알려 드리고, 받은 키를 붙여 넣으면 실제로 연결해 확인해요.'],
   ['붙여 넣은 키는 어디에 보관되나요?', '저장하는 순간 암호화해 보관하고, 화면이나 응답으로 다시 보여 주지 않아요. 바꾸려면 새 키를 넣으면 되고, 이전 키는 바로 폐기돼요.'],
   ['AI에게 제 데이터가 다 넘어가나요?', '아니요. 열 이름과 형식, 그리고 개인정보로 보이는 값을 가린 표본만 보내요. 실제 계산은 Nexus 서버에서 해요.'],
-  ['팀이 함께 쓸 수 있나요?', '워크스페이스에 메일로 초대하면 돼요. 소유자, 관리자, 편집자, 보기 전용 역할로 할 수 있는 일을 나눠요.'],
+  ['팀이 함께 쓸 수 있나요?', '워크스페이스에 메일로 초대하면 돼요. 소유자, 관리자, 편집자, 뷰어 역할로 할 수 있는 일을 나눠요.'],
 ]

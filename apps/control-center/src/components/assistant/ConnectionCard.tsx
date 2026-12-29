@@ -5,6 +5,8 @@ import { RESULT_TEXT, STATE } from '../../lib/labels'
 import { stripEmoji } from '../../lib/rich'
 import { btn, Chip, ErrorBox, input } from '../../lib/ui'
 import { TAP, Ext } from './Ext'
+import { FormFields, GuideSteps } from './ConnectForm'
+import { buildPath, formErrors, pathForm, useValues, type Form } from './form'
 import { RunStatus } from './RunStatus'
 
 function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children?: React.ReactNode }) {
@@ -18,7 +20,7 @@ function Step({ n, title, done, children }: { n: number; title: string; done: bo
   )
 }
 
-type Sample = { title: string; path: string; records_path: string; page_param: string }
+type Sample = { title: string; path: string; records_path: string; page_param: string } // older saved cards only
 
 export type Draft = { preset: string; name: string; auth_type: AuthType; config: { endpoint?: string; test_path?: string; header_name?: string } }
 
@@ -26,43 +28,39 @@ export type Draft = { preset: string; name: string; auth_type: AuthType; config:
 export type ConnectInput = {
   preset: string; name: string; why?: string; source_name: string; needs_key: boolean; auth_type?: AuthType; signup_url: string | null
   approval: string | null; key_label: string | null; user_label?: string | null; key_placeholder?: string | null; note: string | null
-  draft?: Draft | null; sample?: Sample | null
+  draft?: Draft | null; form?: Form | null; sample?: Sample | null
   connection_id?: string | null // the workspace already has this source connected (key in the vault): reuse it, ask for no key
 }
 
-// After the connection test passes: the first tested request of the source, one click to import (POST /datasets).
-function ImportCard({ tenant, connectionId, name, sample, edit, onAsk }: { tenant: string; connectionId: string; name: string; sample: Sample | null; edit: boolean; onAsk: (t: string) => void }) {
-  const [path, setPath] = useState(sample?.path ?? '')
-  const [records, setRecords] = useState(sample?.records_path ?? '')
+// After the connection test passes: the source's form fills the first request, one click to import (POST /datasets).
+function ImportCard({ tenant, connectionId, name, form, edit, onAsk }: { tenant: string; connectionId: string; name: string; form: Form; edit: boolean; onAsk: (t: string) => void }) {
+  const [vals, setVals] = useValues(form)
+  const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const [id, setId] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const go = async () => {
-    if (busy || id) return  // a double click must not create two datasets
+    setTried(true)
+    if (busy || id || formErrors(form, vals)) return  // a double click must not create two datasets
     setBusy(true); setError(null)
     try {
-      const page = sample?.page_param ?? ''
+      const page = form.page_param
       const r = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({
-        connection_id: connectionId, name: (sample?.title ? `${name} · ${sample.title}` : name).slice(0, 100), path: path.trim(),
-        records_path: records.trim(), page_param: page, next_path: '', max_pages: page ? 5 : 1 }) })
+        connection_id: connectionId, name: (form.source && form.source !== name ? `${name} · ${form.source}` : name).slice(0, 100), path: buildPath(form, vals),
+        records_path: (vals.records_path ?? '').trim(), page_param: page, next_path: '', max_pages: page ? 5 : 1 }) })
       setId(r.id)
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
     <div className="grid gap-2.5 border-t border-grey-100 pt-3">
-      <p className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-ink"><Chip tone="blue">다음 단계</Chip>데이터 가져오기{sample?.title && <span className="font-normal text-sub">{stripEmoji(sample.title)}</span>}</p>
-      {id ? <RunStatus tenant={tenant} id={id} /> : !edit ? <p className="text-[13px] text-sub">편집자 이상만 가져올 수 있어요.</p> : (
-        <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); void go() }}>
-          <label className="grid gap-1 text-[12px] font-semibold text-sub">가져올 경로 (GET)
-            <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} placeholder="/v1/items?page=1" value={path} onChange={(e) => setPath(e.target.value)} />
-          </label>
-          <label className="grid gap-1 text-[12px] font-semibold text-sub">목록 위치 (비우면 자동)
-            <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} placeholder="response.body.items" value={records} onChange={(e) => setRecords(e.target.value)} />
-          </label>
-          {sample && /\{[a-z_\-0-9]+\}/.test(sample.path) && <p className="text-[12px] text-sub">{'{yesterday_iso}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
+      <p className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-ink"><Chip tone="blue">다음 단계</Chip>{form.access === 'crawl' ? '표 가져오기' : '데이터 가져오기'}</p>
+      {id ? <RunStatus tenant={tenant} id={id} onAsk={onAsk} /> : !edit ? <p className="text-[13px] text-sub">편집자 이상만 가져올 수 있어요.</p> : (
+        <form className="grid gap-2" noValidate onSubmit={(e) => { e.preventDefault(); void go() }}>
+          <FormFields form={form} vals={vals} setVals={setVals} id={connectionId} tried={tried} />
+          {/\{(today|yesterday|hour_ago)[a-z_\-0-9]*\}/.test(buildPath(form, vals)) && <p className="text-[12px] text-sub">{'{yesterday}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
           <ErrorBox error={error} />
           <div className="flex flex-wrap gap-2">
-            <button className={`${btn('primary', 'sm')} ${TAP}`} disabled={busy || !path.trim().startsWith('/')}>{busy ? '만드는 중…' : '승인하고 가져오기'}</button>
+            <button className={`${btn('primary', 'sm')} ${TAP}`} disabled={busy}>{busy ? '만드는 중…' : '승인하고 가져오기'}</button>
             <button type="button" className={`${btn('grey', 'sm')} ${TAP}`} onClick={() => onAsk(`'${name}' 연결을 마쳤어요. 이 연결(${connectionId})로 가져올 데이터셋을 제안해 줘.`)}>AI에게 경로 찾기 맡기기</button>
           </div>
         </form>
@@ -74,6 +72,7 @@ function ImportCard({ tenant, connectionId, name, sample, edit, onAsk }: { tenan
 // The one thing the flow asks of the user: the key. It goes from these fields to the vault, never into the chat.
 export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput; id: string; tenant: string; edit: boolean; onAsk: (t: string) => void }) {
   const draft = i.draft ?? null
+  const crawl = draft?.preset === 'web_page'
   const [auth, setAuth] = useState<AuthType>(draft?.auth_type ?? i.auth_type ?? (i.needs_key ? 'api_key' : 'none'))
   const [endpoint, setEndpoint] = useState(draft?.config.endpoint ?? '')
   const [testPath, setTestPath] = useState(draft?.config.test_path ?? '/')
@@ -84,6 +83,8 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
   const [test, setTest] = useState<TestResult | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [connId, setConnId] = useState<string | null>(null) // created once: a retry replaces the key, never adds a second connection
+  // the form the import step fills: derived by the server, else an older card's tested sample or the draft's test path
+  const form: Form | null = i.form ?? (i.sample ? pathForm(i.sample.path, i.sample.records_path, i.sample.page_param ?? '') : draft ? pathForm(testPath.trim()) : null)
   const pair = auth === 'basic'
   const keyed = auth !== 'none'
   const filled = !keyed || (key.trim() && (!pair || user.trim()))
@@ -93,7 +94,9 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
     try {
       let cid = connId
       if (!cid) {
-        const body = draft
+        const body = crawl
+          ? { preset: 'web_page', name: i.name, config: { endpoint: endpoint.trim() } }
+          : draft
           ? { preset: 'custom_rest', name: i.name, auth_type: auth, secret: secret(),
               config: { endpoint: endpoint.trim(), test_path: testPath.trim(), ...(auth === 'api_key' ? { header_name: header.trim() } : {}) } }
           : { preset: i.preset, name: i.name, secret: secret() }
@@ -109,6 +112,16 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
   const ok = test?.result === 'CONNECTED'
   const reuse = !connId && i.connection_id ? i.connection_id : null
   const keyName = i.key_label || (auth === 'bearer' ? '토큰' : 'API 키')
+  if (form?.access === 'guide') return (
+    <section aria-label={`${i.source_name} 안내`} className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
+      <header className="grid gap-1 border-b border-grey-100 px-4 py-3.5">
+        <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink"><Chip tone="warn">직접 내려받기</Chip>{stripEmoji(i.source_name)}</p>
+        {i.why && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(i.why)}</p>}
+        <p className="text-[13px] text-sub">{stripEmoji(form.note)}</p>
+      </header>
+      <div className="px-4 py-4"><GuideSteps form={form} id={id} signup={i.signup_url} approval={i.approval} /></div>
+    </section>
+  )
   const go = <button className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} disabled={busy || (!connId && (!filled || (!!draft && !endpoint.trim().startsWith('https://'))))}>{busy ? '연결하는 중…' : test ? '다시 시험하기' : keyed ? '연결하고 시험하기' : '연결하기'}</button>
   const pw = (v: string, set: (s: string) => void, label: string, n: string, secretField: boolean, ph?: string | null) => (
     <label className="grid gap-1 text-[12px] font-semibold text-sub" htmlFor={`${n}-${id}`}>{label}
@@ -129,14 +142,15 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
         {test && (
           <p role="status" className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2.5 text-[14px] ${ok ? 'bg-ok-weak/60' : 'bg-grey-50'}`}><Chip tone={STATE[test.result][1]}>{STATE[test.result][0]}</Chip><span className="text-body">{RESULT_TEXT[test.result]}</span></p>
         )}
-        {reuse || (ok && connId) ? <ImportCard tenant={tenant} connectionId={reuse ?? connId ?? ''} name={i.name} edit={edit} onAsk={onAsk}
-          sample={i.sample ?? (draft ? { title: '', path: testPath.trim(), records_path: '', page_param: '' } : null)} />
+        {test && !ok && <p className="text-[13px] text-sub">키·승인 상태를 확인한 뒤 '다시 시험하기'를 눌러 주세요. 승인 대기 중이면 승인 후 다시 시험하면 돼요.</p>}
+        {reuse || (ok && connId) ? (form ? <ImportCard tenant={tenant} connectionId={reuse ?? connId ?? ''} name={i.name} edit={edit} onAsk={onAsk} form={form} />
+          : <p className="text-[13px] text-sub">연결됐어요. 가져올 경로는 AI에게 물어보세요.</p>)
           : !edit ? <p className="text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p> : (
           <form onSubmit={(e) => { e.preventDefault(); void connect() }}>
             <ol className="grid">
               {draft && (
-                <Step n={1} title="API 주소와 인증 방식" done={!!connId}>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                <Step n={1} title={crawl ? '사이트 주소' : 'API 주소와 인증 방식'} done={!!connId}>
+                  {crawl ? <input aria-label="사이트 주소 (https)" className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} disabled={!!connId} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} /> : <div className="grid gap-2 sm:grid-cols-2">
                     <label className="grid gap-1 text-[12px] font-semibold text-sub sm:col-span-2">기본 주소 (https)
                       <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} disabled={!!connId} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
                     </label>
@@ -151,7 +165,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk }: { i: ConnectInput
                     {auth === 'api_key' && <label className="grid gap-1 text-[12px] font-semibold text-sub">키를 넣을 헤더
                       <input className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} disabled={!!connId} value={header} onChange={(e) => setHeader(e.target.value)} />
                     </label>}
-                  </div>
+                  </div>}
                 </Step>
               )}
               {keyed && !draft && (

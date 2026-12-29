@@ -18,7 +18,7 @@ Nexus(コードネーム UDCP)は、AI がアシストするデータプラッ�
 | オブジェクトストレージ | S3 互換: ローカルは SeaweedFS、本番は Cloudflare R2 |
 | 認証 | API 自身が処理する Google OIDC(BFF)、封印されたセッション Cookie。ローカル用のログインは開発環境でのみ有効 |
 | AI | Gemini、任意のセルフホスト freellmapi ルーター、ワークスペースの BYOK キー(Anthropic、OpenAI、Gemini など) |
-| シークレット | エンベロープ暗号化(テナント DEK、KEK はキーリングまたは OpenBao/Vault Transit) |
+| シークレット | エンベロープ暗号化(テナント DEK、KEK は開発では env キーリング、本番ではシークレットファイル) |
 | 可観測性 | OpenTelemetry、Prometheus、Loki、Tempo、Grafana(ローカル)、OTLP 経由で Grafana Cloud(本番) |
 | CI | GitHub Actions、Dependabot |
 
@@ -54,15 +54,10 @@ flowchart LR
 │   ├── state-machine/       # ステートマシン定義(definitions.json)
 │   └── types/               # OpenAPI ドキュメントと生成された TypeScript 型(make types)
 ├── infrastructure/
-│   ├── docker/              # compose ファイル(ローカル、ステージング、本番)と Dockerfile
-│   ├── postgres/            # 初期化スクリプト(DB ロール)、WAL-G
-│   ├── monitoring/          # OTel、Prometheus、Tempo、Grafana の設定
-│   ├── gcp/                 # GCP VM ブートストラップ、シークレット用ユニット、課金キルスイッチ(ADR-0015、無効)
-│   ├── caddy/               # リバースプロキシ設定
-│   ├── keycloak/            # 旧 Keycloak realm(ログイン経路では未使用)
-│   └── openbao/             # OpenBao 設定(KEK 用 KMS)
+│   ├── docker/              # ローカル用 compose ファイル(API イメージは apps/api-server/Dockerfile)
+│   ├── postgres/            # 初期化スクリプト(DB ロール)
+│   └── monitoring/          # OTel、Prometheus、Tempo、Grafana の設定
 ├── scripts/                 # env 生成、検証、バックアップ、AI 評価、テスト後片付け
-├── prototypes/              # 参考用。本番コードではない
 ├── docs/                    # 設計書、ADR、運用、セキュリティ(docs/README.ja.md を参照)
 ├── AGENTS.md                # コーディングエージェントとコントリビューター向けルール
 └── Makefile                 # 開発コマンド一式(各コマンドの `##` コメントを参照)
@@ -74,7 +69,7 @@ flowchart LR
 
 ```sh
 make env        # ローカルの .env と S3 認証情報を生成(初回のみ。.env と .local/ はコミットしない)
-make up         # コアサービス: postgres、valkey、s3(mailpit、keycloak も含む)。可観測性も起動するなら make up-obs
+make up         # コアサービス: postgres、valkey、s3(mailpit も含む)。可観測性も起動するなら make up-obs
 make migrate    # DB マイグレーションを適用
 make verify     # 実際の接続・権限チェック。すべて PASS であること
 ```
@@ -120,7 +115,7 @@ cd apps/control-center && npm install && npm run dev   # コンソール: http:/
 
 ## デプロイ
 
-本番環境は、カード登録不要の無料構成へ移行中です: Cloudflare Pages(コンソール)、Render(API)、Neon(Postgres)、Cloudflare R2(ストレージ)。決定記録は [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md)(作成中)です。以前の GCP e2-micro VM 1 台構成([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md)、[docs/operations/deploy.md](docs/operations/deploy.md))は残してありますが、現在は使っていません。本番は無料プランの範囲内で運用する必要があります([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md))。デプロイには明示的な承認が必要です。
+本番環境は、カード登録不要の無料構成へ移行中です: Cloudflare Pages(コンソール)、Render(API)、Neon(Postgres)、Cloudflare R2(ストレージ)。決定記録は [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md)(作成中)です。手順は [docs/operations/deploy.md](docs/operations/deploy.md) にあります。以前の GCP 構成([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md))は廃止し、ファイルも削除しました。本番は無料プランの範囲内で運用する必要があります([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md))。デプロイには明示的な承認が必要です。
 
 ## セキュリティ
 

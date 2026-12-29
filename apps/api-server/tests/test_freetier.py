@@ -137,17 +137,9 @@ def test_a_person_at_their_share_gets_503_others_do_not(guard, monkeypatch):
     assert not freetier.is_full("egress_bytes", "person", "someone-else")
 
 
-def test_nic_counter_accumulates_across_reboots_and_raises_global_egress(guard):
-    raw = 10 ** 12 + uuid.uuid4().int % 10 ** 6
-    first = freetier._db("select platform.free_nic(:m, :r) as n", m=guard, r=raw).n
-    assert freetier._db("select platform.free_nic(:m, :r) as n", m=guard, r=raw + 500).n == first + 500
-    assert freetier._db("select platform.free_nic(:m, :r) as n", m=guard, r=100).n == first + 600  # reboot: counter restarts
-    assert used(guard, "egress_bytes") >= first + 600
-
-
 def test_usage_lists_every_counter(guard):
     names = set(freetier.usage())
-    assert {"r2_class_a", "r2_class_b", "egress_bytes", "nic_tx_bytes", "r2_storage_bytes"} <= names
+    assert {"r2_class_a", "r2_class_b", "egress_bytes", "r2_storage_bytes"} <= names
 
 
 def test_backup_stops_before_an_upload_that_does_not_fit(guard, monkeypatch):
@@ -247,19 +239,6 @@ def test_class_b_has_a_workspace_share(guard, monkeypatch, tenant):
     assert "tenant" in refused(freetier.charge_s3, "GET", tenant)
 
 
-def test_stale_or_negative_nic_readings_are_refused(guard, monkeypatch, tmp_path):
-    import os
-    import time
-    f = tmp_path / "tx_bytes"
-    f.write_text("123\n")
-    os.utime(f, (time.time() - 600, time.time() - 600))
-    monkeypatch.setenv("UDCP_NIC_TX_FILE", str(f))
-    with pytest.raises(RuntimeError, match="older than 5 minutes"):
-        freetier.nic_tick()
-    with pytest.raises(Exception, match="invalid NIC counter"):
-        freetier._db("select platform.free_nic(:m, -1) as n", m=guard)
-
-
 def test_connection_tests_are_limited_per_person(monkeypatch):
     from udcp import connections, ratelimit
     calls = []
@@ -267,3 +246,18 @@ def test_connection_tests_are_limited_per_person(monkeypatch):
     with pytest.raises(UdcpError) as e:
         connections._take_test_slot(uuid.uuid4(), "alice")
     assert e.value.code == "RATE.TEST_LIMITED" and calls[-1] == "person:alice"
+
+
+def test_render_defaults_and_utc_month():
+    from datetime import datetime, timezone
+    assert (freetier.EGRESS_SOFT, freetier.EGRESS_HARD, freetier.EGRESS_RESERVE) == (3000 * freetier.MB, 3500 * freetier.MB, 4000 * freetier.MB)
+    assert freetier.SHARES["egress_bytes"] == (200 * freetier.MB, 200 * freetier.MB)
+    assert freetier.month("egress_bytes") == freetier.month("r2_class_a") == datetime.now(timezone.utc).strftime("%Y%m")
+
+
+def test_metrics_push_never_reads_postgres(guard, monkeypatch):
+    from udcp import metrics
+    freetier._level["egress_bytes"] = (guard, freetier.EGRESS_HARD // 2)
+    monkeypatch.setattr(freetier, "_db", lambda *a, **kw: pytest.fail("a push must let Neon sleep"))
+    gauges = {m["name"]: m["gauge"]["dataPoints"][0]["asDouble"] for m in metrics.worker() if "gauge" in m}
+    assert gauges["udcp_free_egress_bytes_ratio"] == 0.5

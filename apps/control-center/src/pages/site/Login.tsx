@@ -9,10 +9,10 @@ import { Link, type SiteProps } from './Shell'
 // a returning user is told "sign in", a new one what they get. next is only ever a console path.
 const COPY = {
   login: { tab: '로그인', title: 'Nexus에 로그인', lead: '가입할 때 쓴 Google 계정으로 로그인해요.',
-    points: ['처음이어도 같은 버튼으로 바로 가입돼요. 비밀번호는 만들지 않아요.', 'Nexus는 Google 계정의 이름, 이메일, 프로필 사진만 받아요.'],
+    points: ['처음이어도 같은 버튼으로 바로 가입돼요. 비밀번호는 만들지 않아요.', 'Nexus는 Google 계정의 이름, 이메일, 프로필 사진만 받아요.', '연결에 쓰는 키는 암호화해서 보관하고, 다시 보여 주지 않아요.'],
     other: ['처음이신가요?', '무료로 시작하기', '/signup'] },
   signup: { tab: '무료로 시작하기', title: 'Nexus 무료로 시작하기', lead: 'Google 계정 하나로 가입하고, 바로 워크스페이스를 만들어요.',
-    points: ['카드 등록 없이 시작해요. 연결, 데이터셋, 데이터 가공은 무료이고, AI는 매달 무료 사용량 안에서 쓰거나 내 Gemini 키로 써요.', '가입하면 시작 안내가 단계별로 열려요. 팀원은 메일로 초대하면 돼요.'],
+    points: ['무료 베타 기간이라 카드 등록 없이 시작해요. 연결, 데이터셋, 데이터 가공은 무료이고, AI는 매달 정해진 AI 사용 횟수 안에서 쓰거나 내 Gemini 키로 써요.', '연결에 쓰는 키는 암호화해서 보관하고, 다시 보여 주지 않아요.', '가입하면 홈에 시작하기 체크리스트가 보여요. 팀원은 메일로 초대하면 돼요.'],
     other: ['이미 계정이 있나요?', '로그인', '/login'] },
 } as const
 
@@ -21,19 +21,25 @@ export function Login({ signedIn, signup = false }: SiteProps & { signup?: boole
   const raw = new URLSearchParams(window.location.search).get('next') ?? ''
   const next = /^\/app(\/[\w/-]*)?$/.test(raw) ? raw : '/app'
   const [busy, setBusy] = useState(false)
-  useEffect(() => { document.title = `${c.tab} · Nexus` }, [c.tab])
+  useEffect(() => { document.title = `${c.tab} — Nexus` }, [c.tab])
+  // back from Google (bfcache): the button must not stay disabled
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false) }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [])
   useEffect(() => { if (signedIn) navigate(next, true) }, [signedIn, next])
 
   return (
     <main className="grid min-h-svh bg-white lg:grid-cols-[minmax(420px,44%)_1fr]">
-      <aside className="relative hidden overflow-hidden bg-[linear-gradient(155deg,#4a8af5_0%,#2a6de6_48%,#1a4fb8_100%)] p-14 text-white lg:flex lg:flex-col">
+      <aside className="relative hidden overflow-hidden brand-panel p-14 text-white lg:flex lg:flex-col">
         <img src="/brand/routes.svg" alt="" className="pointer-events-none absolute inset-0 size-full object-cover" />
         <Link to="/" className="relative w-fit rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white" aria-label="Nexus 홈">
           <img src="/brand/nexus-logo-white.svg" alt="" className="h-10 w-auto" />
         </Link>
         <div className="relative mt-auto">
-          <p className="text-[34px] font-bold leading-[1.32] tracking-[-0.035em]">원하는 데이터를 말하면,<br />키 하나로 연결돼요</p>
-          <p className="mt-5 flex items-center gap-2 text-[15px] text-white/85"><Icon name="lock" className="size-4" />{TOTAL}가지 연결 · 공개 데이터 {OPEN_DATA.length}곳 · 키는 암호화해서 보관해요</p>
+          <p className="text-[34px] font-bold leading-[1.32] tracking-[-0.035em]">연결하고, 정리하고,<br />팀의 API로 내보내요</p>
+          <p className="mt-5 flex items-center gap-2 text-[15px] text-white"><Icon name="lock" className="size-4" />{TOTAL}가지 연결 · 공개 데이터 {OPEN_DATA.length}곳 · 키는 암호화해서 보관해요</p>
         </div>
       </aside>
 

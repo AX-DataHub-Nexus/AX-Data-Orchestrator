@@ -18,7 +18,7 @@ Nexus(代号 UDCP)是一个由 AI 辅助的数据平台。你可以接入 HTTP A
 | 对象存储 | 兼容 S3:本地使用 SeaweedFS,生产使用 Cloudflare R2 |
 | 认证 | 由 API 直接处理的 Google OIDC(BFF),密封会话 Cookie;本地开发登录仅在开发环境可用 |
 | AI | Gemini;可选的自托管 freellmapi 路由;工作区 BYOK 密钥(Anthropic、OpenAI、Gemini 等) |
-| 密钥管理 | 信封加密(租户 DEK,KEK 来自密钥环或 OpenBao/Vault Transit) |
+| 密钥管理 | 信封加密(租户 DEK,KEK 开发时来自 env 密钥环,生产时来自密钥文件) |
 | 可观测性 | OpenTelemetry、Prometheus、Loki、Tempo、Grafana(本地);通过 OTLP 接入 Grafana Cloud(生产) |
 | CI | GitHub Actions、Dependabot |
 
@@ -54,15 +54,10 @@ Worker 把数据源的数据写入 S3 中不可变的 RAW 对象,再生成带版
 │   ├── state-machine/       # 状态机定义(definitions.json)
 │   └── types/               # OpenAPI 文档及生成的 TypeScript 类型(make types)
 ├── infrastructure/
-│   ├── docker/              # compose 文件(本地、预发、生产)和 Dockerfile
-│   ├── postgres/            # 初始化脚本(数据库角色)、WAL-G
-│   ├── monitoring/          # OTel、Prometheus、Tempo、Grafana 配置
-│   ├── gcp/                 # GCP VM 引导、密钥服务单元、账单熔断开关(ADR-0015,未启用)
-│   ├── caddy/               # 反向代理配置
-│   ├── keycloak/            # 旧的 Keycloak realm(不在登录路径上)
-│   └── openbao/             # OpenBao 配置(KEK 的 KMS)
+│   ├── docker/              # 本地 compose 文件(API 镜像为 apps/api-server/Dockerfile)
+│   ├── postgres/            # 初始化脚本(数据库角色)
+│   └── monitoring/          # OTel、Prometheus、Tempo、Grafana 配置
 ├── scripts/                 # 生成 env、校验、备份、AI 评测、测试清理
-├── prototypes/              # 仅供参考,不是生产代码
 ├── docs/                    # 设计文档、ADR、运维、安全(见 docs/README.zh-CN.md)
 ├── AGENTS.md                # 编码代理与贡献者规则
 └── Makefile                 # 全部开发命令(见各命令的 `##` 注释)
@@ -74,7 +69,7 @@ Worker 把数据源的数据写入 S3 中不可变的 RAW 对象,再生成带版
 
 ```sh
 make env        # 生成本地 .env 和 S3 凭据(只需一次;切勿提交 .env 或 .local/)
-make up         # 核心服务:postgres、valkey、s3(另含 mailpit、keycloak);make up-obs 会再启动可观测性组件
+make up         # 核心服务:postgres、valkey、s3(另含 mailpit);make up-obs 会再启动可观测性组件
 make migrate    # 执行数据库迁移
 make verify     # 真实的连通性与权限检查,必须全部 PASS
 ```
@@ -120,7 +115,7 @@ cd apps/control-center && npm install && npm run dev   # 控制台:http://127.0.
 
 ## 部署
 
-生产环境正在迁移到无需绑卡的免费方案:Cloudflare Pages(控制台)、Render(API)、Neon(Postgres)、Cloudflare R2(存储)。决策记录见 [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md)(编写中)。此前的单台 GCP e2-micro VM 方案([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md)、[docs/operations/deploy.md](docs/operations/deploy.md))予以保留,但目前未启用。生产环境必须始终控制在免费额度内([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md))。任何部署都需要明确批准。
+生产环境正在迁移到无需绑卡的免费方案:Cloudflare Pages(控制台)、Render(API)、Neon(Postgres)、Cloudflare R2(存储)。决策记录见 [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md)(编写中)。步骤见 [docs/operations/deploy.md](docs/operations/deploy.md)。此前的 GCP 方案([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md))已废弃,文件也已删除。生产环境必须始终控制在免费额度内([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md))。任何部署都需要明确批准。
 
 ## 安全
 

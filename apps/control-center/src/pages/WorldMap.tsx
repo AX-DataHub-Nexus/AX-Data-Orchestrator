@@ -1,5 +1,6 @@
 import createGlobe, { type Arc } from 'cobe'
 import { useEffect, useRef, type CSSProperties } from 'react'
+import { MOTION_EVENT } from './site/Shell'
 
 // Illustration: sources around the world feeding one data platform, drawn as a flat dotted world map (cobe, flatten: 1).
 // Pins carry no figures; a connector that is not live yet would say 곧 열려요.
@@ -25,7 +26,11 @@ export function WorldMap() {
 
   useEffect(() => {
     const el = canvas.current!
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    // the site's "애니메이션 멈춤" toggle stops it too, with the arcs drawn in full and the hub at rest
+    let still = reduce || document.documentElement.dataset.motion === 'off'
+    const small = !matchMedia('(min-width: 768px)').matches  // phones: fewer dots, lower resolution, 30fps
+    let last = 0
     let w = el.offsetWidth
     let visible = true
     let frame = 0
@@ -52,20 +57,29 @@ export function WorldMap() {
     ]
 
     const map = createGlobe(el, {
-      devicePixelRatio: Math.min(devicePixelRatio, 2),
+      devicePixelRatio: Math.min(devicePixelRatio, small ? 1.5 : 2),
       width: w, height: w / 2, phi: -2.2, theta: 0, flatten: 1, scale: 1.22, // centred near Greenwich; scaled so land fills the frame
-      dark: 0, diffuse: 1, shading: 0, mapSamples: 36000, mapBrightness: 1.6,
+      dark: 0, diffuse: 1, shading: 0, mapSamples: small ? 16000 : 36000, mapBrightness: 1.6,
       baseColor: [1, 1, 1], mapColor: [0.8, 0.83, 0.87], markerColor: BLUE, glowColor: [1, 1, 1],
       arcColor: BLUE, arcWidth: 0.9, arcHeight: 0.35, markerElevation: 0,
       markers: markers(0), arcs: arcs(0),
     })
 
     const tick = (now: number) => {
-      const t = now - start
-      map.update({ width: w, height: w / 2, arcs: arcs(t), markers: markers(t) })
+      if (!small || now - last >= 33) {
+        last = now
+        const t = now - start
+        map.update({ width: w, height: w / 2, arcs: arcs(t), markers: markers(t) })
+      }
       frame = visible && !still ? requestAnimationFrame(tick) : 0
     }
     frame = requestAnimationFrame(tick)
+    const onMotion = () => {
+      still = reduce || document.documentElement.dataset.motion === 'off'
+      if (still) { cancelAnimationFrame(frame); frame = 0; map.update({ arcs: arcs(0), markers: markers(0) }) }
+      else if (!frame && visible) frame = requestAnimationFrame(tick)
+    }
+    window.addEventListener(MOTION_EVENT, onMotion)
 
     const io = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting
@@ -75,7 +89,7 @@ export function WorldMap() {
     const ro = new ResizeObserver(() => { w = el.offsetWidth; if (still) map.update({ width: w, height: w / 2 }) })
     ro.observe(el)
 
-    return () => { cancelAnimationFrame(frame); io.disconnect(); ro.disconnect(); map.destroy() }
+    return () => { cancelAnimationFrame(frame); window.removeEventListener(MOTION_EVENT, onMotion); io.disconnect(); ro.disconnect(); map.destroy() }
   }, [])
 
   return (

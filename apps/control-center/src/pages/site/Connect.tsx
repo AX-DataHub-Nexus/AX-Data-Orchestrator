@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import type { ConnState } from '../../lib/api'
-import { BrandMark, Icon, type IconName } from '../../lib/icons'
+import { BrandMark } from '../../lib/brandmark'
+import { Icon, type IconName } from '../../lib/icons'
 import { RESULT_TEXT, STATE } from '../../lib/labels'
 import { Chip } from '../../lib/ui'
 import { AI, CLICKHOUSE, MONGO, MSSQL, MYSQL, PG, REDIS, S3, WORK } from './data'

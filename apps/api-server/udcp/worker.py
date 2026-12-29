@@ -9,6 +9,8 @@
 
 Runs as udcp_system (cross-tenant), never inside the API process (AGENTS.md). A worker only claims kinds it has a
 handler for, so workers of different versions can share the queue. Run: make worker.
+Exception, off by default: UDCP_INPROCESS_WORKER=1 runs the same loops as threads in the API (start_inprocess, ADR-0016
+§2, Render free has no worker). Turning it on breaks the AGENTS.md rule above and needs the user's approval first.
 """
 import json
 import logging
@@ -21,9 +23,10 @@ import uuid
 from dataclasses import dataclass
 from typing import Callable
 
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.orm import Session
 
-from . import billing, datasets, freetier, metrics, notify, ratelimit, storage, tracing, vault
+from . import billing, datasets, metrics, notify, ratelimit, storage, tracing, vault
 from .audit import record
 from .errors import UdcpError
 from .provisioning import system_engine
@@ -31,7 +34,11 @@ from .redact import install as install_redaction
 from .state_machine import transition
 
 log = logging.getLogger("udcp.worker")
-LEASE, HEARTBEAT, SWEEP_EVERY, IDLE = 60, 20, 30, 1.0
+LEASE, HEARTBEAT, IDLE, MIN_WAIT = 60, 20, 1.0, 5.0
+# Housekeeping period, and the longest the sweeper sleeps. Production on Neon: 3600, so the DB can suspend (ADR-0016 §2).
+SWEEP_EVERY = int(os.environ.get("UDCP_SWEEP_EVERY", "30"))
+# Set after every app-engine commit (start_inprocess) and every sweep: a slot waiting on it claims a new job at once.
+wake = threading.Event()
 # shortcut: one per-attempt run limit for every kind; give HANDLERS their own limits when a kind needs longer
 DEADLINE = 15 * 60
 ME = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
@@ -290,6 +297,7 @@ def expire_webhook_events() -> int:
 
 # Retention of operational rows (0024). Not here: audit events (prune_audit keeps the chain), billing records.
 PRUNE = {
+    "waitlist": "created_at < now() - interval '90 days'",  # M4: refused sign-ups kept 90 days
     "outbox": "published_at < now() - interval '7 days'",
     "idempotency_keys": "expires_at < now() - interval '1 day'",
     "state_transitions": f"created_at < now() - interval '{KEEP_AUDIT}'",
@@ -356,13 +364,89 @@ def alive() -> int:
 
 
 def sweep() -> None:
-    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring, freetier.nic_tick):
+    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring):
         try:
             if done := task():
                 log.info("%s: %d", task.__name__, done)
         except Exception:  # one failing task must not stop the others
             log.exception("%s failed", task.__name__)
             metrics.sweep_errors["n"] += 1
+
+
+def next_wait() -> float:
+    """Seconds until the sweeper has work: a retry falls due, a scheduled refresh is due, a job's deadline or lease
+    (a crashed worker's) passes.
+    Clamped to [MIN_WAIT, SWEEP_EVERY]. One query, so an idle worker touches the DB once per wait."""
+    try:
+        with system_engine().connect() as c:
+            s = c.execute(text("""select extract(epoch from least(
+                (select min(next_attempt_at) from platform.jobs where state = 'RETRYING'),
+                (select min(d.next_sync_at) from platform.datasets d
+                   join platform.tenants t on t.id = d.tenant_id and t.state = 'ACTIVE'),
+                (select min(deadline_at) from platform.jobs where state = 'RUNNING'),
+                (select min(lease_until) from platform.jobs where state in ('INITIALIZING', 'RUNNING'))) - now())""")).scalar()
+    except Exception:  # DB down: try again soon, the sweep logs its own errors
+        log.exception("next_wait failed")
+        return min(60.0, SWEEP_EVERY)
+    # shortcut: a schedule set while the sweeper sleeps is seen at the next sweep (up to SWEEP_EVERY late);
+    # wake the sweeper from the dataset API if hourly schedules must start on the minute.
+    return SWEEP_EVERY if s is None else min(max(float(s), MIN_WAIT), SWEEP_EVERY)
+
+
+def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Callable[[], None], Callable[[], None]]:
+    """The sweeper and one job slot, shared by main() and start_inprocess(). `idle` is how a slot waits when the
+    queue is empty."""
+    def sweeper() -> None:  # own thread: a long job must not hold back lease recovery or key expiry
+        while True:
+            sweep()
+            metrics.beat["t"] = time.time()
+            wake.set()  # promote may have queued retries
+            if stopping.wait(next_wait()):
+                return
+
+    def slot() -> None:
+        while not stopping.is_set():
+            try:
+                wake.clear()  # before claim: a commit during the claim still wakes the wait below
+                job = claim()
+                if job is None:
+                    idle()
+                    continue
+                with tracing.job_span(f"job {job.kind}", job.trace_id):
+                    log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+            except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
+                log.exception("worker loop error")
+                stopping.wait(5)
+    return sweeper, slot
+
+
+def _slots() -> int:
+    return max(1, int(os.environ.get("UDCP_WORKER_SLOTS", "1")))
+
+
+def _on_commit(_session) -> None:
+    wake.set()
+
+
+def listen_commits() -> None:
+    """Wake on every committed app Session (tenant_session; every job insert goes through one). after_commit, not the
+    engine's commit event: that fires before COMMIT, so a slot could claim before the new job is visible."""
+    if not event.contains(Session, "after_commit", _on_commit):
+        event.listen(Session, "after_commit", _on_commit)
+
+
+def start_inprocess(stop: threading.Event) -> list[threading.Thread]:
+    """Run the worker as daemon threads in this (API) process; returns them for join(). To stop: stop.set() then
+    wake.set(). Idle slots sleep on `wake`, set by every committed app session (a request that queued a job), so an
+    idle process does not poll the DB and Neon can suspend."""
+    listen_commits()
+    sweeper, slot = _loops(stop, lambda: wake.wait(SWEEP_EVERY))
+    threads = [threading.Thread(target=sweeper, name="udcp-sweeper", daemon=True)]
+    threads += [threading.Thread(target=slot, name=f"udcp-slot-{i}", daemon=True) for i in range(_slots())]
+    for t in threads:
+        t.start()
+    log.info("in-process worker %s started, kinds=%s", ME, sorted(HANDLERS) or "none")
+    return threads
 
 
 def main() -> None:
@@ -373,31 +457,14 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stopping.set())  # finish the current job, then exit
     log.info("worker %s started, kinds=%s", ME, sorted(HANDLERS) or "none")
-
-    def sweeper() -> None:  # own thread: a long job must not hold back lease recovery or key expiry
-        while True:
-            sweep()
-            metrics.beat["t"] = time.time()
-            if stopping.wait(SWEEP_EVERY):
-                return
+    # a separate process sees no API commits: idle slots poll every IDLE seconds
+    sweeper, slot = _loops(stopping, lambda: stopping.wait(IDLE))
     threading.Thread(target=sweeper, daemon=True).start()
     metrics.start("udcp-worker", metrics.worker)
     tracing.setup("udcp-worker")
-    def slot() -> None:
-        while not stopping.is_set():
-            try:
-                job = claim()
-                if job is None:
-                    stopping.wait(IDLE)
-                    continue
-                with tracing.job_span(f"job {job.kind}", job.trace_id):
-                    log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
-            except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
-                log.exception("worker loop error")
-                stopping.wait(5)
     # Several slots so one slow source cannot hold every tenant's jobs: claims skip locked rows and every write is
     # fenced on (ME, job id), so slots in one process never share a job.
-    extra = [threading.Thread(target=slot) for _ in range(max(1, int(os.environ.get("UDCP_WORKER_SLOTS", "1"))) - 1)]
+    extra = [threading.Thread(target=slot) for _ in range(_slots() - 1)]
     for t in extra:
         t.start()
     slot()

@@ -10,11 +10,15 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from .config import db_url
+from .db import CONNECT, NULLPOOL
 
 
 @cache
 def system_engine() -> Engine:
-    return create_engine(db_url("system"), pool_pre_ping=True)
+    if NULLPOOL:  # Neon free (ADR-0016 §4): one in-process worker (slot, heartbeat, sweeper), a small pool
+        return create_engine(db_url("system"), pool_pre_ping=True, pool_size=1, max_overflow=2, pool_timeout=10,
+                             connect_args=CONNECT)
+    return create_engine(db_url("system"), pool_pre_ping=True, connect_args=CONNECT)
 
 
 def create_tenant(slug: str, name: str) -> uuid.UUID:

@@ -1,5 +1,7 @@
 # ADR-0015 무료 분산 호스팅: e2-micro + 관리형 무료 서비스, Keycloak·OpenBao 제거 — 상태: **제안 (2026-12-28)**
 
+> 2026-12-29: ADR-0016이 이 ADR의 호스팅 부분을 대체했다(superseded by ADR-0016). GCP 파일(`infrastructure/gcp/`, `compose.prod.yaml`, Caddy, WAL-G)은 삭제했다. 아래는 기록으로 남긴다.
+
 사용자 결정(2026-12-28): 운영을 기한 없이 $0로 돌린다. 컴퓨트는 Google Cloud e2-micro(Always Free, us-west1·us-central1·us-east1만), DB는 Neon 무료, 캐시는 Upstash 무료, 객체는 Cloudflare R2(10GB 무료), 콘솔은 정적 호스팅. Keycloak(0.5~1GB)과 OpenBao는 올릴 수 없으므로 대체한다.
 대체·개정: ADR-0012 §3(배포)·§5(알림)·§6(운영 KMS), ADR-0010의 Keycloak 부분(로그인 중개·계정 콘솔·step-up 수단), deploy.md §0~§7. ADR-0007의 롤 모델과 RLS는 그대로 지킨다.
 배포, 외부 계정 생성, 운영 DB 작업은 이 ADR과 별개로 실행 전에 사용자 승인이 필요하다(AGENTS.md 규칙 3).
@@ -201,6 +203,7 @@
 ## 8. 무료 한도 절대 초과 금지(사용자 결정 2026-12-28)
 사용자 결정: 운영은 어떤 무료 플랜도 넘지 않는다. R2와 GCP에는 지출 상한이 없으므로 **알림이 아니라 사전 거절(hard stop)**로 막는다.
 보안 검토(docs/reviews/2026-12-28-adr-0015-security-review.md) H1·C2를 반영했다. 무료 한도 값은 모두 확인 필요(가입 시 공식 페이지).
+> 2026-12-29: 송신 단계(3000/3500/4000MB, Render 5GB), 월 경계(UTC), 사람·워크스페이스 몫(200MB), NIC·지표·추적 기본값은 [ADR-0016 §7](ADR-0016-no-card-hosting.md)이 대체한다. 아래 GCP 수치는 GCP 선택지 기준이다.
 
 ### 8.1 무엇을 어디서 막나 (`udcp/freetier.py`, `UDCP_FREE_TIER_GUARD=on`은 compose.prod.yaml)
 | 대상 | 무료 한도(확인 필요) | 기본 차단값 | 세는 곳 | 넘으면 |

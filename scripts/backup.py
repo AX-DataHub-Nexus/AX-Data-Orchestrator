@@ -2,10 +2,7 @@
 
   backup.py backup          pg_dump the platform DB -> AES-256-GCM -> PUT to the backup target, keep KEEP newest
   backup.py restore-check   newest dump of the platform DB -> empty scratch DB -> compare with live -> drop scratch DB,
-                            then open one offsite dataset file and compare it with the live object,
-                            then recover a throwaway Postgres to "now" from WAL-G (base backup + archived WAL)
-  backup.py restore-latest udcp_rehearsal   newest platform dump -> a new DB on the $COMPOSE Postgres (staging only)
-PITR (WAL-G, production Postgres image only): Postgres archives WAL continuously; `backup` adds a base backup, keeps 7.
+                            then open one offsite dataset file and compare it with the live object
 Dataset files (raw/, data/ in S3_BUCKET_RAW, read with the app's S3_* token) go to the backup target, incrementally by
 key (they are write-once).
 
@@ -15,6 +12,16 @@ production. https only, except a loopback endpoint outside production (local reh
 bytes) never leaves .env; without it the dumps cannot be read, so keep a copy off the server. Success times go to
 Valkey (udcp:backup:last_ok, udcp:backup:restore_ok) for the Grafana alert. Postgres is reached through
 `docker compose exec` ($COMPOSE), so the dump uses the server's own pg_dump version.
+
+Render + Neon (ADR-0016 §5, active): GitHub Actions (.github/workflows/backup.yml) runs `backup` daily with PG_DUMP_DSN,
+Neon's direct (non-pooled) URL as the read-only role udcp_backup. Then the runner's own pg_dump/psql are used instead of
+`docker compose exec` (point-in-time restore is Neon's own), and the usage store is that DSN. BACKUP_PUBKEY (base64 X25519
+public key) seals each object for that key alone (X25519 + HKDF-SHA256 + AES-256-GCM, format UDCPBK2), so GitHub never
+holds a key that opens a backup. The private key stays offline:
+  backup.py keygen <private key file>   new key pair: the private key goes to the file (0600), the public key is printed
+  restore-check reads it from BACKUP_PRIVKEY_FILE (operator PC, local compose stack for the scratch DB).
+Old UDCPBK1 objects (BACKUP_KEY, symmetric) still open with BACKUP_KEY. Without BACKUP_PUBKEY, BACKUP_KEY seals (local development).
+  backup.py usage-check   free-plan counters vs caps (platform.free_*); exit 1 if any is at 80% or more
 Free plans (UDCP_FREE_TIER_GUARD=on, ADR-0015 §8): every request is charged before it is sent (R2 class A/B on
 *.r2.cloudflarestorage.com targets, egress bytes on all), each upload to R2 is size-checked against the storage cap,
 and the R2 backup level is measured each run. At a cap the run stops with "SKIPPED (무료 한도)", exit 2, no last_ok.
@@ -36,18 +43,24 @@ from urllib.parse import quote
 import httpx
 import redis
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from udcp.s3probe import sign
 
-MAGIC, KEEP, SCRATCH = b"UDCPBK1\n", 14, "udcp_restore_check"
+MAGIC, MAGIC2, KEEP, SCRATCH = b"UDCPBK1\n", b"UDCPBK2\n", 14, "udcp_restore_check"
 OBJ, OBJ_PREFIXES = "obj/", ("raw/", "data/")  # offsite: obj/<app key>.enc, one sealed copy per dataset file
-DBS = [os.environ.get("PG_DATABASE", "udcp")]  # Keycloak is gone (ADR-0015 §3)
+DBS = [os.environ.get("PG_DATABASE", "udcp")]
 if not all(re.fullmatch(r"[a-z0-9_]+", d) for d in DBS):
     sys.exit("backup: PG_DATABASE must be [a-z0-9_]+")
 ROOT = Path(__file__).resolve().parents[1]  # compose paths in $COMPOSE are relative to the repo root
 PROD = os.environ.get("APP_ENV") == "production"  # there a missing KEK or offsite copy is a failed backup
 COMPOSE = shlex.split(os.environ.get("COMPOSE") or "docker compose -f infrastructure/docker/compose.yaml --env-file .env")
+DSN = os.environ.get("PG_DUMP_DSN", "")  # Neon direct URL (udcp_backup): local pg_dump/psql instead of compose
+if DSN:  # the usage store (udcp.db, freetier) is the same database, as the same read-only role
+    os.environ.setdefault("DATABASE_URL", re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", DSN))
 GUARD = os.environ.get("UDCP_FREE_TIER_GUARD") == "on"
 if GUARD:
     from udcp import freetier  # importing it meters every httpx request (freetier.install)
@@ -130,7 +143,7 @@ def measure_r2() -> None:
     """Record what the backups keep on R2, so the storage cap (datasets + backups) sees it (platform.free_usage)."""
     if GUARD:
         n = sum(bucket_bytes(t) for t in targets() if r2(t))
-        pg(f'psql -X -q -U "$POSTGRES_USER" -d {DBS[0]} -c "select platform.free_set_level(\'r2_backup_bytes\', {int(n)})"')
+        sql(DBS[0], f"select platform.free_set_level('r2_backup_bytes', {int(n)})")
         print(f"backup: free tier: backups on R2 {n:,} bytes")
 
 
@@ -141,15 +154,61 @@ def aead() -> AESGCM:
     return AESGCM(key)
 
 
+def _kdf(shared: bytes, eph: bytes, pub: bytes) -> AESGCM:
+    return AESGCM(HKDF(SHA256(), 32, salt=eph + pub, info=b"udcp-backup-v2").derive(shared))
+
+
+def _b64key(value: str, what: str) -> bytes:
+    try:
+        raw = base64.b64decode(value.strip(), validate=True)
+    except ValueError:
+        raw = b""
+    if len(raw) != 32:
+        sys.exit(f"backup: {what} must be 32 bytes in base64 (backup.py keygen)")
+    return raw
+
+
 def seal(name: str, data: bytes) -> bytes:
+    """The object name is the AAD: no swapping files. BACKUP_PUBKEY set: only its private key opens the result."""
     nonce = os.urandom(12)
-    return MAGIC + nonce + aead().encrypt(nonce, data, name.encode())  # the object name is the AAD: no swapping files
+    if not (pub_b64 := os.environ.get("BACKUP_PUBKEY", "")):
+        return MAGIC + nonce + aead().encrypt(nonce, data, name.encode())
+    pub = _b64key(pub_b64, "BACKUP_PUBKEY")
+    eph = X25519PrivateKey.generate()  # one key per object: the AES key is never reused
+    e = eph.public_key().public_bytes_raw()
+    return MAGIC2 + e + nonce + _kdf(eph.exchange(X25519PublicKey.from_public_bytes(pub)), e, pub).encrypt(
+        nonce, data, name.encode())
+
+
+def _privkey() -> X25519PrivateKey:
+    path = os.environ.get("BACKUP_PRIVKEY_FILE", "")
+    if not path:
+        sys.exit("backup: this backup is sealed to a public key; set BACKUP_PRIVKEY_FILE (offline private key)")
+    if os.stat(path).st_mode & 0o077:
+        sys.exit("backup: BACKUP_PRIVKEY_FILE must be readable by its owner only (chmod 600)")
+    return X25519PrivateKey.from_private_bytes(_b64key(Path(path).read_text(), "BACKUP_PRIVKEY_FILE"))
 
 
 def unseal(name: str, blob: bytes) -> bytes:
+    if blob.startswith(MAGIC2):
+        n = len(MAGIC2)
+        e, nonce, ct = blob[n:n + 32], blob[n + 32:n + 44], blob[n + 44:]
+        k = _privkey()
+        aes = _kdf(k.exchange(X25519PublicKey.from_public_bytes(e)), e, k.public_key().public_bytes_raw())
+        return aes.decrypt(nonce, ct, name.encode())
     if not blob.startswith(MAGIC):
         raise ValueError("not a UDCP backup")
     return aead().decrypt(blob[len(MAGIC):len(MAGIC) + 12], blob[len(MAGIC) + 12:], name.encode())
+
+
+def keygen(path: str) -> int:
+    """New backup key pair. The private key file is created 0600 and never overwritten; keep it offline only."""
+    k = X25519PrivateKey.generate()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(base64.b64encode(k.private_bytes_raw()).decode() + "\n")
+    print(f"BACKUP_PUBKEY={base64.b64encode(k.public_key().public_bytes_raw()).decode()}")
+    return 0
 
 
 def pg(cmd: str, stdin: bytes | None = None, service: str = "postgres") -> bytes:
@@ -157,6 +216,27 @@ def pg(cmd: str, stdin: bytes | None = None, service: str = "postgres") -> bytes
     r = subprocess.run([*COMPOSE, "exec", "-T", service, "sh", "-c", cmd], input=stdin, capture_output=True, cwd=ROOT)
     if r.returncode:
         raise RuntimeError(f"postgres: {r.stderr.decode(errors='replace')[-400:]}")
+    return r.stdout
+
+
+def sql(db: str, query: str) -> bytes:
+    """One query, unaligned output. The platform DB is PG_DUMP_DSN when set (runner's psql), else the compose Postgres."""
+    if DSN and db == DBS[0]:
+        r = subprocess.run(["psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-d", DSN, "-c", query], capture_output=True)
+        if r.returncode:
+            raise RuntimeError(f"psql: {r.stderr.decode(errors='replace')[-400:]}")
+        return r.stdout
+    return pg(f'psql -X -q -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d {db} -c {shlex.quote(query)}')
+
+
+def dump(db: str) -> bytes:
+    if not DSN:
+        return pg(f'pg_dump -Fc -U "$POSTGRES_USER" -d {shlex.quote(db)}')
+    # --enable-row-security: without BYPASSRLS (Neon fallback, migration 0035) pg_dump would refuse RLS tables; with
+    # BYPASSRLS it changes nothing. Neon says: always pg_dump over the direct (non-pooled) connection.
+    r = subprocess.run(["pg_dump", "-Fc", "--enable-row-security", "-d", DSN], capture_output=True)
+    if r.returncode:
+        raise RuntimeError(f"pg_dump: {r.stderr.decode(errors='replace')[-400:]}")
     return r.stdout
 
 
@@ -259,24 +339,6 @@ def objects_check() -> bool:
     return True
 
 
-def pitr_base() -> int:
-    """WAL-G base backup (the starting point for PITR; WAL itself is archived continuously by Postgres), keep 7."""
-    if GUARD:  # wal-g sends outside httpx: charge the database's size (compression only makes it smaller) first
-        size = int(pg(f'psql -X -At -U "$POSTGRES_USER" -d {DBS[0]} -c "select sum(pg_database_size(datname)) from pg_database"'))
-        r2_add(size)  # the base backup lands in the R2 backup bucket
-        freetier.charge("egress_bytes", size)
-        freetier.charge_s3("PUT")  # at least one class A operation; wal-g's real count is not visible here
-    out = pg('if [ -z "$WALG_S3_PREFIX" ] || ! command -v wal-g >/dev/null; then echo SKIPPED; else '
-             'wal-g backup-push "$PGDATA" >/tmp/walg.log 2>&1 && wal-g delete retain FULL 7 --confirm >>/tmp/walg.log 2>&1 '
-             '&& echo OK || { tail -3 /tmp/walg.log; echo FAILED; }; fi')
-    line = out.decode(errors="replace").strip().splitlines()[-1:] or [""]
-    if line[0] == "SKIPPED":
-        print("backup: pitr: SKIPPED (WALG_S3_PREFIX not set or Postgres image without WAL-G, deploy.md §6b)")
-        return 0
-    print(f"backup: pitr: base backup {'OK' if line[0] == 'OK' else 'FAILED'}")
-    return 0 if line[0] == "OK" else 1
-
-
 def backup() -> int:
     stamp, failed = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"), 0
     if not targets():
@@ -285,16 +347,11 @@ def backup() -> int:
     for db in DBS:
         # shortcut: the dump is held in memory; stream it (multipart upload) once a dump nears the server's RAM
         name = f"pg/{db}/{stamp}.dump.enc"
-        blob = seal(name, pg(f'pg_dump -Fc -U "$POSTGRES_USER" -d {shlex.quote(db)}'))
+        blob = seal(name, dump(db))
         for t in targets():
             failed += not store(t, name, blob, f"pg/{db}/", make_bucket=True)
-    # The KEK is never in a backup: production keeps it in Secret Manager plus an offline copy (ADR-0015 review C2).
+    # The KEK is never in a backup: production keeps it as a Render secret file plus an offline copy.
     failed += objects()
-    try:
-        failed += pitr_base()
-    except RuntimeError as e:  # wal-g failed inside the container (pg() raises with the tail of stderr)
-        failed += 1
-        print(f"backup: pitr: FAILED ({str(e)[-200:]})")
     measure_r2()
     if not failed:
         mark("udcp:backup:last_ok")
@@ -312,15 +369,6 @@ def _open_one() -> bool:
         print("restore-check: secret: SKIPPED (no stored secret to open)")
         return True
     t, c, v, k, w, ct = row.split("|")
-    if PROD:  # the production keyring file (/run/udcp/kek) is mounted only into api and worker
-        code = ("import sys; from udcp import vault; t, c, v, k, w, ct = sys.stdin.read().split('|'); "
-                "vault.unseal(vault.Sealed(k, bytes.fromhex(w), bytes.fromhex(ct)), vault.aad(t, c, int(v)))")
-        r = subprocess.run([*COMPOSE, "exec", "-T", "worker", "python", "-c", code], input=row.encode(),
-                           capture_output=True, cwd=ROOT)
-        if r.returncode:
-            return False
-        print("restore-check: secret: opened one restored key (in the worker)")
-        return True
     try:
         vault.unseal(vault.Sealed(k, bytes.fromhex(w), bytes.fromhex(ct)), vault.aad(t, c, int(v)))
     except vault.VaultError:
@@ -349,55 +397,46 @@ def restore_check() -> int:
         pg(f'dropdb -U "$POSTGRES_USER" --if-exists {SCRATCH} && createdb -U "$POSTGRES_USER" {SCRATCH}')
         pg(f'pg_restore -U "$POSTGRES_USER" -d {SCRATCH} --exit-on-error', stdin=dump)
         got = {}
-        for d in (SCRATCH, db):
-            v = pg(f'psql -X -At -U "$POSTGRES_USER" -d {d} -c "select version_num from platform.alembic_version"').decode().strip()
-            rows = pg(f'psql -X -At -U "$POSTGRES_USER" -d {d} -c "{count}"').decode().strip()
+        for d in (SCRATCH, db):  # db is the live one: PG_DUMP_DSN when set, the scratch copy is always local
+            v = sql(d, "select version_num from platform.alembic_version").decode().strip()
+            rows = sql(d, count).decode().strip()
             got[d] = (v, dict(p.split("=") for p in rows.split()))
         opened = _open_one()
     finally:
         pg(f'dropdb -U "$POSTGRES_USER" --if-exists {SCRATCH}')
     files_ok = objects_check()
-    # the check prints PASS / SKIPPED / FAILED as its last line; `|| true` keeps that line when it exits non-zero
-    pitr = pg('if command -v walg-pitr-check >/dev/null; then walg-pitr-check || true; '
-              'else echo "SKIPPED (Postgres image without WAL-G)"; fi').decode(errors="replace").strip().splitlines()
-    pitr_ok = bool(pitr) and not pitr[-1].startswith("FAILED")
-    print(f"restore-check: pitr: {pitr[-1] if pitr else 'FAILED no output'}")
     (rv, rt), (lv, lt) = got[SCRATCH], got[db]
     missing = sorted(set(lt) - set(rt))
     print(f"restore-check: {name}: migration {rv} (live {lv}), {len(rt)} tables, "
           f"{sum(int(n) for n in rt.values()):,} rows (live {sum(int(n) for n in lt.values()):,})")
     restored, live = sum(int(n) for n in rt.values()), sum(int(n) for n in lt.values())
     short = live > 0 and restored < live // 2  # the live DB moves on after the dump; half is a truncation, not drift
-    if rv != lv or missing or short or not opened or not files_ok or not pitr_ok:
+    if rv != lv or missing or short or not opened or not files_ok:
         print(f"restore-check: FAILED {'migration differs ' if rv != lv else ''}{'missing ' + ' '.join(missing) + ' ' if missing else ''}"
-              f"{'too few rows ' if short else ''}{'' if opened else 'a restored secret could not be opened '}{'' if files_ok else 'a dataset file could not be opened '}{'' if pitr_ok else 'point-in-time recovery failed'}")
+              f"{'too few rows ' if short else ''}{'' if opened else 'a restored secret could not be opened '}{'' if files_ok else 'a dataset file could not be opened'}")
         return 1
     print("restore-check: PASS")
     mark("udcp:backup:restore_ok")
     return 0
 
 
-def restore_latest(db: str) -> int:
-    """Newest platform dump -> a NEW database in the $COMPOSE Postgres (staging rehearsal, deploy.md §8b).
-    Never overwrites: createdb fails if the database exists, and only the udcp-staging compose project is accepted."""
-    if "udcp-staging" not in COMPOSE or not re.fullmatch(r"udcp_rehearsal[a-z0-9_]*", db):
-        sys.exit("restore-latest: staging only (COMPOSE with `-p udcp-staging`, database name udcp_rehearsal*)")
-    if not targets():
-        sys.exit("restore-latest: BACKUP_S3_ENDPOINT not set")
-    t = targets()[0]
-    name = keys(t, f"pg/{DBS[0]}/")[-1]
-    r = s3(t, "GET", name)
-    r.raise_for_status()
-    pg(f'createdb -U "$POSTGRES_USER" {db}')
-    pg(f'pg_restore -U "$POSTGRES_USER" -d {db} --exit-on-error', stdin=unseal(name, r.content))
-    print(f"restore-latest: {name} -> {db}")
-    return 0
+def usage_check() -> int:
+    """Free-plan counters this month (the alert that replaces Grafana: a failed scheduled job mails the repo owner)."""
+    from udcp import freetier
+    bad = []
+    for name, (used, cap) in freetier.usage().items():
+        print(f"usage: {name:<18} {used:>15,} / {cap:>15,}  {100 * used / cap:5.1f}%")
+        bad += [name] if cap and used >= 0.8 * cap else []
+    print(f"usage: {'FAILED at 80% or more: ' + ' '.join(bad) if bad else 'OK'}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "restore-latest" and len(sys.argv) == 3:
-        sys.exit(restore_latest(sys.argv[2]))
+    if cmd == "keygen" and len(sys.argv) == 3:
+        sys.exit(keygen(sys.argv[2]))
+    if cmd == "usage-check":
+        sys.exit(usage_check())
     if cmd not in ("backup", "restore-check"):
         sys.exit(__doc__)
     try:

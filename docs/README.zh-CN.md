@@ -42,7 +42,7 @@
 | [ADR-0012](adr/ADR-0012-free-tier-operations.md) | 免费额度下的运维:网络、部署、备份、告警、KMS |
 | [ADR-0013](adr/ADR-0013-internal-model-growth.md) | 内部模型成长循环(已撤回,仅作记录) |
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | 以积分充值代替订阅 |
-| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | 基于 GCP e2-micro 的免费分布式托管(提议中,未启用) |
+| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | 基于 GCP e2-micro 的免费分布式托管(已由 ADR-0016 取代,文件已删除) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | 无需绑卡的托管:Cloudflare Pages、Render、Neon、R2(编写中) |
 
 ## database/
@@ -53,7 +53,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [deploy.md](operations/deploy.md) | 在 GCP e2-micro + R2 上的生产部署(ADR-0015,尚未实际执行) |
+| [deploy.md](operations/deploy.md) | 在 Cloudflare Pages + Render + Neon + R2 上的生产部署(ADR-0016) |
 | [infrastructure.md](operations/infrastructure.md) | Docker Compose 基础设施布局 |
 | [retry-recovery.md](operations/retry-recovery.md) | 重试与故障恢复策略 |
 | [live-verification.md](operations/live-verification.md) | 需要真实账号或密钥才能验证的项目 |

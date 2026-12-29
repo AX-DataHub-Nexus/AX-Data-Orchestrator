@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
+import { btn } from './ui'
 
 // Footer row for dialog actions: stays at the bottom of the scrolling body, so the buttons are always in view.
 export const dialogFooter = 'sticky bottom-0 z-10 -mx-7 -mb-7 mt-6 grid grid-cols-2 gap-2 border-t border-grey-100 bg-white px-7 py-5'
@@ -29,9 +30,28 @@ export function Dialog({ open, onClose, title, children, size = 'md' }:
             </button>
           </div>
           {/* padding sits inside the scroller: sticky footers then pin to its real bottom edge */}
-          <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain"><div className="px-7 pb-7 pt-2">{children}</div></div>
+          <div className="no-scrollbar min-h-0 flex-1 scroll-pb-28 overflow-y-auto overscroll-contain"><div className="px-7 pb-7 pt-2">{children}</div></div>
         </>
       )}
     </dialog>
   )
+}
+
+type Ask = { title: string; body?: ReactNode; ok: string; tone?: 'danger' | 'primary' }
+// Brand confirm instead of window.confirm: `if (!(await ask({ title, ok: '삭제', tone: 'danger' }))) return`.
+// Render the returned element once in the component. Esc, 닫기 and 취소 all answer false.
+export function useConfirm(): [(a: Ask) => Promise<boolean>, ReactNode] {
+  const [cur, setCur] = useState<(Ask & { done: (v: boolean) => void }) | null>(null)
+  const ask = useCallback((a: Ask) => new Promise<boolean>((done) => setCur({ ...a, done })), [])
+  const answer = (v: boolean) => { cur?.done(v); setCur(null) }
+  const el = (
+    <Dialog open={!!cur} onClose={() => answer(false)} title={cur?.title ?? ''}>
+      {cur?.body && <div className="text-[16px] leading-relaxed text-body">{cur.body}</div>}
+      <div className={dialogFooter}>
+        <button type="button" className={btn('grey', 'lg')} onClick={() => answer(false)}>취소</button>
+        <button type="button" className={btn(cur?.tone === 'primary' ? 'primary' : 'danger', 'lg')} onClick={() => answer(true)}>{cur?.ok}</button>
+      </div>
+    </Dialog>
+  )
+  return [ask, el]
 }

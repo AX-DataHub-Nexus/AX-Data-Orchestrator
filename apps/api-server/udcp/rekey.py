@@ -55,7 +55,7 @@ def main() -> None:
     with system_engine().connect() as c:  # tenant list only; the rows themselves go through RLS
         tenants = c.execute(text("select id from platform.tenants")).scalars().all()
     moved = failed = 0
-    for t in tenants:  # one workspace's error (DB, Transit) must not stop the others
+    for t in tenants:  # one workspace's error (DB, keyring) must not stop the others
         try:
             m, f = rewrap_tenant(t)
         except Exception as e:

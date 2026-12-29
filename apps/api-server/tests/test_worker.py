@@ -1,6 +1,7 @@
 """Worker against the real local Postgres as udcp_system: dispatch, retry, fencing, reaper, secret expiry sweep.
 Handlers are test doubles registered under a unique kind per test; the queue, locks and transitions are real."""
 import threading
+import time
 import uuid
 
 import pytest
@@ -227,3 +228,78 @@ def test_claim_serves_the_least_recently_served_workspace_first(tenant, other_te
     assert worker.claim().id == first
     assert worker.claim().id == theirs  # not the first workspace's second job
     assert worker.claim().id == second
+
+
+def test_inprocess_worker_sleeps_until_an_app_commit_wakes_it_and_stops_cleanly(tenant, monkeypatch):
+    """ADR-0016 §2: idle slots do not poll; a committed app session (a request queuing a job) wakes them."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from udcp.db import tenant_session
+    claims = []
+    monkeypatch.setattr(worker, "claim", lambda: claims.append(1))
+    monkeypatch.setattr(worker, "sweep", lambda: None)
+    monkeypatch.setattr(worker, "next_wait", lambda: 3600)
+    monkeypatch.setattr(worker, "SWEEP_EVERY", 3600)
+    stop = threading.Event()
+    threads = worker.start_inprocess(stop)
+    try:
+        assert all(t.daemon and t.is_alive() for t in threads) and len(threads) == 2  # sweeper + one slot
+        deadline = time.monotonic() + 5
+        while len(claims) < 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        settled = len(claims)
+        assert settled in (1, 2)  # first claim, plus at most one after the first sweep's wake
+        time.sleep(0.5)
+        assert len(claims) == settled  # idle: no polling
+        with tenant_session(tenant) as s:
+            s.execute(text("select 1"))
+        deadline = time.monotonic() + 5
+        while len(claims) == settled and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(claims) == settled + 1
+    finally:
+        stop.set()
+        worker.wake.set()
+        for t in threads:
+            t.join(5)
+        event.remove(Session, "after_commit", worker._on_commit)
+    assert not any(t.is_alive() for t in threads)
+
+
+def test_wake_fires_after_the_commit_not_before(tenant):
+    """Review M3: a slot woken before COMMIT could miss the new job and sleep for SWEEP_EVERY."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from udcp.db import tenant_session
+    worker.listen_commits()
+    try:
+        worker.wake.clear()
+        with tenant_session(tenant) as s:
+            jid = s.execute(text("insert into platform.jobs (tenant_id, kind) values (:t, 'zz_test_wake') returning id"),
+                            {"t": tenant}).scalar_one()
+            s.flush()
+            assert not worker.wake.is_set()
+        assert worker.wake.is_set() and row(jid)["state"] == "QUEUED"  # visible to the woken claimer
+    finally:
+        event.remove(Session, "after_commit", worker._on_commit)
+
+
+def test_next_wait_counts_a_crashed_workers_lease(tenant, monkeypatch):
+    monkeypatch.setattr(worker, "SWEEP_EVERY", 3600)
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.jobs (tenant_id, kind, state, lease_owner, lease_until) "
+                       "values (:t, 'zz_test_lease', 'RUNNING', 'gone', now() + interval '40 seconds')"), {"t": tenant})
+    assert worker.MIN_WAIT <= worker.next_wait() <= 40
+
+
+def test_next_wait_is_the_next_due_retry_clamped(tenant, monkeypatch):
+    monkeypatch.setattr(worker, "SWEEP_EVERY", 3600)
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.jobs (tenant_id, kind, state, next_attempt_at) "
+                       "values (:t, 'zz_test_wait', 'RETRYING', now() + interval '100 seconds')"), {"t": tenant})
+    assert worker.MIN_WAIT <= worker.next_wait() <= 100
+    monkeypatch.setattr(worker, "SWEEP_EVERY", 7)
+    assert worker.MIN_WAIT <= worker.next_wait() <= 7

@@ -33,7 +33,7 @@ flowchart LR
 | 항목 | 결정 | 이유 |
 |---|---|---|
 | 포트 | 모두 `127.0.0.1` 바인딩, 1xxxx 대역 | 호스트에서 5432, 6379, 3306을 이미 사용 중. 외부 노출 금지 |
-| 비밀 | `scripts/bootstrap-env.sh`가 무작위로 생성해 `.env`(gitignore, 600)에 둔다 | 저장소에 평문을 두지 않는다. 운영은 KMS나 OpenBao를 쓴다 |
+| 비밀 | `scripts/bootstrap-env.sh`가 무작위로 생성해 `.env`(gitignore, 600)에 둔다 | 저장소에 평문을 두지 않는다. 운영 KEK·세션 비밀은 Render 비밀 파일(ADR-0016 §6) |
 | Postgres 롤 | 관리자(`udcp_admin`)는 부트스트랩 전용이다. 앱은 `udcp_app`, 조회는 `udcp_reader`(mart SELECT 전용, 롤 수준 read-only, 30초 statement_timeout)를 쓴다 | 보안 리뷰 S2: DB 권한으로 강제한다 |
 | 스키마 | platform, audit, stg, std, dom, mart | ERD 계층과 일치 |
 | `wal_level=logical` | 켬 | UDCP 자체 DB를 CDC 소스로 시험하기 위한 준비 |

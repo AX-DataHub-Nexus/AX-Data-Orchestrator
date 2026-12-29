@@ -77,7 +77,7 @@ def check_environment() -> None:
 
 @cache
 def _server_secret() -> bytes:
-    """The session sealing secret: a file the host writes (tmpfs, like the KEK) and only the API mounts."""
+    """The session sealing secret: a secret file like the KEK (Render: /etc/secrets)."""
     path = os.environ.get("UDCP_SESSION_SECRET_FILE")
     if not path:
         if APP_ENV != "development":
@@ -134,12 +134,9 @@ def _meta_key(sub: str) -> bytes:  # device list entries: readable without the s
 
 
 def _kv():
-    try:
-        c = ratelimit._client()
-        c.ping()
-        return c
-    except Exception:  # noqa: BLE001 -- sessions fail closed, unlike rate limits
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store unreachable") from None
+    # no PING: every polled request would pay a round trip for it. Sessions still fail closed, unlike rate limits:
+    # a RedisError from the command itself becomes AUTH.PROVIDER_UNAVAILABLE (main.on_store_error).
+    return ratelimit._client()
 
 
 def _sess(h: str) -> str:
@@ -156,12 +153,18 @@ def _block(sub: str) -> str:
 
 def block(sub: str) -> None:
     """Operator block (review M3): no new session until unblock(), and every current one ends now. No TTL."""
-    _kv().set(_block(sub), "1")
-    end_all(sub)
+    try:  # the operator CLI calls this outside the API's RedisError handler
+        _kv().set(_block(sub), "1")
+        end_all(sub)
+    except redis.RedisError:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store unreachable") from None
 
 
 def unblock(sub: str) -> bool:
-    return bool(_kv().delete(_block(sub)))
+    try:
+        return bool(_kv().delete(_block(sub)))
+    except redis.RedisError:
+        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store unreachable") from None
 
 
 def _evict_oldest(kv, sub: str, live: list[str]) -> None:
@@ -374,7 +377,7 @@ def _csrf_ok(request: Request) -> bool:
 
 @router.get("/login")
 def login(request: Request, next: str | None = None):  # noqa: A002 -- the console's name
-    # unauthenticated and it writes to Valkey: bound per client IP (Caddy's X-Forwarded-For, trusted via uvicorn)
+    # unauthenticated and it writes to Valkey: bound per client IP (X-Client-IP behind the origin lock)
     if not ratelimit.take("ip", f"login:{_client_net(request)}", LOGIN_RATE, 600) \
             or not ratelimit.take("ip", "login:all", LOGIN_RATE_ALL, 600):
         raise UdcpError("RATE.LIMITED", "too many sign-in attempts")

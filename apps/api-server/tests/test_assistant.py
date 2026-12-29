@@ -685,8 +685,8 @@ def test_web_search_falls_back_to_the_public_catalog_and_wraps_results_as_data(w
     assert any(i["preset"] == "kamis" and i["needs_key"] and i["signup_url"] for i in items)
     # "연결" opens the form in place: a pair-key preset asks for both values, and the first sample becomes the import
     kamis = next(i for i in items if i["preset"] == "kamis")["connect"]
-    assert kamis["auth_type"] == "basic" and kamis["user_label"] and kamis["key_label"] and kamis["sample"]["path"].startswith("/")
-    assert card["input"]["items"][0]["connect"]["preset"] == "data_go_kr" and card["input"]["items"][0]["connect"]["sample"] is None
+    assert kamis["auth_type"] == "basic" and kamis["user_label"] and kamis["key_label"] and kamis["form"]["fields"][0]["value"].startswith("/")
+    assert card["input"]["items"][0]["connect"]["preset"] == "data_go_kr" and all(not f["value"] for f in card["input"]["items"][0]["connect"]["form"]["fields"])
 
 
 def test_sources_outside_the_directory_get_a_custom_rest_draft_and_research_a_form():
@@ -714,7 +714,12 @@ def test_sources_outside_the_directory_get_a_custom_rest_draft_and_research_a_fo
         mp.undo()
     [p] = proposals
     assert not is_error and p["type"] == "connection" and p["input"]["draft"]["auth_type"] == "bearer"
-    assert p["input"]["sample"] == {"title": "list", "path": "/items", "records_path": "data", "page_param": ""}
+    assert p["input"]["form"]["path"] == "/items" and p["input"]["form"]["fields"][-1] | {"help": ""} == connectform_records("data")
+
+
+def connectform_records(v):
+    from udcp import connectform
+    return connectform.records(v) | {"help": ""}
 
 
 def test_router_search_keeps_sources_several_models_name_and_that_really_open(monkeypatch):

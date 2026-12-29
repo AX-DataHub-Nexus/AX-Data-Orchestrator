@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Invitation, type Member, type Role } from '../lib/api'
-import { Dialog, dialogFooter } from '../lib/dialog'
-import { Avatar, btn, Card, Chip, ErrorBox, input, PageTitle, ROLE_KO, Skeleton } from '../lib/ui'
+import { Dialog, dialogFooter, useConfirm } from '../lib/dialog'
+import { Avatar, btn, Card, Chip, ErrorBox, Field, input, PageTitle, ROLE_KO, Skeleton } from '../lib/ui'
 import { Select } from '../lib/select'
 
 const ASSIGNABLE: Record<Role, Role[]> = {
@@ -17,7 +17,16 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
   const [sent, setSent] = useState<string | null>(null)
   const [removing, setRemoving] = useState<Member | null>(null)
   const [busy, setBusy] = useState(false)
+  const [emailErr, setEmailErr] = useState<string | undefined>()
+  const [removeErr, setRemoveErr] = useState<unknown>(null)
+  const [ask, confirmEl] = useConfirm()
   const manager = role === 'owner' || role === 'admin'
+  const checkEmail = (v: string) => (!v.trim() ? '초대할 사람의 이메일을 적어 주세요.' : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) ? '이메일 형식이 맞지 않아요. 예: name@company.com' : undefined)
+  const invite = (to: string, r: Role) => run(async () => {
+    await api('/invitations', { tenant, method: 'POST', body: JSON.stringify({ email: to, role: r }) })
+    setSent(to)
+    setEmail((e) => (e.trim() === to ? '' : e))  // only after it was sent: a failure keeps what was typed
+  })
 
   const load = useCallback(async () => {
     setError(null)
@@ -47,27 +56,28 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
 
   return (
     <>
+      {confirmEl}
       <PageTitle title="멤버" sub="함께 쓸 팀원을 초대하고 역할을 정해요." />
       <ErrorBox error={error} onRetry={members ? undefined : () => void load()} />
 
       {manager && (
         <Card title="팀원 초대하기">
-          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => {
+          <form noValidate className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(e) => {
             e.preventDefault()
-            void run(async () => {
-              await api('/invitations', { tenant, method: 'POST', body: JSON.stringify({ email, role: inviteRole }) })
-              setSent(email)
-              setEmail('')
-            })
+            const bad = checkEmail(email)
+            setEmailErr(bad)
+            if (bad) return
+            void invite(email.trim(), inviteRole)
           }}>
-            <label className="sr-only" htmlFor="invite-email">초대할 이메일</label>
-            <input id="invite-email" type="email" required placeholder="초대할 사람의 이메일" className={`${input} flex-1`}
-              value={email} onChange={(e) => { setEmail(e.target.value); setSent(null) }} />
+            <div className="min-w-0 flex-1"><Field label="초대할 이메일" error={emailErr}>
+              <input type="email" autoComplete="email" placeholder="name@company.com" className={input}
+                value={email} onBlur={() => email && setEmailErr(checkEmail(email))} onChange={(e) => { setEmail(e.target.value); setSent(null); if (emailErr) setEmailErr(checkEmail(e.target.value)) }} />
+            </Field></div>
             <Select label="역할" size="lg" className="w-full sm:w-36" value={inviteRole} onChange={(v) => setInviteRole(v as Role)}
               options={ASSIGNABLE[role].filter((r) => r !== 'owner').map((r) => ({ value: r, label: ROLE_KO[r] }))} />
             <button className={btn('primary', 'lg')} disabled={busy} aria-busy={busy}>초대하기</button>
           </form>
-          {sent && <p role="status" className="mt-3 text-[14px] font-medium text-ok">{sent}님에게 초대 메일을 보냈어요.</p>}
+          <div role="status">{sent && <p className="mt-3 text-[14px] font-medium text-ok">{sent}님에게 초대 메일을 보냈어요.</p>}</div>
           {invites.length > 0 && (
             <ul className="mt-6 divide-y divide-grey-100 border-t border-grey-200 pt-1">
               {invites.map((i) => (
@@ -75,13 +85,18 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
                   <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{i.email}</span>
                   <Chip>{ROLE_KO[i.role]}</Chip>
                   <span className="hidden text-[13px] tabular-nums text-sub sm:inline">{new Date(i.expires_at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}까지</span>
-                  <button className={btn('grey', 'sm')} onClick={() => run(() => api(`/invitations/${i.id}`, { tenant, method: 'DELETE' }))}>취소</button>
+                  <button className={btn('grey', 'sm')} disabled={busy} aria-label={`초대 다시 보내기: ${i.email}`} onClick={() => void invite(i.email, i.role)}>다시 보내기</button>
+                  <button className={btn('grey', 'sm')} disabled={busy} aria-label={`초대 취소: ${i.email}`} onClick={async () => {
+                    if (await ask({ title: `${i.email}님 초대를 취소할까요?`, body: '보낸 초대 링크는 바로 쓸 수 없게 돼요.', ok: '초대 취소', tone: 'danger' }))
+                      void run(() => api(`/invitations/${i.id}`, { tenant, method: 'DELETE' }))
+                  }}>초대 취소</button>
                 </li>
               ))}
             </ul>
           )}
         </Card>
       )}
+      {!manager && <p className="rounded-[var(--radius-card)] border border-grey-200 bg-white px-5 py-4 text-[14px] text-sub">팀원 초대는 소유자나 관리자가 할 수 있어요. 필요하면 워크스페이스 소유자에게 요청해 주세요.</p>}
 
       <Card title={members ? `멤버 ${members.length}명` : '멤버'}>
         {!members && !error && <Skeleton className="h-16" count={3} />}
@@ -99,13 +114,14 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
                 </span>
                 {editable ? (
                   <Select label={`${m.email} 역할`} size="sm" className="w-28" value={m.role}
-                    onChange={(v) => {
-                      if (v === 'owner' && !window.confirm('소유자 권한을 주면 이 사람도 워크스페이스를 삭제할 수 있어요. 계속할까요?')) return
+                    onChange={async (v) => {
+                      // the select keeps showing the current role until this is confirmed
+                      if (v === 'owner' && !(await ask({ title: `${m.email}님을 소유자로 바꿀까요?`, body: '소유자는 워크스페이스를 삭제할 수도 있어요.', ok: '소유자로 바꾸기', tone: 'danger' }))) return
                       void run(() => api(`/members/${m.user_sub}`, { tenant, method: 'PATCH', body: JSON.stringify({ role: v }) }), m.user_sub === me)
                     }}
                     options={ASSIGNABLE[role].map((r) => ({ value: r, label: ROLE_KO[r] }))} />
                 ) : <Chip>{ROLE_KO[m.role]}</Chip>}
-                {(self || editable) && <button className={btn('grey', 'sm')} onClick={() => setRemoving(m)}>{self ? '나가기' : '내보내기'}</button>}
+                {(self || editable) && <button className={btn('grey', 'sm')} aria-label={self ? undefined : `내보내기: ${m.email ?? m.user_sub}`} onClick={() => { setRemoveErr(null); setRemoving(m) }}>{self ? '나가기' : '내보내기'}</button>}
               </li>
             )
           })}
@@ -114,14 +130,22 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
 
       <Dialog open={!!removing} onClose={() => setRemoving(null)}
         title={removing?.user_sub === me ? '이 워크스페이스에서 나갈까요?' : `${removing?.email}님을 내보낼까요?`}>
-        <p className="text-[16px] leading-relaxed text-body">다시 들어오려면 초대를 받아야 해요.</p>
+        <div className="grid gap-3">
+          <p className="text-[16px] leading-relaxed text-body">다시 들어오려면 초대를 받아야 해요.</p>
+          <ErrorBox error={removeErr} />
+        </div>
         <div className={dialogFooter}>
           <button className={btn('grey', 'lg')} onClick={() => setRemoving(null)}>취소</button>
-          <button className={btn('primary', 'lg')} onClick={() => {
+          <button className={btn('danger', 'lg')} disabled={busy} onClick={async () => {
             const m = removing!
-            setRemoving(null)
-            void run(() => api(`/members/${m.user_sub}`, { tenant, method: 'DELETE' }), m.user_sub === me)
-          }}>{removing?.user_sub === me ? '나가기' : '내보내기'}</button>
+            setBusy(true); setRemoveErr(null)
+            try {
+              await api(`/members/${m.user_sub}`, { tenant, method: 'DELETE' })
+              setRemoving(null)
+              await load()
+              if (m.user_sub === me) onChanged()
+            } catch (err) { setRemoveErr(err) } finally { setBusy(false) }  // a failure stays in the dialog
+          }}>{busy ? (removing?.user_sub === me ? '나가는 중…' : '내보내는 중…') : removing?.user_sub === me ? '나가기' : '내보내기'}</button>
         </div>
       </Dialog>
       {role === 'owner' && <DeleteWorkspace tenant={tenant} slug={slug} onDone={onChanged} />}

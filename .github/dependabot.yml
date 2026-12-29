@@ -69,7 +69,6 @@ updates:
 - package-ecosystem: docker
   directories:
   - /apps/api-server
-  - /infrastructure/docker
   schedule:
     interval: daily
     time: "06:00"

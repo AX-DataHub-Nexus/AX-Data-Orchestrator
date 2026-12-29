@@ -1,10 +1,9 @@
-import { day } from '../lib/labels'
+import { AI_BRAND, day } from '../lib/labels'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type AiModels, type Billing as B, type Role, type TopupStart } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Tabs } from '../lib/tabs'
 import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
-import { ApiTokens } from '../components/ApiTokens'
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
 
@@ -13,7 +12,10 @@ const num = (n: number) => n.toLocaleString('ko-KR')
 const REASON: Record<string, string> = { topup: '충전', ai_message: 'AI 사용', grant: '지급', refund: '환불' }
 const reason = (l: { reason: string; delta: number }) => l.reason === 'grant' && l.delta < 0 ? '조정' : REASON[l.reason] ?? l.reason // an operator's negative grant is an adjustment
 
-const TABS = [['credits', '크레딧'], ['prices', 'AI 가격'], ['topups', '충전 내역'], ['ledger', '사용 내역'], ['tokens', 'API 토큰']] as const
+const TABS = [['credits', '사용량'], ['prices', 'AI 가격'], ['topups', '충전 내역'], ['ledger', '사용 내역']] as const
+const TITLE = '사용량 · 결제'
+// a usage row's ref is a model id (provider:model): shown as the provider's name, never the internal id
+const refLabel = (ref: string) => AI_BRAND[ref.split(':')[0]] ?? 'AI'
 
 // Toss Payments one-time payment (SDK v2). The page leaves for Toss and comes back with paymentKey.
 type TossWindow = { TossPayments?: (key: string) => { payment: (o: { customerKey: string }) => {
@@ -43,7 +45,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
   const [notice, setNotice] = useState('')
   const [defModel, setDefModel] = useState<string | null>(null)
   useEffect(() => { api<AiModels>('/assistant/models', { tenant }).then((m) => setDefModel(m.default), () => setDefModel(null)) }, [tenant])
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>(() => (new URLSearchParams(window.location.search).get('tab') === 'tokens' ? 'tokens' : 'credits'))
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>('credits')
   const manager = role === 'owner' || role === 'admin'
   const handled = useRef(false)
   const load = useCallback(() => api<B>('/billing', { tenant }).then(setB, setError), [tenant])
@@ -83,40 +85,39 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
     } finally { setBusy(false) }
   }
 
-  if (!b) return <><PageTitle title="설정" /><ErrorBox error={error} onRetry={() => { setError(null); void load() }} />{!error && <Skeleton className="h-80" count={1} />}</>
+  if (!b) return <><PageTitle title={TITLE} /><ErrorBox error={error} onRetry={() => { setError(null); void load() }} />{!error && <Skeleton className="h-80" count={1} />}</>
   const freeLeft = Math.max(0, b.free.quota - b.free.used)
-  const unitPrice = b.prices.find((p) => p.model === defModel)?.credits ?? null  // after the month's tokens: the default model's price per use
+  const unitPrice = b.prices.find((p) => p.model === defModel)?.credits ?? null  // after the month's AI uses: the default model's price per use
   const paid = b.billing_enabled === true
   const pct = b.free.quota ? Math.min(100, Math.round((b.free.used / b.free.quota) * 100)) : 0
   return (
     <>
-      <PageTitle title="설정" sub="AI를 쓸 때만 크레딧이 빠져요. 1 크레딧은 1원이고, 구독료는 없어요." />
+      <PageTitle title={TITLE} sub={paid ? 'AI를 쓸 때만 크레딧이 빠져요. 1 크레딧은 1원이고, 구독료는 없어요.' : '베타 기간 동안 무료예요. AI는 매달 정해진 사용 횟수 안에서 써요.'} />
       <ErrorBox error={error} />
-      <Tabs label="설정" tabs={TABS.filter(([k]) => manager || k !== 'tokens')} value={tab} onChange={setTab}>
-      {notice && <p role="status" className="rise rounded-xl border border-primary/15 bg-primary-weak px-4 py-3 text-[14px] text-primary-text">{notice}</p>}
+      <Tabs label={TITLE} tabs={TABS.filter(([k]) => paid || k !== 'topups')} value={tab} onChange={setTab}>
+      <div role="status">{notice && <p className="rise rounded-xl border border-primary/15 bg-primary-weak px-4 py-3 text-[14px] text-primary-text">{notice}</p>}</div>
       {paid && b.checkout.provider === 'mock' && (
         <p className="rounded-xl border border-warn/20 bg-warn-weak px-4 py-3 text-[14px] text-warn">개발 환경이라 결제사 키가 없어요. 충전은 실제 돈이 오가지 않는 모의 결제로 처리돼요.</p>
       )}
 
       {tab === 'credits' && <>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card title="남은 크레딧">
-          <p className="text-[32px] font-bold tracking-tight tabular-nums">{num(b.credits)}<span className="ml-1 text-[15px] font-medium text-sub">크레딧</span></p>
-          <p className="mt-1 text-[13px] text-sub">워크스페이스 AI 키를 등록하면 그 키로 쓰는 AI는 크레딧이 빠지지 않아요.</p>
-        </Card>
-        <Card title="이번 달 Nexus 에이전트 토큰">
+      <div className={`grid gap-4 ${paid ? 'md:grid-cols-2' : ''}`}>
+        <Card title="이번 달 AI 사용 횟수">
           <div className="grid gap-2">
-            <p className="text-[15px] tabular-nums"><b className="text-[20px]">{num(freeLeft)}</b>개 남음 <span className="text-sub">/ {num(b.free.quota)}개</span></p>
-            <div className="h-2 overflow-hidden rounded-full bg-grey-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="무료 사용량">
+            <p className="text-[15px] tabular-nums"><b className="text-[20px]">{num(b.free.used)}</b>회 사용 <span className="text-sub">/ {num(b.free.quota)}회 · {num(freeLeft)}회 남음</span></p>
+            <div className="h-2 overflow-hidden rounded-full bg-grey-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="이번 달 AI 사용 횟수">
               <div className={`h-full rounded-full transition-[width] duration-500 ${pct >= 90 ? 'bg-warn' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
             </div>
-            <p className="text-[13px] text-sub">에이전트에 한 번 물을 때마다 토큰 1개가 쓰여요. 매달 1일에 다시 채워져요.</p>
+            <p className="text-[13px] text-sub">에이전트에 한 번 묻거나 가공의 AI 단계를 한 번 실행하면 1회가 쓰여요. 매달 1일에 다시 채워지고, 내 AI 키로 쓰면 빠지지 않아요.</p>
           </div>
         </Card>
+        {paid && <Card title="남은 크레딧">
+          <p className="text-[32px] font-bold tracking-tight tabular-nums">{num(b.credits)}<span className="ml-1 text-[15px] font-medium text-sub">크레딧</span></p>
+          <p className="mt-1 text-[13px] text-sub">워크스페이스 AI 키를 등록하면 그 키로 쓰는 AI는 크레딧이 빠지지 않아요.</p>
+        </Card>}
       </div>
 
-      <Card title={paid ? '충전하기' : '유료 충전'}>
-        {!paid ? <p className="text-[14px] text-sub">무료 베타 기간에는 유료 충전을 받지 않아요. 매달 무료 사용량은 그대로 쓸 수 있어요.</p> : <>
+      {paid && <Card title="충전하기">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {b.packs.map((p) => (
             <div key={p.amount} className="grid content-start gap-2 rounded-xl border border-grey-200 p-4 transition-colors hover:border-grey-300">
@@ -127,25 +128,25 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
           ))}
         </div>
         {!manager && <p className="mt-3 text-[13px] text-sub">충전은 워크스페이스 소유자와 관리자만 할 수 있어요.</p>}
-        </>}
-      </Card>
+      </Card>}
       </>}
 
-      {tab === 'prices' && <Card title="Nexus 에이전트 사용 요금">
-        {/* priced by what people do, not by the model behind it: one ask or one AI step = one Nexus agent token */}
+      {tab === 'prices' && <Card title="AI 사용 요금">
+        {/* priced by what people do, not by the model behind it: one ask or one AI step = one AI use */}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-left text-[14px]">
-            <thead className="text-[12px] text-sub"><tr><th className="py-2 font-semibold">쓰는 곳</th><th className="font-semibold">1회 기준</th><th className="text-right font-semibold">이번 달 토큰 안에서</th><th className="text-right font-semibold">토큰을 다 쓴 뒤</th></tr></thead>
+            <caption className="sr-only">AI 사용 요금</caption>
+            <thead className="text-[12px] text-sub"><tr><th scope="col" className="py-2 font-semibold">쓰는 곳</th><th scope="col" className="font-semibold">1회 기준</th><th scope="col" className="text-right font-semibold">이번 달 횟수 안에서</th><th scope="col" className="text-right font-semibold">횟수를 다 쓴 뒤</th></tr></thead>
             <tbody className="divide-y divide-grey-100">
               {[['에이전트 대화', '질문 한 번(답과 출처 조사 포함)'], ['데이터 가공 AI 단계', 'AI 단계 실행 한 번'], ['내 AI 키로 쓸 때', '에이전트 대화·가공 모두']].map(([where, unit], i) => (
-                <tr key={where}><td className="py-2.5 font-semibold">{where}</td><td className="text-sub">{unit}</td>
-                  <td className="text-right tabular-nums">{i === 2 ? '차감 없음' : '토큰 1개'}</td>
-                  <td className="text-right tabular-nums">{i === 2 ? '차감 없음' : unitPrice != null ? `${num(unitPrice)} 크레딧` : '-'}</td></tr>
+                <tr key={where}><th scope="row" className="py-2.5 font-semibold">{where}</th><td className="text-sub">{unit}</td>
+                  <td className="text-right tabular-nums">{i === 2 ? '차감 없음' : '1회'}</td>
+                  <td className="text-right tabular-nums">{i === 2 ? '차감 없음' : !paid ? '베타 기간엔 다음 달까지 대기' : unitPrice != null ? `${num(unitPrice)} 크레딧` : '-'}</td></tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-[13px] text-sub">이번 달 토큰은 {num(b.free.quota)}개이고 매달 1일에 다시 채워져요. 내 AI 키를 연결하면 그 AI로 대화하고 토큰과 크레딧이 빠지지 않아요(요금은 그 AI 회사에서 청구돼요).</p>
+        <p className="mt-3 text-[13px] text-sub">AI 사용 횟수는 매달 {num(b.free.quota)}회이고 매달 1일에 다시 채워져요. 내 AI 키를 연결하면 그 AI로 쓰고 횟수와 크레딧이 빠지지 않아요(요금은 그 AI 회사에서 청구돼요).</p>
       </Card>}
 
       {tab === 'topups' && (b.topups.length === 0
@@ -167,19 +168,18 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       </Card>)}
 
       {tab === 'ledger' && (b.ledger.length === 0
-        ? <Empty icon="layers" title="아직 사용 내역이 없어요" body="AI에 물어보거나 데이터 가공에서 AI 단계를 실행하면 빠진 크레딧이 여기에 남아요." />
+        ? <Empty icon="layers" title="아직 사용 내역이 없어요" body="크레딧이 빠지거나 지급되면 여기에 남아요. 베타 기간의 AI 사용 횟수는 '사용량' 탭에서 봐요." />
         : <Card title="최근 사용 내역">
           <ul className="divide-y divide-grey-100">
             {b.ledger.map((l, i) => (
-              <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[15px]">
-                <span className="min-w-0 tabular-nums">{day(l.created_at)}<span className="ml-2 text-[13px] text-sub">{reason(l)}{l.ref && l.reason === 'ai_message' ? ` · ${l.ref}` : ''}</span></span>
+              <li key={i} className="grid grid-cols-[1fr_7rem] items-center gap-2 py-2.5 text-[15px]">
+                <span className="min-w-0 tabular-nums">{day(l.created_at)}<span className="ml-2 text-[13px] text-sub">{reason(l)}{l.ref && l.reason === 'ai_message' ? ` · ${refLabel(l.ref)}` : ''}</span></span>
                 <b className={`text-right tabular-nums ${l.delta > 0 ? 'text-primary-text' : ''}`}>{l.delta > 0 ? '+' : ''}{num(l.delta)}</b>
               </li>
             ))}
           </ul>
       </Card>)}
 
-      {tab === 'tokens' && manager && <ApiTokens tenant={tenant} />}
       </Tabs>
 
       <Dialog open={!!mock} onClose={() => setMock(null)} title="모의 충전">

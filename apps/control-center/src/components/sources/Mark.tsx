@@ -1,5 +1,6 @@
 import { BRANDS, LOGOS } from '../../lib/brands'
-import { BrandMark, Icon } from '../../lib/icons'
+import { BrandMark } from '../../lib/brandmark'
+import { Icon } from '../../lib/icons'
 import { Avatar } from '../../lib/ui'
 
 // The service's real logo where we have one (lib/brands.ts), otherwise the plain initial.

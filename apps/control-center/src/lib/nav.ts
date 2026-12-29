@@ -16,7 +16,11 @@ export function navigate(to: string, replace = false) {
   const moved = to.split('?')[0] !== window.location.pathname
   window.history[replace ? 'replaceState' : 'pushState'](null, '', to)
   window.dispatchEvent(new PopStateEvent('popstate'))
-  if (moved && !replace) window.scrollTo({ top: 0 })
+  if (moved && !replace) {
+    window.scrollTo({ top: 0 })
+    // a new page: focus its <main>, so keyboard and screen-reader users start at the content, not on a vanished link
+    requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }))
+  }
 }
 
 export function usePath() {

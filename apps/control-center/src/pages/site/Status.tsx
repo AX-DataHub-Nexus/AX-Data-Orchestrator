@@ -20,7 +20,7 @@ export function Status(p: SiteProps) {
     const load = () => fetch('/api/v1/status').then((r) => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
       .then((b: Status) => { if (live) { setS(b); setDown(false) } }, () => { if (live) setDown(true) })
     void load()
-    const t = setInterval(load, 30_000)
+    const t = setInterval(load, 120_000)  // ADR-0016 §3: lets Neon scale to zero while the page stays open
     return () => { live = false; clearInterval(t) }
   }, [])
   const ok = !down && s?.status === 'UP'
@@ -45,7 +45,7 @@ export function Status(p: SiteProps) {
             )
           })}
         </ul>
-        {s && !down && <p className="mt-4 text-[13px] text-sub">{new Date(s.at).toLocaleString('ko-KR')} 기준 · 30초마다 새로 고쳐요</p>}
+        {s && !down && <p className="mt-4 text-[13px] text-sub">{new Date(s.at).toLocaleString('ko-KR')} 기준 · 2분마다 새로 고쳐요</p>}
       </section>
     </SiteShell>
   )

@@ -10,7 +10,7 @@
 | 기존 하네스 (CLAUDE.md, AGENTS.md, .claude/) | **없음** (프로젝트 수준) | 전역 `~/.claude`에는 ecc·ponytail·graphify 등 플러그인 존재 → 백업·이전 대상 아님 |
 | 기존 Agent A1–A17 | **정의 문서 없음** | 지시서(Integration Hub)가 A18/A19를 "추가"라고 했으나 A1–A17 원문 미제공 |
 | Git 저장소 | 없음 | `git init` 필요 (사용자 승인 후) |
-| 이번 세션 산출물 | `prototypes/integration-hub-fastapi/` | Integration Hub·Secrets Vault 프로토타입 코드(FastAPI). **미실행·미테스트**. 스택 결정 전 참조용으로 격리 |
+| 이번 세션 산출물 | `prototypes/integration-hub-fastapi/` (2026-12-29 삭제) | Integration Hub·Secrets Vault 프로토타입 코드(FastAPI). **미실행·미테스트**. 참조용이었고 지금은 git 이력에만 남는다 |
 | 개발 환경 | Docker 29.10 / Compose v5.8, Python 3.12, Node 26, uv, psql | `docker ps`로 실행 가능 확인 |
 
 ### 프로토타입에서 재사용 가능한 설계 자산 (언어 무관)

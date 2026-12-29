@@ -5,6 +5,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import Status, StatusCode
 
 from udcp import tracing
+from udcp.traceexport import RedactingExporter
 
 KEY = "sk-ant-" + "a" * 24
 
@@ -12,7 +13,7 @@ KEY = "sk-ant-" + "a" * 24
 def _provider():
     mem = InMemorySpanExporter()
     p = TracerProvider()
-    p.add_span_processor(SimpleSpanProcessor(tracing.RedactingExporter(mem)))
+    p.add_span_processor(SimpleSpanProcessor(RedactingExporter(mem)))
     return p, mem
 
 
@@ -49,6 +50,13 @@ def test_setup_is_off_without_collector(monkeypatch):
     monkeypatch.setenv("UDCP_OTLP_URL", "")
     assert tracing.setup("udcp-test") is False
     assert tracing.current_trace_id() is None
+
+
+def test_setup_is_off_in_production_unless_opted_in(monkeypatch):
+    monkeypatch.setenv("UDCP_OTLP_URL", "http://127.0.0.1:9")  # set for metrics alone
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("UDCP_OTLP_TRACES", raising=False)
+    assert tracing.setup("udcp-test") is False
 
 
 def test_setup_installs_log_redaction_first(monkeypatch):

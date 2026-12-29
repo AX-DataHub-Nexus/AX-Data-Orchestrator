@@ -5,7 +5,7 @@
 
 ## 확인하는 방법
 - **서비스 연결(아래 1–3)**: 콘솔 → 데이터 소스 → 연결 추가 → 키 입력 → 테스트. 키는 Vault에 암호화되어 저장되고 화면·로그·채팅에 남지 않는다. `.env`에 넣지 않는다.
-- **플랫폼 설정(아래 4)**: `.env`에 직접 넣고 `make keycloak-sync` 등을 실행한다. 키 값은 채팅에 붙여 넣지 않는다.
+- **플랫폼 설정(아래 4)**: `.env`에 직접 넣고 API를 다시 띄운다. 키 값은 채팅에 붙여 넣지 않는다.
 - 결과가 CONNECTED가 아니면 결과 코드(AUTH_FAILED, PERMISSION_DENIED 등)를 알려 주면 원인을 같이 본다.
 
 가격·무료 한도는 서비스가 수시로 바꾼다. "무료"는 가입 시점에 조건을 다시 확인한다.
@@ -59,10 +59,10 @@
 ## 4. 플랫폼 설정 (`.env`, 운영 전 필수)
 | 항목 | 필요한 것 | 어디서 | 확인 방법 |
 |---|---|---|---|
-| Google 로그인 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션). 승인된 리디렉션 URI: `http://127.0.0.1:18080/realms/udcp/broker/google/endpoint` | `make keycloak-sync`가 SKIP 대신 OK를 출력하고, /login에서 Google로 로그인됨 |
+| Google 로그인 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션). 승인된 리디렉션 URI: `<CONSOLE_URL>/api/v1/auth/callback`(로컬: `http://127.0.0.1:5173/api/v1/auth/callback`) | /login에서 Google로 로그인됨 |
 | AI 모델(에이전트) | 하나 이상: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, 또는 `UDCP_AI_CUSTOM_URL`(OpenAI 호환, 예: 로컬 Ollama `http://127.0.0.1:11434/v1`) | 각 콘솔: platform.claude.com/settings/keys · platform.openai.com/api-keys · aistudio.google.com/apikey · console.x.ai | 에이전트 화면의 'AI 모델' 목록에 모델이 뜨고, 대화가 답함. Claude 키는 인증 200 확인, 대화는 크레딧 부족 400(2026-12-23) |
 | 운영 메일 발송 | SMTP 호스트·포트·계정 | 메일 발송 서비스 | 초대 메일 실제 수신 |
-| 운영 키 보관(KMS) | 클라우드 KMS 또는 OpenBao | 운영 환경 결정 후 | Transit 어댑터는 로컬 OpenBao(공식 이미지)에서 실제 검증함(`test_real_openbao_transit_wraps_and_binds_aad`). 운영 KMS는 환경 결정 후 같은 테스트로 확인 |
+| 운영 키 보관 | Render 비밀 파일 `udcp_kek`(ADR-0016 §6) | Render 대시보드 | 배포 후 연결 키 저장·테스트가 되고, `python -m udcp.rekey`가 "0 could not be opened" |
 
 ## 5. 계정 없이 남은 확인
 - 콘솔 연결 폼의 브라우저 E2E(저장 → 테스트 → 결과 표시). 로컬에서 진행할 수 있다.

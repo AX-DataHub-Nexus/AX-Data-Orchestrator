@@ -15,11 +15,19 @@ def reachable() -> bool:
 
 
 class User:
-    def __init__(self, verified: bool = True):
+    def __init__(self, verified: bool = True, consented: bool = True):
         self.email = f"t-{uuid.uuid4().hex[:10]}@example.com"
         self.id = f"google:zz-test-{uuid.uuid4().hex}"  # the account id the API stores (memberships.user_sub)
         self.verified = verified
         self._sid: str | None = None
+        if consented:  # most tests are about what comes after the consent screen (M1)
+            from sqlalchemy import text
+
+            from udcp.config import LEGAL_VERSION
+            from udcp.db import engine
+            with engine.begin() as c:
+                for doc in ("terms", "privacy", "age14"):
+                    c.execute(text("select platform.consent_add(:s, :d, :v)"), {"s": self.id, "d": doc, "v": LEGAL_VERSION})
 
     def token(self) -> str:
         """The session id of this user's one test session (sent as the session cookie)."""

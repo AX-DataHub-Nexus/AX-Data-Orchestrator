@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { cloneElement, useEffect, useId, useState, type ReactElement, type ReactNode } from 'react'
 import { ApiError } from './api'
 import { Icon, type IconName } from './icons'
 
@@ -72,25 +72,37 @@ const base = 'relative inline-flex select-none items-center justify-center gap-1
 const SIZES = { lg: 'h-14 rounded-2xl px-6 text-[17px]', md: 'h-12 rounded-[14px] px-5 text-base', sm: 'h-9 rounded-[10px] px-3.5 text-[14px] pointer-coarse:before:absolute pointer-coarse:before:-inset-y-1 pointer-coarse:before:inset-x-0' }
 const KINDS = {
   primary: 'bg-primary text-white hover:bg-primary-press',
-  weak: 'bg-primary-weak text-primary-text hover:bg-[#dcebfd]',
+  weak: 'bg-primary-weak text-primary-text hover:bg-primary-weak-hover',
   grey: 'bg-grey-100 text-grey-800 hover:bg-grey-200',
-  danger: 'bg-err-weak text-err hover:bg-[#ffe0e0]',
+  danger: 'bg-err-weak text-err hover:bg-err-weak-hover',
 }
 export const btn = (kind: keyof typeof KINDS = 'primary', size: keyof typeof SIZES = 'md') => `${base} ${SIZES[size]} ${KINDS[kind]}`
 
-export const input =
-  'h-14 w-full rounded-2xl border border-grey-200 bg-white px-4 text-[17px] text-ink placeholder:text-sub ' +
-  'transition-[border-color,box-shadow] hover:border-grey-300 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15'
+// Inputs pair with button heights: input 56px (lg), inputMd 48px (md), inputSm 36px (sm, toolbars and inline forms).
+const field = 'w-full border border-field bg-white text-ink placeholder:text-sub transition-[border-color,box-shadow] hover:border-body ' +
+  'focus:border-primary focus:outline-hidden focus:ring-4 focus:ring-primary/15 aria-invalid:border-err'
+export const input = `${field} h-14 rounded-2xl px-4 text-[17px]`
+export const inputMd = `${field} h-12 rounded-[14px] px-3.5 text-base`
+export const inputSm = `${field} h-9 rounded-[10px] px-3 text-[14px]`
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+// The label points at the control (not wrapping it), so its name stays short; hint and Korean error are linked as descriptions.
+// Forms using error should set noValidate so the browser's own bubbles (in the browser's language) never show.
+export function Field({ label, hint, error, children }:
+  { label: string; hint?: string; error?: string; children: ReactElement<Record<string, unknown>> }) {
+  const id = useId()
+  const describedBy = [hint && `${id}-hint`, error && `${id}-err`].filter(Boolean).join(' ') || undefined
   return (
-    <label className="grid gap-2">
-      <span className="text-[15px] font-semibold text-body">{label}</span>
-      {children}
-      {hint && <span className="text-[13px] leading-relaxed text-sub">{hint}</span>}
-    </label>
+    <div className="grid gap-2">
+      <label htmlFor={id} className="text-[15px] font-semibold text-body">{label}</label>
+      {cloneElement(children, { id, 'aria-describedby': describedBy, 'aria-invalid': error ? true : undefined })}
+      {hint && <span id={`${id}-hint`} className="text-[13px] leading-relaxed text-sub">{hint}</span>}
+      {error && <span id={`${id}-err`} className="text-[13px] text-err">{error}</span>}
+    </div>
   )
 }
+
+// Skip link to #main (the page's <main id="main" tabIndex={-1}>), visible only when focused.
+export const skip = 'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-[15px] focus:font-semibold focus:text-ink'
 
 export function PageTitle({ title, sub, action }: { title: string; sub?: ReactNode; action?: ReactNode }) {
   return (
@@ -127,8 +139,21 @@ export function EgressNote() {
   )
 }
 
-// Writes text to the clipboard and keeps saying so; give it a new key when the text changes.
+// Copies text; says so for 1.6s (and to screen readers), or says it failed.
 export function CopyButton({ text, size = 'md' }: { text: string; size?: keyof typeof SIZES }) {
-  const [copied, setCopied] = useState(false)
-  return <button type="button" className={btn('grey', size)} onClick={() => { void navigator.clipboard.writeText(text); setCopied(true) }}>{copied ? '복사됨' : '복사'}</button>
+  const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle')
+  useEffect(() => {
+    if (state === 'idle') return
+    const t = setTimeout(() => setState('idle'), 1600)
+    return () => clearTimeout(t)
+  }, [state])
+  const msg = state === 'ok' ? '복사했어요' : state === 'fail' ? '복사하지 못했어요' : ''
+  return (
+    <>
+      <button type="button" className={btn('grey', size)} onClick={() => navigator.clipboard.writeText(text).then(() => setState('ok'), () => setState('fail'))}>
+        {state === 'ok' ? '복사됨' : state === 'fail' ? '복사 실패' : '복사'}
+      </button>
+      <span role="status" className="sr-only">{msg}</span>
+    </>
+  )
 }

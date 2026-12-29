@@ -42,7 +42,7 @@ This page indexes the docs folder. The detailed design documents stay in their o
 | [ADR-0012](adr/ADR-0012-free-tier-operations.md) | Free-tier operations: network, deploy, backup, alerts, KMS |
 | [ADR-0013](adr/ADR-0013-internal-model-growth.md) | Internal model growth (withdrawn, kept for the record) |
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | Credit top-ups instead of subscriptions |
-| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | Free split hosting on GCP e2-micro (proposed, inactive) |
+| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | Free split hosting on GCP e2-micro (superseded by ADR-0016; files deleted) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | No-card hosting: Cloudflare Pages, Render, Neon, R2 (in progress) |
 
 ## database/
@@ -53,7 +53,7 @@ This page indexes the docs folder. The detailed design documents stay in their o
 
 | Document | About |
 |---|---|
-| [deploy.md](operations/deploy.md) | Production deployment on GCP e2-micro + R2 (ADR-0015, untested) |
+| [deploy.md](operations/deploy.md) | Production deployment on Cloudflare Pages + Render + Neon + R2 (ADR-0016) |
 | [infrastructure.md](operations/infrastructure.md) | Docker Compose infrastructure layout |
 | [retry-recovery.md](operations/retry-recovery.md) | Retry and failure recovery policy |
 | [live-verification.md](operations/live-verification.md) | Checks that need real accounts or keys |

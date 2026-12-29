@@ -58,3 +58,11 @@ export const JOB: Record<string, [string, Tone]> = {
 }
 
 export const unusable = (c: Connection) => c.state === 'NOT_CONFIGURED' || c.state === 'DISABLED'
+
+// A cell as a number: numbers, and numeric strings with thousands separators ("1,234"); anything else is null.
+export const toNum = (v: unknown) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v !== 'string' || !/^\s*-?[\d,]*\.?\d+\s*$/.test(v)) return null
+  const n = Number(v.replace(/,/g, ''))
+  return Number.isFinite(n) ? n : null
+}

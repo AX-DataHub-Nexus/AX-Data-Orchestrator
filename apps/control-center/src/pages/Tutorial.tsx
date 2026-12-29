@@ -5,13 +5,11 @@ import { navigate } from '../lib/nav'
 import { btn } from '../lib/ui'
 import type { Section } from './Console'
 
-// First-run guide: one step per menu category, built from the same menu as the sidebar. Seen once per browser.
-export const TUTORIAL_KEY = 'udcp.tutorial.v2'
+// Guide: one step per menu category, built from the same menu as the sidebar. Opened from the home page on request.
 
 export function Tutorial({ open, sections, onClose }: { open: boolean; sections: Section[]; onClose: () => void }) {
   const [i, setI] = useState(0)
   const close = () => {
-    localStorage.setItem(TUTORIAL_KEY, 'done')  // a UI preference, not a secret
     setI(0)
     onClose()
   }
@@ -19,10 +17,10 @@ export function Tutorial({ open, sections, onClose }: { open: boolean; sections:
   if (!s) return null
   return (
     <Dialog open={open} onClose={close} title="Nexus는 이렇게 나뉘어 있어요">
-      <ol className="mb-5 flex gap-1.5" aria-label={`${sections.length}단계 중 ${i + 1}단계`}>
+      <ol className="mb-5 flex gap-1.5" aria-hidden="true">
         {sections.map((x, n) => <li key={x.title} className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${n <= i ? 'bg-primary' : 'bg-grey-100'}`} />)}
       </ol>
-      <div key={s.title} className="rise grid gap-2" aria-live="polite">
+      <div aria-live="polite"><div key={s.title} className="rise grid gap-2">
         <p className="text-[14px] font-semibold text-primary-text">{i + 1} / {sections.length}</p>
         <h3 className="text-[22px] font-bold">{s.title}</h3>
         <p className="text-[16px] leading-relaxed text-body">{s.purpose}</p>
@@ -41,11 +39,11 @@ export function Tutorial({ open, sections, onClose }: { open: boolean; sections:
             </li>
           ))}
         </ul>
-      </div>
+      </div></div>
       <div className={`${dialogFooter} flex! items-center`}>
         <button className={btn('grey', 'md')} onClick={close}>건너뛰기</button>
         <span className="flex-1" />
-        {i > 0 && <button className={btn('grey', 'md')} onClick={() => setI(i - 1)}>이전</button>}
+        <button className={btn('grey', 'md')} disabled={i === 0} onClick={() => setI(i - 1)}>이전</button>
         {i < sections.length - 1
           ? <button className={btn()} onClick={() => setI(i + 1)}>다음</button>
           : <button className={btn()} onClick={close}>시작하기</button>}

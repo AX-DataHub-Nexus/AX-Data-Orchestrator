@@ -18,7 +18,7 @@ Nexus (codename UDCP) is an AI-assisted data platform. You connect data sources 
 | Object storage | S3-compatible: SeaweedFS locally, Cloudflare R2 in production |
 | Auth | Google OIDC handled by the API (BFF), sealed session cookies; a local dev login exists in development only |
 | AI | Gemini; optional self-hosted freellmapi router; BYOK workspace keys (Anthropic, OpenAI, Gemini, ...) |
-| Secrets | Envelope encryption (tenant DEK, KEK from a keyring or OpenBao/Vault Transit) |
+| Secrets | Envelope encryption (tenant DEK, KEK from an env keyring in development, a secret file in production) |
 | Observability | OpenTelemetry, Prometheus, Loki, Tempo, Grafana (local); Grafana Cloud via OTLP (production) |
 | CI | GitHub Actions, Dependabot |
 
@@ -54,15 +54,10 @@ Sources are ingested by the worker into immutable RAW objects in S3, then into v
 │   ├── state-machine/       # state machine definitions (definitions.json)
 │   └── types/               # OpenAPI document and generated TypeScript types (make types)
 ├── infrastructure/
-│   ├── docker/              # compose files (local, staging, prod) and Dockerfiles
-│   ├── postgres/            # init scripts (DB roles), WAL-G
-│   ├── monitoring/          # OTel, Prometheus, Tempo, Grafana config
-│   ├── gcp/                 # GCP VM bootstrap, secrets units, billing kill switch (ADR-0015, inactive)
-│   ├── caddy/               # reverse proxy config
-│   ├── keycloak/            # legacy Keycloak realm (not on the login path)
-│   └── openbao/             # OpenBao config (KMS for the KEK)
+│   ├── docker/              # local compose file (the API image is apps/api-server/Dockerfile)
+│   ├── postgres/            # init scripts (DB roles)
+│   └── monitoring/          # OTel, Prometheus, Tempo, Grafana config
 ├── scripts/                 # env bootstrap, verify, backup, AI eval, test cleanup
-├── prototypes/              # reference only, not production code
 ├── docs/                    # design docs, ADRs, operations, security (see docs/README.md)
 ├── AGENTS.md                # rules for coding agents and contributors
 └── Makefile                 # all dev commands (`##` comments describe each)
@@ -74,7 +69,7 @@ Prerequisites: Docker (with Compose), Python 3.12+ and [uv](https://docs.astral.
 
 ```sh
 make env        # generate the local .env and S3 credentials (once; never commit .env or .local/)
-make up         # core services: postgres, valkey, s3 (plus mailpit and keycloak); make up-obs adds observability
+make up         # core services: postgres, valkey, s3 (plus mailpit); make up-obs adds observability
 make migrate    # apply DB migrations
 make verify     # real connectivity and privilege checks; all must PASS
 ```
@@ -120,7 +115,7 @@ All settings are environment variables. [.env.example](.env.example) lists every
 
 ## Deployment
 
-Production is moving to a no-card free setup: Cloudflare Pages (console), Render (API), Neon (Postgres) and Cloudflare R2 (storage). The decision record is [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md) (in progress). The earlier single GCP e2-micro VM option ([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md), [docs/operations/deploy.md](docs/operations/deploy.md)) is kept but inactive. Production must stay within free plans ([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md)). Deployments need explicit approval.
+Production is moving to a no-card free setup: Cloudflare Pages (console), Render (API), Neon (Postgres) and Cloudflare R2 (storage). The decision record is [docs/adr/ADR-0016-no-card-hosting.md](docs/adr/ADR-0016-no-card-hosting.md) (in progress). Steps are in [docs/operations/deploy.md](docs/operations/deploy.md); the earlier GCP option ([ADR-0015](docs/adr/ADR-0015-free-split-hosting.md)) was dropped and its files deleted. Production must stay within free plans ([ADR-0012](docs/adr/ADR-0012-free-tier-operations.md)). Deployments need explicit approval.
 
 ## Security
 

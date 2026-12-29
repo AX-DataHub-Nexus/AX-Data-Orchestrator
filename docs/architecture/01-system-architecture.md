@@ -53,7 +53,7 @@ flowchart TB
 
   EXT[(외부 소스<br/>DB · API · SaaS · 파일 · MCP)]
   LLM[(Claude API / 기타 LLM)]
-  IDP[(Keycloak OIDC + MFA)]
+  IDP[(Google OIDC)]
 
   CC -- HTTPS JSON / SSE --> GW
   GW --> IO & PO & AO & CAT & AUD

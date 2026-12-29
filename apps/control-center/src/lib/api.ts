@@ -34,7 +34,7 @@ export type Preset = {
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
   signup_url?: string | null; approval?: string | null; description?: string | null
 }
-export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[] }
+export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[]; next_before_seq?: number | null }
 
 export async function api<T>(path: string, init: RequestInit & { tenant?: string; poll?: boolean } = {}): Promise<T> {
   const headers = new Headers(init.headers)

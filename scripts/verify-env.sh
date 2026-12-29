@@ -49,6 +49,4 @@ if $C ps --services --status running | grep -q grafana; then
   check "loki: probe log arrived via otel" "curl -fsS -G http://127.0.0.1:$LOKI_PORT/loki/api/v1/query_range --data-urlencode 'query={service_name=\"udcp-verify\"}' --data-urlencode 'since=10m' | grep -q 'verify-env probe'"
 fi
 
-# C1: on a GCE VM a container must not reach the metadata server; elsewhere the script prints SKIPPED
-infrastructure/gcp/vm/check-metadata.sh || fail=1
 exit $fail

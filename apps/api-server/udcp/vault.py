@@ -6,9 +6,8 @@
   environment or version fails to decrypt.
 - Each process loads only its own APP_ENV keyring (UDCP_VAULT_KEYS_<ENV> = "kid:base64key[,kid:base64key...]",
   first = current). A development server therefore cannot open production secrets, and vice versa.
-- Production reads the same keyring format from a file only (UDCP_KEK_FILE, default /run/udcp/kek; ADR-0015 §4, review
-  C1): the host's udcp-secrets.service fetches it from GCP Secret Manager at boot into tmpfs, mode 0400, and mounts it
-  read-only into api and worker. Containers never call the metadata server. The KEK sits in process memory in plain.
+- Production reads the same keyring format from a file only (UDCP_KEK_FILE, default /etc/secrets/udcp_kek): a Render
+  secret file (ADR-0016 §6), never an environment variable. The KEK sits in process memory in plain.
 """
 import base64
 import json
@@ -44,35 +43,54 @@ def _unwrap(s: "Sealed", ad: bytes, env: str) -> bytes:
     return _open(_kek(s.kek_id, env), s.wrapped_dek, ad)
 
 
-KEK_FILE = "/run/udcp/kek"
+KEK_FILE = "/etc/secrets/udcp_kek"
 
 
 def _raw_keyring(env: str) -> str:
     if env != "production":
         return os.environ.get(f"UDCP_VAULT_KEYS_{env.upper()}", "")
     if os.environ.get("UDCP_VAULT_KEYS_PRODUCTION"):
-        raise VaultError("production KEK must come from UDCP_KEK_FILE (Secret Manager via tmpfs), not an environment variable")
+        raise VaultError("production KEK must come from UDCP_KEK_FILE (a secret file), not an environment variable")
     try:
         return read_secret_file(os.environ.get("UDCP_KEK_FILE", KEK_FILE), "UDCP_KEK_FILE").decode()
     except UnicodeDecodeError:
         raise VaultError("UDCP_KEK_FILE is not a readable text keyring") from None
 
 
+RENDER_SECRETS = "/etc/secrets/"
+
+
+def _render_path(path: str) -> str | None:
+    """ADR-0016 §6: Render secret files. Only in production with UDCP_SECRET_SOURCE=render, and only for a path whose
+    real location is under RENDER_SECRETS (a symlink is followed only if it stays inside). Else None."""
+    if APP_ENV != "production" or os.environ.get("UDCP_SECRET_SOURCE") != "render":
+        return None
+    real = os.path.realpath(path)
+    inside = all(p.startswith(RENDER_SECRETS) for p in (os.path.abspath(path), real))
+    return real if inside else None
+
+
 def read_secret_file(path: str, name: str) -> bytes:
-    """A host-written secret file (tmpfs, ADR-0015 §4): a regular file, not a symlink, 0400-like, owned by this
-    process's user. Errors name the setting, never the content."""
+    """A secret file: a regular file, not a symlink, 0400-like, owned by this
+    process's user. Render secret files (_render_path) may instead be group-readable and owned by another user, but
+    never group-writable or open to others. Errors name the setting, never the content."""
+    render = _render_path(path)
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(render or path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
-        raise VaultError(f"{name} is missing or unreadable (udcp-secrets.service did not run?)") from None
+        raise VaultError(f"{name} is missing or unreadable") from None
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise VaultError(f"{name} must be a regular file")
-        if st.st_mode & 0o077:
-            raise VaultError(f"{name} must not be readable by group or others (mode 0400)")
-        if st.st_uid != os.geteuid():
-            raise VaultError(f"{name} must be owned by this process's user")
+        if render:
+            if st.st_mode & 0o027:
+                raise VaultError(f"{name} must not be writable by group or open to others (mode 0440 or stricter)")
+        else:
+            if st.st_mode & 0o077:
+                raise VaultError(f"{name} must not be readable by group or others (mode 0400)")
+            if st.st_uid != os.geteuid():
+                raise VaultError(f"{name} must be owned by this process's user")
         try:
             return f.read()
         except OSError:

@@ -11,6 +11,9 @@ older than FRESH are only marked published: turning the relay on never mails abo
 once per event: events are marked before mailing; a mail that fails is logged and its dedupe key released.
 A finished dataset refresh is also POSTed, signed, to the workspace's webhook_out connections: at least once while
 FRESH (a failed delivery reopens the event, so receivers dedupe by id).
+Job-failure mail is optional (M3): a member can turn it off per workspace (platform.notify_prefs), and a workspace
+sends at most OPTIONAL_MAIL_PER_DAY of it a UTC day, so one noisy workspace cannot spend the provider quota that
+invitations need. Every other mail here is essential and ignores both.
 """
 import json
 import logging
@@ -18,7 +21,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from .config import CONSOLE_URL
+from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY
 from .errors import CATALOG, UdcpError
 from .mail import ROLE_KO, send
 from .provisioning import system_engine
@@ -59,13 +62,25 @@ def _url(s, tid, page: str = "") -> str:
     return f"{CONSOLE_URL}/app/w/{slug}{page}" if slug else f"{CONSOLE_URL}/app{page}"
 
 
-def _managers(s, tid) -> tuple[str, list[str]]:
+def _managers(s, tid, optional: bool = False) -> tuple[str, list[str]]:
+    """optional: leave out managers who turned job-failure mail off for this workspace."""
     name = s.execute(text("select name from platform.tenants where id = :t and state = 'ACTIVE'"), {"t": tid}).scalar()
     if name is None:  # deleted or scheduled for deletion: nobody to tell
         return "", []
-    to = s.execute(text("select email from platform.memberships where tenant_id = :t and role in ('owner', 'admin') "
-                        "and email is not null order by email"), {"t": tid}).scalars().all()
+    to = s.execute(text("""select email from platform.memberships m where tenant_id = :t and role in ('owner', 'admin')
+        and email is not null and not (:o and exists (select 1 from platform.notify_prefs p
+            where p.tenant_id = m.tenant_id and p.user_sub = m.user_sub and not p.job_failures)) order by email"""),
+                   {"t": tid, "o": optional}).scalars().all()
     return name, list(to)
+
+
+def _optional_ok(tid) -> bool:
+    """One more optional mail fits in this workspace's UTC day (Valkey window; per process if Valkey is down)."""
+    from .ratelimit import take
+    if take(tid, "mail:optional", OPTIONAL_MAIL_PER_DAY, 86_400):
+        return True
+    log.warning("optional mail cap reached: tenant %s, %d a day", tid, OPTIONAL_MAIL_PER_DAY)
+    return False
 
 
 def _job_mail(s, r) -> dict | None:
@@ -76,9 +91,9 @@ def _job_mail(s, r) -> dict | None:
     ds = s.execute(text("select name from platform.datasets where id = :d"), {"d": did}).scalar() if did else None
     code = (job.result or {}).get("error_code", "INTERNAL.UNEXPECTED")
     why = CATALOG.get(code, CATALOG["INTERNAL.UNEXPECTED"])["ko"]  # operator text only: no hosts, values or traces
-    ws, to = _managers(s, r.tenant_id)
+    ws, to = _managers(s, r.tenant_id, optional=True)
     key = f"udcp:notify:{r.tenant_id}:ingest:{did}"
-    if not to or not _first(key, DEDUPE):
+    if not to or not _first(key, DEDUPE) or not _optional_ok(r.tenant_id):
         return None
     return {"key": key, "to": to, "subject": f"[Nexus] '{ws}' 데이터 가져오기가 실패했어요",
             "body": f"'{ws}' 워크스페이스의 데이터셋 '{ds or '이름 없음'}'을 가져오지 못했어요.\n\n원인: {why}\n"

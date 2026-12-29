@@ -59,9 +59,9 @@ retryable 판정은 [05-error-model](../architecture/05-error-model.md)의 표�
 ## 6. 복구 목표와 백업 (지시서에 없음 → 추가)
 | 대상 | RPO | RTO | 방법 |
 |---|---|---|---|
-| PostgreSQL 메타데이터 | 5분 | 1시간 | pgBackRest 또는 WAL-G로 WAL 아카이빙(S3) + 일 1회 full. PITR |
-| RAW·데이터셋 파일 (S3 `raw/`, `data/`) | 24시간 | 서버 재구축 + 내려받기 시간 | 현재: `make backup`이 외부 S3(R2)의 `obj/` 아래로 매일 증분 복사(파일별 AES-256-GCM 봉인, 삭제는 10% 안전 한도 안에서 따라감). 복구 리허설이 파일 하나를 열어 대조(deploy.md §6). 목표: 버전 관리 + Object Lock |
-| Vault 키(KEK) | — | 1시간 | KMS 또는 OpenBao 자체 백업. **DB 백업과 같은 위치에 두지 않음** |
+| PostgreSQL 메타데이터 | 24시간(덤프), 6시간 안은 Neon PITR | 1시간 | GitHub Actions가 매일 `pg_dump`를 R2에 봉인 저장(ADR-0016 §5). 그 사이는 Neon 시점 복구 |
+| RAW·데이터셋 파일 (S3 `raw/`, `data/`) | 24시간 | 서버 재구축 + 내려받기 시간 | 현재: `make backup`이 외부 S3(R2)의 `obj/` 아래로 매일 증분 복사(파일별 AES-256-GCM 봉인, 삭제는 10% 안전 한도 안에서 따라감). 복구 리허설이 파일 하나를 열어 대조(deploy.md R7). 목표: 버전 관리 + Object Lock |
+| Vault 키(KEK) | — | 1시간 | Render 비밀 파일 + 오프라인 사본. **DB 백업과 같은 위치에 두지 않음** |
 | Valkey | 손실 허용(캐시·락) | 5분 | 재기동. SoT가 아님 |
 | Kafka | 보존 7일 | 1시간 | 소비 offset은 UDCP DB `stream_offsets`가 기준(§3) |
 

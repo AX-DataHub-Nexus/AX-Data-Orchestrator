@@ -26,15 +26,15 @@ export function SqlCard({ p, tenant, manager }: { p: Proposal; tenant: string; m
       <p className="mb-1 flex flex-wrap items-center gap-2 text-[14px] font-semibold"><Chip tone={i.danger ? 'err' : 'blue'}>DB 변경 제안</Chip>{i.connection_name}</p>
       {i.summary && <p className="mb-2 text-[14px] text-body"><span className="text-[12px] font-semibold text-sub">AI 설명 · 검증되지 않음 </span>{i.summary}</p>}
       <code className="block whitespace-pre-wrap break-all rounded-lg bg-grey-50 px-3 py-2 text-[13px] text-grey-800">{i.sql}</code>
-      {i.danger && <p className="mt-2 rounded-xl bg-err-weak px-3 py-2 text-[13px] text-err">지우기, 조건 없는 수정·삭제, 권한·함수 변경처럼 되돌리기 어려울 수 있는 문장이에요. 백업을 확인하고, 실행하려면 연결 이름 <b>{i.connection_name}</b>을 입력하세요.</p>}
+      {i.danger && <p id={`w-${p.id}`} className="mt-2 rounded-xl bg-err-weak px-3 py-2 text-[13px] text-err">지우기, 조건 없는 수정·삭제, 권한·함수 변경처럼 되돌리기 어려울 수 있는 문장이에요. 백업을 확인하고, 실행하려면 연결 이름 <b>{i.connection_name}</b>을 입력하세요.</p>}
       <ErrorBox error={error} />
       {res ? (
-        res.ok ? <p className="mt-3 text-[14px]"><Chip tone="ok">실행했어요</Chip> <span className="ml-1 text-sub">{res.status}{res.rowcount != null && res.rowcount >= 0 ? ` · ${res.rowcount}행` : ''}</span></p>
-          : <p className="mt-3 text-[14px] text-err">{SQL_FAIL[res.error_code ?? ''] ?? '실행 중 오류가 났어요. 바뀐 것은 없어요.'}</p>
+        res.ok ? <p role="status" className="mt-3 text-[14px]"><Chip tone="ok">실행했어요</Chip> <span className="ml-1 text-sub">{res.status}{res.rowcount != null && res.rowcount >= 0 ? ` · ${res.rowcount}행` : ''}</span></p>
+          : <p role="status" className="mt-3 text-[14px] text-err">{SQL_FAIL[res.error_code ?? ''] ?? '실행 중 오류가 났어요. 바뀐 것은 없어요.'}</p>
       ) : manager ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label className="sr-only" htmlFor={`c-${p.id}`}>확인 문구</label>
-          <input id={`c-${p.id}`} className={`${input} h-9 w-40`} placeholder={`${word} 입력`} value={typed} onChange={(e) => setTyped(e.target.value)} />
+          <label className="text-[13px] text-sub" htmlFor={`c-${p.id}`}>확인하려면 "{word}" 입력</label>
+          <input id={`c-${p.id}`} className={`${input} h-9 w-40`} aria-describedby={i.danger ? `w-${p.id}` : undefined} value={typed} onChange={(e) => setTyped(e.target.value)} />
           <button className={btn(i.danger ? 'danger' : 'primary', 'sm')} disabled={typed !== word || busy} onClick={() => void run()}>{busy ? '실행 중…' : '원본 DB에 실행'}</button>
         </div>
       ) : <p className="mt-3 text-[13px] text-sub">소유자·관리자만 실행할 수 있어요.</p>}

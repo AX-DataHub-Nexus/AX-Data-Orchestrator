@@ -42,7 +42,7 @@ docs フォルダの目次です。詳細な設計書は元の言語(主に韓�
 | [ADR-0012](adr/ADR-0012-free-tier-operations.md) | 無料枠での運用: ネットワーク、デプロイ、バックアップ、通知、KMS |
 | [ADR-0013](adr/ADR-0013-internal-model-growth.md) | 内部モデルの成長ループ(撤回、記録用) |
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | サブスクリプションではなくクレジットチャージ |
-| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro による無料分散ホスティング(提案、無効) |
+| [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro による無料分散ホスティング(ADR-0016 で置き換え、ファイル削除済み) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | カード不要のホスティング: Cloudflare Pages、Render、Neon、R2(作成中) |
 
 ## database/
@@ -53,7 +53,7 @@ docs フォルダの目次です。詳細な設計書は元の言語(主に韓�
 
 | ドキュメント | 内容 |
 |---|---|
-| [deploy.md](operations/deploy.md) | GCP e2-micro + R2 での本番デプロイ(ADR-0015、未実施) |
+| [deploy.md](operations/deploy.md) | Cloudflare Pages + Render + Neon + R2 での本番デプロイ(ADR-0016) |
 | [infrastructure.md](operations/infrastructure.md) | Docker Compose のインフラ構成 |
 | [retry-recovery.md](operations/retry-recovery.md) | リトライと障害復旧のポリシー |
 | [live-verification.md](operations/live-verification.md) | 実アカウント・キーがないと確認できない項目 |

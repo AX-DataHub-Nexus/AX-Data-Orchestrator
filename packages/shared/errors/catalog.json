@@ -59,6 +59,12 @@
   "recovery_action": "FALLBACK_PROVIDER",
   "ko": "AI Provider 요청 한도를 초과했습니다."
  },
+ "AUTH.CONSENT_REQUIRED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이용약관·개인정보 처리방침 동의와 만 14세 이상 확인이 필요해요. 동의 화면에서 확인해 주세요."
+ },
  "AUTH.EXPIRED": {
   "status": 401,
   "retryable": false,
@@ -519,7 +525,7 @@
   "status": 403,
   "retryable": false,
   "recovery_action": "CONTACT_ADMIN",
-  "ko": "지금은 초대받은 분만 워크스페이스를 만들 수 있습니다. 운영자에게 문의하세요."
+  "ko": "지금은 초대받은 분만 워크스페이스를 만들 수 있어요. 대기 명단에 이메일을 올렸어요(90일 보관). 운영자에게 문의하세요."
  },
  "TENANT.SUSPENDED": {
   "status": 403,
@@ -598,5 +604,11 @@
   "retryable": false,
   "recovery_action": "FIX_INPUT",
   "ko": "먼저 키를 입력하세요."
+ },
+ "VAL.WORKSPACE_EXPORT_TOO_LARGE": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "워크스페이스 정의가 너무 커서 한 번에 내보낼 수 없어요. 운영자에게 문의해 주세요."
  }
 }

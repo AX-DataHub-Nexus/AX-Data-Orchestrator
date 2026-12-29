@@ -26,7 +26,7 @@ def _s(title, path, records_path="", page_param=None, notes=""):
     return {"title": title, "path": path, "records_path": records_path, "page_param": page_param, "notes": notes}
 
 
-# Left out (2026-12-27): 서울 열린데이터광장 (HTTP only; egress refuses plaintext to outside hosts), KRX (new keys stopped
+# Left out (2026-12-27): KRX (new keys stopped
 # 2026-12-24), 한전 전력데이터 (service suspended), 네이버 검색 (two secrets), 네이버 데이터랩 (POST), 브이월드 (terms forbid
 # storing results), 고용24 (XML only), SGIS (token exchange), 법제처 (caller IP registration), Eurostat/OECD/IMF/
 # Open-Meteo (SDMX, JSON-stat or column-shaped bodies need a decoder). shortcut: revisit when ingest gains those.
@@ -237,6 +237,32 @@ SOURCES: dict[str, dict] = {
             _s("단기예보(typ02)", "/typ02/openApi/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date={yesterday}&base_time=2300&nx=55&ny=127",
                "response.body.items.item", "pageNo", "공공데이터포털 단기예보와 같은 인자"),
         ]),
+    "huggingface": _src(
+        "Hugging Face 데이터셋", GLOBAL, "https://datasets-server.huggingface.co", "/splits?dataset=stanfordnlp/imdb",
+        "Hugging Face Hub의 공개 데이터셋(텍스트, 표, 평가셋)을 Dataset Viewer API로 행 단위로 읽어요. 키 없이 써요.",
+        ["hugging face", "huggingface", "허깅페이스", "데이터셋", "dataset", "오픈소스", "open source", "학습 데이터",
+         "training data", "nlp", "말뭉치", "corpus", "벤치마크"],
+        "https://huggingface.co/docs/dataset-viewer/rows", approval="즉시",
+        note="공개 데이터셋만 읽어요(gated·비공개는 아직 안 돼요). 한 번에 100행, parquet로 변환된 데이터셋만 돼요.",
+        samples=[_s("데이터셋 행 읽기", "/rows?dataset=stanfordnlp/imdb&config=plain_text&split=train&offset=0&length=100", "rows",
+                    None, "dataset·config·split은 /splits?dataset=… 응답의 값. 행: row.<열 이름>")]),
+}
+
+
+# Sources with no programmatic read here: the connect form tells what to fetch and how (connectform.OVERRIDES).
+# Not presets: nothing can be connected or "tested" for them. Facts: each official guide, read 2026-12-29.
+GUIDES: dict[str, dict] = {
+    "aihub": dict(name="AI Hub (한국지능정보사회진흥원)", category=KR, auth=["api_key"], key_label="API 키",
+                  description="인공지능 학습용 데이터(영상, 음성, 텍스트, 헬스케어 등)를 데이터셋 단위 묶음 파일로 제공하는 국가 AI 데이터 플랫폼.",
+                  topics=["ai hub", "aihub", "에이아이허브", "학습용 데이터", "학습데이터", "ai 데이터", "인공지능 데이터", "말뭉치",
+                          "음성 데이터", "영상 데이터", "이미지 데이터", "라벨링"],
+                  docs_url="https://www.aihub.or.kr/devsport/apishell/list.do", signup_url="https://www.aihub.or.kr/devsport/apishell/list.do",
+                  approval="API 키는 이메일 발급, 데이터셋마다 이용 신청 승인", samples=[]),
+    "seoul": dict(name="서울 열린데이터광장", category=KR, auth=["api_key"], key_label="인증키",
+                  description="서울시 교통, 환경, 인구, 상권, 문화 등 공공데이터(파일·OpenAPI).",
+                  topics=["서울", "서울시", "seoul", "열린데이터광장", "따릉이", "지하철", "버스", "생활인구", "서울 상권"],
+                  docs_url="https://data.seoul.go.kr/together/guide/useGuide.do",
+                  signup_url="https://data.seoul.go.kr/together/mypage/actkeyMain.do", approval="로그인 후 즉시", samples=[]),
 }
 
 
@@ -249,11 +275,11 @@ def find(query: str, limit: int = 6) -> list[tuple[str, dict]]:
     q = query.lower()
     words = _words(q)
     scored = []
-    for key, p in SOURCES.items():
+    for key, p in (SOURCES | GUIDES).items():
         hay = [t.lower() for t in p.get("topics", ())] + [p["name"].lower()]
         score = sum(len(t) if t in q else 1 for t in hay if t in q or any(w in t for w in words))  # longer = specific
         score += sum(1 for w in words if w in p.get("description", "").lower())
         if score:
             scored.append((score, key))
     scored.sort(key=lambda x: (-x[0], x[1]))
-    return [(k, SOURCES[k]) for _, k in scored[:limit]]
+    return [(k, (SOURCES | GUIDES)[k]) for _, k in scored[:limit]]

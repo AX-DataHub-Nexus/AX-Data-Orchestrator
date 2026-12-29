@@ -20,7 +20,7 @@ Keys and data are handled like infrastructure, not a chat toy: per-version envel
 
 ## Operating Context
 - Korean UI and Korean operator messages; errors redact technical detail and carry a trace code.
-- Sign-in via Keycloak (Google in production; local email/password only in development).
+- Sign-in with Google (OIDC handled by the API); local email/password only in development.
 - Roles: owner, admin, editor, viewer.
 
 ## Capabilities and Constraints

@@ -31,10 +31,10 @@ export const StepNode = memo(function StepNode({ data, selected }: NodeProps<Ste
         : k.inputs > 0 && <Handle type="target" position={Position.Left} />}
       <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-bold text-ink"><Icon name={k.icon} className="size-3.5 shrink-0 text-primary" /><span className="min-w-0 truncate">{k.label}</span></div>
       <div className="mt-0.5 truncate text-[12px] text-sub" title={summary(data)}>{summary(data)}</div>
-      {data.type === 'join' && <div className="mt-1 text-[11px] text-sub">위 점: 왼쪽 · 아래 점: 오른쪽</div>}
+      {data.type === 'join' && <div className="mt-1 text-[12px] text-sub">위 점: 왼쪽 · 아래 점: 오른쪽</div>}
       {s && <div className="mt-1.5 border-t border-grey-100 pt-1.5 text-[12px] font-semibold">
         {s.state === 'ok' ? <span className="tabular-nums text-ok">{s.rows?.toLocaleString('ko-KR')}행{s.truncated ? ' (잘림)' : ''}</span>
-          : s.state === 'error' ? <span className="line-clamp-2 text-err" title={s.message}>{s.message}</span> : <span className="text-sub">앞 단계 오류로 건너뜀</span>}
+          : s.state === 'error' ? <span className="line-clamp-2 text-err" title={s.message}>오류: {s.message}</span> : <span className="text-sub">앞 단계 오류로 건너뜀</span>}
       </div>}
       {data.type !== 'output' && <Handle type="source" position={Position.Right} />}
     </div>

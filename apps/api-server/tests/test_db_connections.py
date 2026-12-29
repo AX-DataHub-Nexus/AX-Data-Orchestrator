@@ -12,6 +12,25 @@ from udcp import dbprobe
 pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 PORT = int(os.environ.get("PG_PORT", "15432"))
 READER = os.environ.get("PG_READER_PASSWORD")
+NO_CONNECT_DB = "zz_test_no_connect"
+
+
+@pytest.fixture(scope="module")
+def no_connect_db():
+    """A database udcp_reader has no CONNECT on (PUBLIC revoked), created as the local admin and dropped after."""
+    import psycopg
+    user, pw = os.environ.get("PG_ADMIN_USER"), os.environ.get("PG_ADMIN_PASSWORD")
+    if not user or not pw:
+        pytest.skip("SKIPPED: PG_ADMIN_USER/PG_ADMIN_PASSWORD not set (make env)")
+    with psycopg.connect(host="127.0.0.1", port=PORT, user=user, password=pw,
+                         dbname=os.environ.get("PG_DATABASE", "udcp"), autocommit=True) as c:
+        c.execute(f"drop database if exists {NO_CONNECT_DB}")
+        c.execute(f"create database {NO_CONNECT_DB}")
+        c.execute(f"revoke all on database {NO_CONNECT_DB} from public")
+        try:
+            yield NO_CONNECT_DB
+        finally:
+            c.execute(f"drop database if exists {NO_CONNECT_DB} with (force)")
 
 
 @pytest.fixture
@@ -43,13 +62,19 @@ def test_real_login_connects_and_password_is_write_only(ws):
 @pytest.mark.parametrize("kw,state,code", [
     (dict(password="wrong-password"), "AUTH_FAILED", "AUTH.INVALID_CREDENTIALS"),
     (dict(password=READER or "x", database="no_such_db"), "CONNECTION_FAILED", "VAL.INVALID_CONFIG"),
-    (dict(password=READER or "x", database="keycloak"), "PERMISSION_DENIED", "PERM.DENIED"),
     (dict(password="x", sslmode="require"), "CONNECTION_FAILED", "NET.TLS_FAILED"),  # local server has no TLS
 ])
 def test_result_codes(ws, kw, state, code):
     owner, tid = ws
     res = run_test(owner, tid, pg(owner, tid, **kw)["id"])
     assert (res["result"], res["error_code"]) == (state, code)
+
+
+@pytest.mark.skipif(not READER, reason="SKIPPED: PG_READER_PASSWORD not set (make env)")
+def test_database_without_connect_privilege_is_permission_denied(ws, no_connect_db):
+    owner, tid = ws
+    res = run_test(owner, tid, pg(owner, tid, READER, database=no_connect_db)["id"])
+    assert (res["result"], res["error_code"]) == ("PERMISSION_DENIED", "PERM.DENIED")
 
 
 @pytest.mark.parametrize("host,sslmode", [

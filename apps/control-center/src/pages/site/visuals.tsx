@@ -68,58 +68,58 @@ export function FlowCanvas() {
       <figcaption className="absolute bottom-4 left-4 z-10 md:bottom-5 md:left-5"><Chip>예시</Chip></figcaption>
       <svg viewBox="0 0 1000 420" role="img" aria-label="API, 데이터베이스, 파일 저장소의 데이터가 에이전트를 거쳐 표가 되고, 미리보기와 CSV로 나가는 흐름 (예시)" className="hidden w-full md:block">
         <defs>
-          <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.2" fill="#d1d6db" /></pattern>
+          <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.2" fill="var(--color-grey-300)" /></pattern>
           <filter id="lift" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="6" floodColor="#001733" floodOpacity="0.07" /></filter>
         </defs>
         <rect width="1000" height="420" fill="url(#dots)" opacity="0.6" />
         {edges.map((d, i) => (
           <g key={i}>
-            <path d={d} pathLength={1} className="rv-draw" style={{ '--i': i < 3 ? 2 : i === 3 ? 5 : 7 } as CSSProperties} fill="none" stroke="#c5ccd3" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-            <circle r="3.5" fill="#2a6de6" className="flow-dot" style={{ offsetPath: `path("${d}")`, animationDelay: `${1.6 + i * 0.35}s` }} />
+            <path d={d} pathLength={1} className="rv-draw" style={{ '--i': i < 3 ? 2 : i === 3 ? 5 : 7 } as CSSProperties} fill="none" stroke="var(--color-edge)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            <circle r="3.5" fill="var(--color-primary)" className="flow-dot" style={{ offsetPath: `path("${d}")`, animationDelay: `${1.6 + i * 0.35}s` }} />
           </g>
         ))}
         {src.map(([l, n, y, live], i) => (
           <g key={n} filter="url(#lift)" className="rv" style={{ '--i': i } as CSSProperties}>
-            <rect x="32" y={y} width="180" height="64" rx="16" fill="#fff" />
-            <rect x="46" y={y + 14} width="36" height="36" rx="10" fill="#f2f4f6" />
-            <text x="64" y={y + 37} textAnchor="middle" fontSize="12" fontWeight="700" fill="#4e5968">{l}</text>
-            <text x="94" y={y + 29} fontSize="16" fontWeight="700" fill="#191f28">{n}</text>
-            <text x="94" y={y + 48} fontSize="13" fontWeight="600" fill={live ? '#08764a' : '#646e7b'}>{live ? '연결됨' : '곧 열려요'}</text>
+            <rect x="32" y={y} width="180" height="64" rx="16" fill="var(--color-white)" />
+            <rect x="46" y={y + 14} width="36" height="36" rx="10" fill="var(--color-grey-100)" />
+            <text x="64" y={y + 37} textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--color-body)">{l}</text>
+            <text x="94" y={y + 29} fontSize="16" fontWeight="700" fill="var(--color-ink)">{n}</text>
+            <text x="94" y={y + 48} fontSize="13" fontWeight="600" fill={live ? 'var(--color-ok)' : 'var(--color-sub)'}>{live ? '연결됨' : '곧 열려요'}</text>
           </g>
         ))}
         <g filter="url(#lift)" className="rv" style={{ '--i': 3 } as CSSProperties}>
-          <rect x="312" y="62" width="280" height="296" rx="20" fill="#fff" />
-          <text x="334" y="96" fontSize="15" fontWeight="700" fill="#191f28">에이전트</text>
-          <rect x="370" y="114" width="202" height="40" rx="14" fill="#2a6de6" />
-          <text x="471" y="139" textAnchor="middle" fontSize="14" fill="#fff">지난달 결제를 고객별로</text>
-          <text x="334" y="186" fontSize="13" fontWeight="600" fill="#646e7b">이렇게 정리할 수 있어요</text>
+          <rect x="312" y="62" width="280" height="296" rx="20" fill="var(--color-white)" />
+          <text x="334" y="96" fontSize="15" fontWeight="700" fill="var(--color-ink)">에이전트</text>
+          <rect x="370" y="114" width="202" height="40" rx="14" fill="var(--color-primary)" />
+          <text x="471" y="139" textAnchor="middle" fontSize="14" fill="var(--color-white)">지난달 결제를 고객별로</text>
+          <text x="334" y="186" fontSize="13" fontWeight="600" fill="var(--color-sub)">이렇게 정리할 수 있어요</text>
           {[['고객별 결제 합계', true, 202], ['주별 추이', true, 250], ['환불 건 따로 보기', false, 298]].map(([t, on, y]) => (
             <g key={String(t)}>
-              <rect x="332" y={Number(y)} width="240" height="40" rx="12" fill={on ? '#ebf3fe' : '#f9fafb'} />
-              <rect x="346" y={Number(y) + 12} width="16" height="16" rx="4" fill={on ? '#2a6de6' : '#fff'} stroke={on ? 'none' : '#d1d6db'} strokeWidth="2" />
-              {on && <path d={`M350 ${Number(y) + 20.5}l3 3 5.5-6`} pathLength={1} className="rv-draw" style={{ '--i': Number(y) < 240 ? 5 : 6 } as CSSProperties} fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
-              <text x="372" y={Number(y) + 25} fontSize="14" fontWeight="500" fill="#191f28">{String(t)}</text>
+              <rect x="332" y={Number(y)} width="240" height="40" rx="12" fill={on ? 'var(--color-primary-weak)' : 'var(--color-grey-50)'} />
+              <rect x="346" y={Number(y) + 12} width="16" height="16" rx="4" fill={on ? 'var(--color-primary)' : 'var(--color-white)'} stroke={on ? 'none' : 'var(--color-grey-300)'} strokeWidth="2" />
+              {on && <path d={`M350 ${Number(y) + 20.5}l3 3 5.5-6`} pathLength={1} className="rv-draw" style={{ '--i': Number(y) < 240 ? 5 : 6 } as CSSProperties} fill="none" stroke="var(--color-white)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
+              <text x="372" y={Number(y) + 25} fontSize="14" fontWeight="500" fill="var(--color-ink)">{String(t)}</text>
             </g>
           ))}
         </g>
         <g filter="url(#lift)" className="rv" style={{ '--i': 5 } as CSSProperties}>
-          <rect x="632" y="104" width="180" height="212" rx="20" fill="#fff" />
-          <text x="652" y="138" fontSize="15" fontWeight="700" fill="#191f28">결과 표</text>
+          <rect x="632" y="104" width="180" height="212" rx="20" fill="var(--color-white)" />
+          <text x="652" y="138" fontSize="15" fontWeight="700" fill="var(--color-ink)">결과 표</text>
           {[['가나상사', '124만'], ['다라마켓', '86만'], ['마바랩', '41만'], ['사아스토어', '29만']].map(([a, b], i) => (
             <g key={a} className="rv" style={{ '--i': 6 + i * 0.6 } as CSSProperties}>
-              <line x1="652" x2="792" y1={156 + i * 38} y2={156 + i * 38} stroke="#f2f4f6" strokeWidth="2" />
-              <text x="652" y={181 + i * 38} fontSize="14" fontWeight="500" fill="#333d4b">{a}</text>
-              <text x="792" y={181 + i * 38} textAnchor="end" fontSize="14" fill="#4e5968">{b}</text>
+              <line x1="652" x2="792" y1={156 + i * 38} y2={156 + i * 38} stroke="var(--color-grey-100)" strokeWidth="2" />
+              <text x="652" y={181 + i * 38} fontSize="14" fontWeight="500" fill="var(--color-grey-800)">{a}</text>
+              <text x="792" y={181 + i * 38} textAnchor="end" fontSize="14" fill="var(--color-body)">{b}</text>
             </g>
           ))}
         </g>
         {out.map(([t, y], i) => (
           <g key={t} filter="url(#lift)" className="rv" style={{ '--i': 8 + i } as CSSProperties}>
-            <rect x="872" y={y} width="104" height="48" rx="14" fill="#fff" />
-            <text x="924" y={y + 30} textAnchor="middle" fontSize="14" fontWeight="700" fill="#191f28">{t}</text>
+            <rect x="872" y={y} width="104" height="48" rx="14" fill="var(--color-white)" />
+            <text x="924" y={y + 30} textAnchor="middle" fontSize="14" fontWeight="700" fill="var(--color-ink)">{t}</text>
           </g>
         ))}
-        {ports.map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="5" fill="#fff" stroke="#b0b8c1" strokeWidth="2" />)}
+        {ports.map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="5" fill="var(--color-white)" stroke="var(--color-grey-400)" strokeWidth="2" />)}
       </svg>
       <MobileFlow src={src} />
     </figure>

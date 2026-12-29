@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 // session check running → session known → page rendered, then the overlay lifts away.
 export function Splash({ session, done }: { session: boolean; done: boolean }) {
   const [gone, setGone] = useState(false)
+  const [long, setLong] = useState(false)  // a sleeping free-tier API can take a while to answer
+  useEffect(() => { const t = setTimeout(() => setLong(true), 4000); return () => clearTimeout(t) }, [])
   const root = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -37,12 +39,12 @@ export function Splash({ session, done }: { session: boolean; done: boolean }) {
           <circle className="splash-node" cx="10" cy="22.8" r="2.35" fill="#fff" style={{ '--i': 0 } as CSSProperties} />
           <circle className="splash-node" cx="22" cy="9.2" r="2.6" fill="var(--color-primary)" style={{ '--i': 1 } as CSSProperties} />
         </svg>
-        <span role="img" aria-label="Nexus" className="flex text-[40px] font-bold leading-none tracking-[-0.04em] text-ink">
+        <span aria-hidden="true" className="flex text-[40px] font-bold leading-none tracking-[-0.04em] text-ink">
           {[...'Nexus'].map((c, n) => <span key={n} aria-hidden="true" className="splash-letter" style={{ '--i': n } as CSSProperties}>{c}</span>)}
         </span>
       </div>
       <span className="splash-bar mt-9" aria-hidden="true"><span style={{ transform: `scaleX(${progress})` }} /></span>
-      <span className="sr-only">잠시만 기다려 주세요…</span>
+      <span className={long ? 'mt-4 text-[14px] text-sub' : 'sr-only'}>{long ? '서버를 깨우는 중이에요. 조금만 기다려 주세요.' : 'Nexus를 여는 중이에요'}</span>
     </div>
   )
 }

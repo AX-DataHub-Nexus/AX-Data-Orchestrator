@@ -8,8 +8,6 @@ import socket
 import ssl
 import threading
 
-import oracledb
-
 from . import egress
 
 _pins = threading.local()
@@ -34,6 +32,8 @@ def probe(cfg: dict, secret: dict, then=None):
     tls = {} if cfg["sslmode"] == "disable" else {
         "protocol": "tcps", "ssl_server_dn_match": True,
         "ssl_context": ssl.create_default_context(cadata=cfg.get("ca_pem"))}
+    import oracledb  # about 15 MiB: loaded by the first Oracle connection, not at boot
+
     _pins.map = {host: ip}
     try:  # the pin stays for the whole login, so a redirect mid-handshake is checked too
         conn = oracledb.connect(user=secret["username"], password=secret["password"], host=host, port=port,
@@ -60,6 +60,8 @@ CODES = {"ORA-01017": ("AUTH_FAILED", "AUTH.INVALID_CREDENTIALS"), "ORA-28000": 
 
 
 def classify(exc: Exception | None) -> tuple[str, str | None]:
+    import oracledb
+
     if exc is None:
         return "CONNECTED", None
     if isinstance(exc, egress.Blocked):

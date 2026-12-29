@@ -239,3 +239,63 @@ def test_production_refuses_a_symlinked_or_binary_kek_file(tmp_path, monkeypatch
     with pytest.raises(vault.VaultError, match="text") as e:
         vault.keyring("production")
     assert "\\x" not in str(e.value)
+
+
+@pytest.fixture
+def render(tmp_path, monkeypatch):
+    """ADR-0016 §6: Render's /etc/secrets is tmp_path; the file looks owned by another user (Render writes it)."""
+    monkeypatch.setattr(vault, "RENDER_SECRETS", str(tmp_path.resolve()) + "/")
+    monkeypatch.setattr(vault, "APP_ENV", "production")
+    monkeypatch.setenv("UDCP_SECRET_SOURCE", "render")
+    uid = os.geteuid()
+    monkeypatch.setattr(vault.os, "geteuid", lambda: uid + 1)
+
+    def put(name="udcp_kek", mode=0o440, where=tmp_path):
+        p = where / name
+        p.write_text("s3cret")
+        p.chmod(mode)
+        return str(p)
+    return put
+
+
+def test_render_secret_file_group_readable_and_foreign_owned_passes_only_in_render_mode(render, monkeypatch):
+    p = render()
+    assert vault.read_secret_file(p, "UDCP_KEK_FILE") == b"s3cret"
+    monkeypatch.delenv("UDCP_SECRET_SOURCE")  # same file without the render switch: the strict checks
+    with pytest.raises(vault.VaultError, match="0400"):
+        vault.read_secret_file(p, "UDCP_KEK_FILE")
+    monkeypatch.setenv("UDCP_SECRET_SOURCE", "render")
+    monkeypatch.setattr(vault, "APP_ENV", "staging")  # render switch outside production: strict
+    with pytest.raises(vault.VaultError, match="0400"):
+        vault.read_secret_file(p, "UDCP_KEK_FILE")
+
+
+@pytest.mark.parametrize("mode", [0o444, 0o460, 0o404, 0o640 | 0o002])
+def test_render_secret_file_open_to_others_or_group_writable_is_refused(render, mode):
+    with pytest.raises(vault.VaultError, match="0440"):
+        vault.read_secret_file(render(mode=mode), "UDCP_KEK_FILE")
+
+
+def test_render_secret_file_outside_the_secrets_dir_is_strict(render, tmp_path_factory):
+    p = render(where=tmp_path_factory.mktemp("elsewhere"))
+    with pytest.raises(vault.VaultError, match="0400"):
+        vault.read_secret_file(p, "UDCP_KEK_FILE")
+
+
+def test_render_symlink_is_followed_only_inside_the_secrets_dir(render, tmp_path, tmp_path_factory):
+    inside = tmp_path / "link"
+    inside.symlink_to(render("real"))
+    assert vault.read_secret_file(str(inside), "UDCP_KEK_FILE") == b"s3cret"
+    outside = tmp_path / "out"
+    outside.symlink_to(render(where=tmp_path_factory.mktemp("elsewhere")))
+    with pytest.raises(vault.VaultError, match="missing"):  # strict path: O_NOFOLLOW refuses the link
+        vault.read_secret_file(str(outside), "UDCP_KEK_FILE")
+    with pytest.raises(vault.VaultError, match="missing"):  # ../ out of the dir is not "under" it
+        vault.read_secret_file(str(tmp_path / ".." / "x"), "UDCP_KEK_FILE")
+
+
+def test_render_mode_still_refuses_the_env_keyring(render, monkeypatch):
+    monkeypatch.setenv("UDCP_KEK_FILE", render())
+    monkeypatch.setenv("UDCP_VAULT_KEYS_PRODUCTION", _k("p-k1"))
+    with pytest.raises(vault.VaultError, match="not an environment variable"):
+        vault.keyring("production")

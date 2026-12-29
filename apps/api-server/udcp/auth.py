@@ -71,7 +71,8 @@ def principal(request: Request, authorization: str | None = Header(default=None)
 
 
 def memberships_of(sub: str) -> list[dict]:
-    with engine.begin() as c:
+    # one statement, no session settings: autocommit saves the BEGIN and COMMIT round trips on every request
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
         return [dict(r) for r in c.execute(text("select * from platform.memberships_of(:s)"), {"s": sub}).mappings()]
 
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 
 // A small, safe markdown subset for AI replies. Builds React elements only (no HTML strings), so model text can never inject markup.
 export type Block =
@@ -76,7 +76,8 @@ function Inline({ text }: { text: string }) {
 
 const PAD = ['pl-5', 'pl-10', 'pl-15', 'pl-20']
 const MARK = ['left-0', 'left-5', 'left-10', 'left-15']
-export function RichText({ text }: { text: string }) {
+// memo: a chat re-renders on every keystroke; the markdown of earlier answers must not be parsed again
+export const RichText = memo(function RichText({ text }: { text: string }) {
   return (
     <div className="grid gap-3 break-words">
       {parseBlocks(text).map((b, i) => {
@@ -101,4 +102,4 @@ export function RichText({ text }: { text: string }) {
       })}
     </div>
   )
-}
+})

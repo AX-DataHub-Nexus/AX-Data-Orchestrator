@@ -47,40 +47,33 @@ export function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; c
       onCreated()
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
-  const err = (m: string) => m && <span className="text-[13px] text-err">{m}</span>
   return (
     <Card title="API에서 데이터셋 만들기" className="rise">
       <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ok) void submit() }}>
         <ErrorBox error={error} />
         {conns.length > 1 && <Select label="연결" value={conn} onChange={(v) => setF({ ...f, conn: v })} options={conns.map((c) => ({ value: c.id, label: c.name }))} />}
         <Field label="이름"><input className={input} required maxLength={100} value={f.name} onChange={set('name')} placeholder="예: 주문 목록" /></Field>
-        <Field label="GET 경로" hint="연결의 기본 주소 뒤에 붙는 경로예요.">
-          <input className={input} required maxLength={300} value={f.path} onChange={set('path')} placeholder="예: /v1/orders?status=paid" aria-invalid={!!bad.path} />
-          {err(bad.path)}
+        <Field label="GET 경로" hint="연결의 기본 주소 뒤에 붙는 경로예요." error={bad.path || undefined}>
+          <input className={input} required maxLength={300} value={f.path} onChange={set('path')} placeholder="예: /v1/orders?status=paid" />
         </Field>
-        <Field label="목록 위치 (선택)" hint="응답에서 행 목록이 있는 곳이에요. 비우면 응답 전체를 봐요.">
-          <input className={input} maxLength={100} value={f.records} onChange={set('records')} placeholder="예: data.items" aria-invalid={!!bad.records} />
-          {err(bad.records)}
+        <Field label="목록 위치 (선택)" hint="응답에서 행 목록이 있는 곳이에요. 비우면 응답 전체를 봐요." error={bad.records || undefined}>
+          <input className={input} maxLength={100} value={f.records} onChange={set('records')} placeholder="예: data.items" />
         </Field>
-        <details className="rounded-2xl border border-grey-100 px-4 py-3">
+        <details className="rounded-2xl border border-grey-100 px-4 py-3" open={!!(bad.size || bad.page || bad.next || bad.pages) || undefined}>
           <summary className="cursor-pointer text-[15px] font-semibold text-body">페이지 처리 (선택)</summary>
           <div className="mt-4 grid gap-4">
             <p className="text-[13px] text-sub">경로에 행 번호가 들어가는 API(예: /1/100/)는 그 자리에 <code className="font-mono">{'{start}'}</code>와 <code className="font-mono">{'{end}'}</code>를 쓰면 페이지당 행 수만큼 넘겨요. 다음 페이지 주소 전체를 돌려주는 API는 그 위치를 '다음 커서 위치'에 적어요(같은 주소만 따라가요). 응답 헤더(Link)로 알려 주는 API는 <code className="font-mono">@link</code>라고 적어요.</p>
-            {ranged && <Field label="페이지당 행 수" hint="1~1000. API가 한 번에 주는 최대 행 수에 맞춰요.">
-              <input className={input} type="number" inputMode="numeric" min={1} max={1000} step={1} value={f.size} onChange={set('size')} aria-invalid={!!bad.size} />
-              {err(bad.size)}
+            {ranged && <Field label="페이지당 행 수" hint="1~1000. API가 한 번에 주는 최대 행 수에 맞춰요." error={bad.size || undefined}>
+              <input className={input} type="number" inputMode="numeric" min={1} max={1000} step={1} value={f.size} onChange={set('size')} />
             </Field>}
-            <Field label="페이지 파라미터 이름" hint="다음 페이지를 요청할 때 쓰는 쿼리 이름이에요. 비우면 한 페이지만 가져와요.">
-              <input className={input} maxLength={40} value={f.page} onChange={set('page')} placeholder="예: page, cursor" aria-invalid={!!bad.page} />
-              {err(bad.page)}
+            <Field label="페이지 파라미터 이름" hint="다음 페이지를 요청할 때 쓰는 쿼리 이름이에요. 비우면 한 페이지만 가져와요." error={bad.page || undefined}>
+              <input className={input} maxLength={40} value={f.page} onChange={set('page')} placeholder="예: page, cursor" />
             </Field>
-            <Field label="다음 커서 위치" hint="응답에서 다음 커서 값이 있는 곳이에요. 비우면 페이지 번호 방식(1, 2, 3…)으로 넘겨요.">
-              <input className={input} maxLength={100} value={f.next} onChange={set('next')} placeholder="예: meta.next_cursor" aria-invalid={!!bad.next} />
-              {err(bad.next)}
+            <Field label="다음 커서 위치" hint="응답에서 다음 커서 값이 있는 곳이에요. 비우면 페이지 번호 방식(1, 2, 3…)으로 넘겨요." error={bad.next || undefined}>
+              <input className={input} maxLength={100} value={f.next} onChange={set('next')} placeholder="예: meta.next_cursor" />
             </Field>
-            <Field label="최대 페이지 수" hint="1~50. 1이면 페이지를 넘기지 않아요.">
-              <input className={input} type="number" inputMode="numeric" min={1} max={50} step={1} value={f.pages} onChange={set('pages')} aria-invalid={!!bad.pages} />
-              {err(bad.pages)}
+            <Field label="최대 페이지 수" hint="1~50. 1이면 페이지를 넘기지 않아요." error={bad.pages || undefined}>
+              <input className={input} type="number" inputMode="numeric" min={1} max={50} step={1} value={f.pages} onChange={set('pages')} />
             </Field>
           </div>
         </details>

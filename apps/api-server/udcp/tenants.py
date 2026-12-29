@@ -1,13 +1,20 @@
-"""Self-service: who am I, my signed-in devices, create a workspace, read the current workspace."""
+"""Self-service: who am I, my signed-in devices, terms consent, my data and mail preferences, create a workspace,
+read and export the current workspace."""
+import hashlib
+import json
 import os
-from typing import Annotated
+from datetime import datetime, timezone
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
+from . import ratelimit
 from .audit import record, require_role
 from .auth import Principal, TenantCtx, memberships_of, principal, tenant, tenant_any
+from .config import LEGAL_VERSION, WORKSPACE_EXPORT_MAX_BYTES
 from .db import engine, tenant_session
 from .errors import UdcpError
 from .state_machine import transition
@@ -26,7 +33,126 @@ class TenantIn(BaseModel):
 
 @router.get("/me")
 def me(p: Principal = Depends(principal)):
-    return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub)}
+    return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub), "legal_version": LEGAL_VERSION,
+            "consent_required": consent_required(consents_of(p.sub))}
+
+
+CONSENT_DOCS = {"terms", "privacy", "age14"}
+
+
+def consents_of(sub: str) -> list[dict]:
+    with engine.begin() as c:
+        return [dict(r) for r in c.execute(text("select * from platform.consents_of(:s)"), {"s": sub}).mappings()]
+
+
+def consent_required(rows: list[dict]) -> bool:
+    """Terms and privacy must be accepted at the current LEGAL_VERSION; the 14+ attestation once is enough."""
+    return not CONSENT_DOCS <= {r["doc"] for r in rows if r["version"] == LEGAL_VERSION or r["doc"] == "age14"}
+
+
+class ConsentIn(BaseModel):
+    version: str = Field(max_length=40)  # the version the screen showed: a stale screen cannot accept a newer text
+    terms: Literal[True]
+    privacy: Literal[True]
+    age14: Literal[True]  # 14 or older (PIPA art. 22-2): we have no legal-guardian consent flow
+
+
+@router.get("/me/consents")
+def my_consents(p: Principal = Depends(principal)):
+    rows = consents_of(p.sub)
+    return {"version": LEGAL_VERSION, "required": consent_required(rows), "records": rows}
+
+
+@router.post("/me/consents", status_code=201)
+def accept(body: ConsentIn, p: Principal = Depends(principal)):
+    if body.version != LEGAL_VERSION:
+        raise UdcpError("VAL.INVALID_INPUT", f"terms version {body.version} is not the current one")
+    with engine.begin() as c:  # append-only: every acceptance is kept with its time
+        for doc in sorted(CONSENT_DOCS):
+            c.execute(text("select platform.consent_add(:s, :d, :v)"), {"s": p.sub, "d": doc, "v": LEGAL_VERSION})
+    return my_consents(p)
+
+
+def _download(data: dict, name: str) -> Response:
+    return Response(json.dumps(jsonable_encoder(data), ensure_ascii=False, indent=1), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+def _export_slot(scope, key: str) -> None:
+    if not ratelimit.take(scope, "export:" + hashlib.sha256(key.encode()).hexdigest()[:32], 3, 3600):
+        raise UdcpError("RATE.LIMITED", "3 exports an hour")
+
+
+@router.get("/me/export")
+def export_me(request: Request, p: Principal = Depends(principal)):
+    """The caller's own data (PIPA art. 35 access request, M2): profile, consents, devices, memberships and the audit
+    events they did or that are about them (up to 1000 per workspace)."""
+    from . import session
+    _export_slot("me", p.sub)
+    devices = [{k: v for k, v in d.items() if k != "id"} for d in session.devices(p.sub, request.cookies.get(session.SID_COOKIE))]
+    out = {"exported_at": datetime.now(timezone.utc), "profile": {"sub": p.sub, "email": p.email},
+           "consents": consents_of(p.sub), "devices": devices, "memberships": memberships_of(p.sub), "audit_events": []}
+    for m in out["memberships"]:
+        with tenant_session(m["tenant_id"]) as s:
+            out["audit_events"] += [{"tenant_id": m["tenant_id"], **r} for r in s.execute(text("""select seq, occurred_at,
+                actor_sub, action, target_type, target_id, detail from audit.audit_events
+                where actor_sub = :s or target_id in (:s, :e) order by seq desc limit 1000"""),
+                {"s": p.sub, "e": p.email or ""}).mappings()]
+    return _download(out, "nexus-my-data.json")
+
+
+@router.get("/tenants/current/export")
+def export_tenant(request: Request, ctx: TenantCtx = Depends(tenant)):
+    """Owner only: the workspace's definitions (members, connections without keys, datasets, pipelines), never row
+    data (datasets have their own CSV download). Capped at WORKSPACE_EXPORT_MAX_BYTES."""
+    from .connections import list_connections
+    from .datasets import list_datasets
+    from .pipelines import list_pipelines
+    require_role(ctx, OWNERS)
+    if ctx.principal.grant:
+        raise UdcpError("PERM.DENIED", "workspace export is for people, not api tokens")
+    _export_slot(ctx.tenant_id, ctx.principal.sub)
+    with tenant_session(ctx.tenant_id) as s:
+        ws = dict(s.execute(text("select id, slug, name, state, created_at from platform.tenants")).mappings().one())
+        members = [dict(r) for r in s.execute(text("select email, role, created_at from platform.memberships order by created_at")).mappings()]
+    out = {"exported_at": datetime.now(timezone.utc), "workspace": ws, "members": members,
+           "connections": list_connections(ctx), "datasets": list_datasets(ctx), "pipelines": list_pipelines(ctx)["items"]}
+    resp = _download(out, f"nexus-{ws['slug']}.json")
+    if len(resp.body) > WORKSPACE_EXPORT_MAX_BYTES:
+        raise UdcpError("VAL.WORKSPACE_EXPORT_TOO_LARGE", f"{len(resp.body)} bytes")
+    with tenant_session(ctx.tenant_id) as s:
+        record(s, ctx.tenant_id, ctx.principal.sub, "data.exported", "tenant", str(ctx.tenant_id),
+               {"bytes": len(resp.body)}, request.state.trace_id)
+    return resp
+
+
+class NotifyIn(BaseModel):
+    job_failures: bool
+
+
+def _person(ctx: TenantCtx) -> None:
+    if ctx.principal.grant:
+        raise UdcpError("PERM.DENIED", "mail preferences belong to people, not api tokens")
+
+
+@router.get("/me/notifications")
+def my_notifications(ctx: TenantCtx = Depends(tenant)):
+    """Optional mail for this workspace. Invitations, security, key expiry and deletion mails are always sent."""
+    _person(ctx)
+    with tenant_session(ctx.tenant_id) as s:
+        on = s.execute(text("select job_failures from platform.notify_prefs where user_sub = :s"),
+                       {"s": ctx.principal.sub}).scalar()
+    return {"job_failures": on is not False}
+
+
+@router.put("/me/notifications")
+def set_notifications(body: NotifyIn, ctx: TenantCtx = Depends(tenant)):
+    _person(ctx)
+    with tenant_session(ctx.tenant_id) as s:
+        s.execute(text("""insert into platform.notify_prefs (tenant_id, user_sub, job_failures) values (:t, :s, :j)
+            on conflict (tenant_id, user_sub) do update set job_failures = excluded.job_failures, updated_at = now()"""),
+                  {"t": ctx.tenant_id, "s": ctx.principal.sub, "j": body.job_failures})
+    return {"job_failures": body.job_failures}
 
 
 _OS = (("Windows", "Windows"), ("iPhone", "iOS"), ("iPad", "iPadOS"), ("Android", "Android"), ("Mac OS X", "macOS"),
@@ -91,12 +217,18 @@ def leave_all(request: Request, p: Principal = Depends(principal)):
 
 def signup_allowed(email: str | None, hd: str | None = None) -> bool:
     """UDCP_SIGNUP=open (default) lets anyone make a workspace. Any other value (invite; a typo fails closed) allows
-    only UDCP_SIGNUP_ALLOW: comma-separated emails or domains (example.com or @example.com). The email is verified.
-    A domain entry counts only when the id token's `hd` claim names that domain (review H3): a verified address at a
-    non-Workspace domain does not prove the domain still owns it."""
+    only the allowlist: platform.signup_allow (`admin allow add`, no redeploy) or UDCP_SIGNUP_ALLOW (fallback):
+    emails or domains (example.com or @example.com). The email is verified. A domain entry counts only when the id
+    token's `hd` claim names that domain (review H3): a verified address at a non-Workspace domain does not prove the
+    domain still owns it."""
     if os.environ.get("UDCP_SIGNUP", "open") == "open":
         return True
     email = (email or "").strip().lower()
+    dom = email.rpartition("@")[2]
+    with engine.begin() as c:
+        if email and c.execute(text("select platform.signup_listed(:e, :d)"),
+                               {"e": email, "d": dom if dom and (hd or "").lower() == dom else None}).scalar():
+            return True
     for entry in filter(None, (e.strip().lower() for e in os.environ.get("UDCP_SIGNUP_ALLOW", "").split(","))):
         dom = entry.lstrip("@")
         if email and (email == entry or (email.endswith("@" + dom) and (hd or "").lower() == dom)):
@@ -106,8 +238,13 @@ def signup_allowed(email: str | None, hd: str | None = None) -> bool:
 
 @router.post("/tenants", status_code=201)
 def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(principal)):
+    if consent_required(consents_of(p.sub)):
+        raise UdcpError("AUTH.CONSENT_REQUIRED", f"accept terms {LEGAL_VERSION} first (POST /me/consents)")
     if not signup_allowed(p.email, p.hd):
-        raise UdcpError("TENANT.SIGNUP_CLOSED", "invite-only sign-up: email not on UDCP_SIGNUP_ALLOW")
+        if p.email:  # its own transaction: the waitlist row stays although the request fails
+            with engine.begin() as c:
+                c.execute(text("select platform.waitlist_join(:e)"), {"e": p.email.strip()})
+        raise UdcpError("TENANT.SIGNUP_CLOSED", "invite-only sign-up: email not on the allowlist (waitlisted)")
     with engine.begin() as c:  # duplicate slug -> 23505 -> CONFLICT.ALREADY_EXISTS (main.on_db_error)
         # one creation per person at a time, so parallel requests cannot all pass the count below
         c.execute(text("select pg_advisory_xact_lock(hashtextextended(:s, 0))"), {"s": "tenant_create:" + p.sub})

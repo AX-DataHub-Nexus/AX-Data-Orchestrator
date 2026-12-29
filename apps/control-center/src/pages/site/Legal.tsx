@@ -4,7 +4,7 @@ import { Link, SiteShell, type SiteProps } from './Shell'
 
 // Terms, privacy policy and refund policy for an individual operator. Placeholders (운영자가 채울 값) live in lib/operator.ts;
 // the text needs a legal review before launch. Every statement about data must match what the code does (auth, vault,
-// billing, assistant); update both together. Hosting (ADR-0015): Google Cloud e2-micro, us-west1 (US); files and backups on Cloudflare R2. Audit retention: worker.KEEP_AUDIT.
+// billing, assistant); update both together. Hosting (ADR-0016): console on Cloudflare Pages, API on Render (Singapore), DB on Neon (AWS Singapore), files and backups on Cloudflare R2, mail via Brevo. Audit retention: worker.KEEP_AUDIT.
 
 const H = ({ children }: { children: ReactNode }) => <h2 className="mb-2 mt-8 text-[17px] font-bold">{children}</h2>
 const P = ({ children }: { children: ReactNode }) => <p className="my-2 text-[15px] leading-relaxed text-body">{children}</p>
@@ -89,18 +89,20 @@ const PRIVACY = (
       ['토스페이먼츠', '크레딧 충전 카드 결제', '대한민국'],
       ['Google', 'Google 계정 로그인', '미국'],
       ['Google', '에이전트와 데이터 가공의 AI 처리(Gemini: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과)', '미국'],
-      ['Google LLC', '서비스 서버와 데이터베이스 운영(Google Cloud Compute Engine, us-west1 오리건 리전)', '미국'],
-      ['Cloudflare, Inc.', '데이터셋 파일과 암호화한 백업 사본 보관(Cloudflare R2)', '미국 등 Cloudflare 데이터센터 소재국'],
+      ['Render Services, Inc.', '서비스 서버와 세션 캐시 운영(Render, 싱가포르 리전)', '싱가포르(미국 법인)'],
+      ['Neon', '데이터베이스 운영(Neon, AWS 싱가포르 리전)', '싱가포르(미국 법인)'],
+      ['Cloudflare, Inc.', '웹 화면 전송과 API 요청 중계(Cloudflare Pages), 데이터셋 파일과 암호화한 백업 사본 보관(Cloudflare R2)', '미국 등 Cloudflare 데이터센터 소재국'],
+      ['GitHub, Inc.', '암호화한 백업 작업 실행(평문을 보관하지 않음)', '미국'],
       ['Sendinblue SAS(Brevo)', '초대·알림 메일 발송(이메일 주소, 메일 본문)', '프랑스'],
     ]} />
     <P>국외 이전 세부 사항(개인정보 보호법 제28조의8):</P>
     <Table head={['항목', '내용']} rows={[
-      ['이전받는 자', 'Google LLC(서버·데이터베이스), Cloudflare, Inc.(파일·백업), Sendinblue SAS(메일). 연락처는 각 회사의 개인정보 문의 창구'],
-      ['이전되는 국가', '미국(Google Cloud us-west1), 미국 등 Cloudflare 데이터센터 소재국, 프랑스'],
+      ['이전받는 자', 'Render Services, Inc.(서버·세션 캐시), Neon(데이터베이스), Cloudflare, Inc.(화면 전송·요청 중계·파일·백업), GitHub, Inc.(백업 작업 실행), Sendinblue SAS(메일). 연락처는 각 회사의 개인정보 문의 창구'],
+      ['이전되는 국가', '싱가포르(Render 서버, Neon 데이터베이스), 미국 등 Cloudflare 데이터센터 소재국, 미국(GitHub), 프랑스(Brevo)'],
       ['이전 항목', '1항의 회원·기기·결제·활동 기록 전부, 이용자가 연결한 데이터와 암호화한 연결 키, 업로드·수집한 데이터셋 파일, 이들의 암호화 백업'],
-      ['이전 목적', '서비스 제공을 위한 서버 운영, 데이터 보관, 백업과 복구, 메일 발송'],
+      ['이전 목적', '서비스 제공을 위한 화면 전송과 요청 중계, 서버 운영, 데이터 보관, 백업과 복구, 메일 발송'],
       ['이전 시기와 방법', '서비스를 이용할 때마다 암호화된 네트워크(TLS)로 전송하고 저장합니다. 백업은 운영자 키로 암호화한 뒤 보냅니다'],
-      ['보유·이용 기간', '탈퇴하거나 위탁 계약이 끝날 때까지(3항의 기간). 지운 데이터의 백업 사본은 최대 14일 안에 삭제됩니다'],
+      ['보유·이용 기간', '탈퇴하거나 위탁 계약이 끝날 때까지(3항의 기간). 요청 중계(Cloudflare)는 보관하지 않고 넘기기만 합니다. 지운 데이터의 백업 사본은 최대 14일 안에 삭제됩니다'],
     ]} />
     <P>근거: 서비스 제공 계약의 이행에 필요한 처리위탁·보관으로서 이 처리방침에 공개합니다(같은 법 제28조의8 제1항 제3호). 서버 보관과 백업은 서비스 제공에 꼭 필요하므로, 국외 이전을 거부하면 서비스를 이용할 수 없습니다. 거부나 문의는 {BIZ.email}로 보내 주세요.</P>
     <P>에이전트와 데이터 가공은 이용자가 요청을 보낼 때만 Google(Gemini)로 내용을 보냅니다. 조회 결과 중 이름, 이메일, 전화번호처럼 보이는 값과 자유 텍스트는 가린 뒤 보냅니다.</P>
