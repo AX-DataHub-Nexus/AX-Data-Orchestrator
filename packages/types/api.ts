@@ -5026,6 +5026,7 @@ export interface operations {
     operator_log_api_v1_admin_operator_log_get: {
         parameters: {
             query?: {
+                acts_only?: boolean;
                 page?: number;
                 size?: number;
             };
