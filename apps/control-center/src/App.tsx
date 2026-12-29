@@ -7,6 +7,7 @@ import { Splash } from './components/Splash'
 import { INVITE_KEY } from './pages/AcceptInvite'
 
 const Console = page(() => import('./pages/Console').then((m) => m.Console))
+const Admin = page(() => import('./pages/Admin').then((m) => m.Admin))
 const Landing = page(() => import('./pages/Landing').then((m) => m.Landing))
 const booting = window.location.pathname.startsWith('/app')
 if (booting) void import('./pages/Console')  // fetch the console chunk while the session check runs, not after it
@@ -43,7 +44,8 @@ export default function App() {
     return () => window.removeEventListener(SIGNED_OUT, onGone)
   }, [])
 
-  const inApp = path.startsWith('/app')
+  const admin = path === '/admin'
+  const inApp = path.startsWith('/app') || admin
   // Signed out in the console: our own Google-only login page, which comes back here afterwards.
   useEffect(() => { if (inApp && user === null) navigate(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`, true) }, [inApp, user])
 
@@ -58,5 +60,6 @@ export default function App() {
   }
   const overlay = splash ? <Splash session={user !== undefined} done={ready} /> : null
   if (!user) return overlay ?? wait
+  if (admin) return <Suspense fallback={wait}><Admin /></Suspense>
   return <><Suspense fallback={overlay ? null : wait}><Ready on={setReady} /><Console path={path} /></Suspense>{overlay}</>
 }

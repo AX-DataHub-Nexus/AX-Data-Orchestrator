@@ -4,6 +4,7 @@ becomes NET.MAIL_FAILED with only the exception type as detail. Invitation links
 import logging
 import smtplib
 import ssl
+import time
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 from html import escape
@@ -13,6 +14,7 @@ import httpx
 from .config import (APP_ENV, BREVO_API_KEY, CONSOLE_URL, MAIL_FROM, MAIL_TRANSPORT, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT,
                      SMTP_STARTTLS, SMTP_USER)
 from .errors import UdcpError
+from .ratelimit import _client
 
 log = logging.getLogger("udcp.mail")
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"  # a fixed platform host, like billing's TOSS_API; freetier counts it
@@ -111,6 +113,16 @@ def _deliver(msg: EmailMessage) -> None:
     except (OSError, UnicodeError, httpx.HTTPError) as e:  # SMTPException is an OSError; no host or address leaks
         log.warning("mail delivery failed via %s: %s", MAIL_TRANSPORT, type(e).__name__)
         raise UdcpError("NET.MAIL_FAILED", f"{MAIL_TRANSPORT}: {type(e).__name__}") from None
+    count_sent(sum(1 for _, a in getaddresses([msg["To"] or "", msg["Bcc"] or ""]) if a))  # Brevo counts To and Bcc
+
+
+def count_sent(n: int) -> None:
+    """Recipients sent this UTC day (Brevo free: 300 a day), for the operator console. Best-effort: never fails a mail."""
+    key = f"udcp:mail:sent:{int(time.time() // 86_400)}"
+    try:
+        _client().pipeline().incrby(key, n).expire(key, 2 * 86_400).execute()
+    except Exception as e:  # noqa: BLE001
+        log.warning("mail counter unavailable (%s)", type(e).__name__)
 
 
 def _smtp(msg: EmailMessage) -> None:
