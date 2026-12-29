@@ -6248,6 +6248,16 @@
     "operationId": "operator_log_api_v1_admin_operator_log_get",
     "parameters": [
      {
+      "name": "acts_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Acts Only"
+      }
+     },
+     {
       "name": "page",
       "in": "query",
       "required": false,

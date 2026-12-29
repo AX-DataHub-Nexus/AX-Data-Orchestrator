@@ -23,6 +23,7 @@ month): for R2 this prevents a bill, for Render egress (5 GB a month) an outage 
 - Months: UTC for every counter (Render's billing cycle start 확인 필요).
 - Guard only when UDCP_FREE_TIER_GUARD=on (render.yaml). Off: nothing is counted and nothing refused.
 """
+import contextlib
 import contextvars
 import ipaddress
 import logging
@@ -242,11 +243,17 @@ def cached_usage() -> dict[str, tuple[int, int]]:
     return {c: (level(c), cap) for c, cap in GLOBAL.items()}
 
 
-def usage() -> dict[str, tuple[int, int]]:
-    """counter -> (used, cap) for the whole platform this month; storage is the current level."""
-    out = {c: (_db("select platform.free_used(:m, :c) as v", m=month(c), c=c).v, cap) for c, cap in GLOBAL.items()}
-    out["r2_storage_bytes"] = (_db("select total from platform.stored_bytes_of(null)").total, STORAGE_CAP)
-    return out
+def usage(conn=None) -> dict[str, tuple[int, int]]:
+    """counter -> (used, cap) for the whole platform this month; storage is the current level. One statement, on the
+    caller's connection when it has one."""
+    from sqlalchemy import text
+
+    from .db import engine
+    sql = "select " + ", ".join(f"platform.free_used(:m, '{c}') as {c}" for c in GLOBAL) + \
+        ", (select total from platform.stored_bytes_of(null)) as r2_storage_bytes"
+    with contextlib.nullcontext(conn) if conn is not None else engine.connect() as c:
+        row = c.execute(text(sql), {"m": month("")}).mappings().one()
+    return {k: (row[k], cap) for k, cap in (GLOBAL | {"r2_storage_bytes": STORAGE_CAP}).items()}
 
 
 class EgressMeter:
