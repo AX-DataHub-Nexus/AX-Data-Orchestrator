@@ -50,8 +50,16 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   const cards = useMemo(() => mergeCards<ConnectInput>(msgs.flatMap((m) => m.proposals ?? [])), [msgs])
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { api<Workspace>('/tenants/current', { tenant }).then(setWs, setError) }, [tenant])
-  // analysis failed: still offer the questions that need no connection data
-  useEffect(() => { if (active) starters(tenant).then(setTips, () => setTips([{ title: '데이터셋 품질 점검', prompt: '지금 가진 데이터셋의 품질을 점검하고 개선점을 알려 줘', why: '연결 분석을 못 해서 기본 질문을 보여 드려요' }])) }, [tenant, active])
+  // starters read the connections and up to four catalogs: only for an empty chat, once per workspace, not on every return to it
+  const [restoring, setRestoring] = useState(() => !!recall())
+  const tipsFor = useRef<string | null>(null)
+  const blank = active && !restoring && msgs.length === 0
+  useEffect(() => {
+    if (!blank || tipsFor.current === tenant) return
+    tipsFor.current = tenant
+    // analysis failed: still offer the questions that need no connection data
+    starters(tenant).then(setTips, () => setTips([{ title: '데이터셋 품질 점검', prompt: '지금 가진 데이터셋의 품질을 점검하고 개선점을 알려 줘', why: '연결 분석을 못 해서 기본 질문을 보여 드려요' }]))
+  }, [tenant, blank])
   // smooth only between turns: per streamed fragment it queues animations, and reduced motion means none
   useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: busy || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [msgs, busy])
   // the free allowance changes with every message: refetch after each one and when the tab comes back, newest request wins
@@ -120,7 +128,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
     } catch (err) {
       if (err instanceof ApiError && err.problem.error_code === 'VAL.NOT_FOUND') remember(null)
       if (!quiet) setError(err)
-    } finally { setConvs(null) }
+    } finally { setConvs(null); setRestoring(false) }
   }, [tenant, remember])
   useEffect(() => { const id = recall(); if (id) void open(id, true) }, [recall, open])
   const forget = async (id: string) => {
