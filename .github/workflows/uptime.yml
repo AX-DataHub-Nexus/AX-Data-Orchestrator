@@ -1,0 +1,17 @@
+# Uptime probe for the live API through the Pages proxy. A failed run makes GitHub mail the repo's workflow owner.
+# livez never touches the DB, so Neon still suspends; it does keep Render warm (~744 of the workspace's 750 free
+# instance-hours), which is why nothing else may run on Render (ADR-0016). Public repo: Actions minutes are free.
+name: uptime
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency: uptime
+jobs:
+  livez:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: livez answers 200
+        run: curl -fsS --retry 3 --retry-delay 20 --retry-all-errors --max-time 60 https://ax-cdp-product.pages.dev/api/v1/livez
