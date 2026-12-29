@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { reducedMotion } from '../lib/motion'
 
 // Boot splash: a fixed overlay (no layout shift) shown only while the app is really loading.
 // Entrance: tile settles, route draws, nodes pop, letters rise. The line under it follows real boot steps:
@@ -18,7 +19,7 @@ export function Splash({ session, done }: { session: boolean; done: boolean }) {
   // Pointer parallax: written straight to CSS variables, so moving the mouse never re-renders.
   useEffect(() => {
     const el = root.current
-    if (!el || !matchMedia('(pointer: fine) and (prefers-reduced-motion: no-preference)').matches) return
+    if (!el || !matchMedia('(pointer: fine)').matches || reducedMotion()) return
     const move = (e: PointerEvent) => {
       el.style.setProperty('--mx', (e.clientX / innerWidth - 0.5).toFixed(3))
       el.style.setProperty('--my', (e.clientY / innerHeight - 0.5).toFixed(3))
