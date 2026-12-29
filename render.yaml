@@ -1,0 +1,72 @@
+# Render Blueprint (ADR-0016): one free web service + one free Key Value, Singapore. Spec: https://render.com/docs/blueprint-spec
+# Values here are not secrets. Secrets are `sync: false` (asked once in the Dashboard when the Blueprint is created;
+# later Blueprint syncs ignore them). Deploying needs the user's approval (AGENTS.md rule 3). Steps: docs/operations/deploy.md.
+#
+# Secret files (Dashboard → ax-cdp-product → Environment → Secret Files; a Blueprint cannot declare them):
+#   udcp_kek             KEK keyring `kid:base64,…`   -> /etc/secrets/udcp_kek             (UDCP_KEK_FILE)
+#   udcp_session_secret  48 random bytes, base64      -> /etc/secrets/udcp_session_secret  (UDCP_SESSION_SECRET_FILE)
+# They are read by group 1000 (the image puts user udcp in it). A KEK in an environment variable is refused (ADR-0016 §6).
+# Never here: migrator/owner/backup DB passwords, BACKUP_* (GitHub Environment `backup`), the backup private key.
+services:
+  - type: web
+    name: ax-cdp-product
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./apps/api-server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/livez  # touches neither the DB nor the KV, so Neon can sleep (ADR-0016 §3)
+    autoDeployTrigger: "off"  # manual deploys only (500 build minutes/month)
+    envVars:
+      - {key: APP_ENV, value: production}
+      # one process: API + in-process worker thread (ADR-0016 §2, §4)
+      - {key: UDCP_INPROCESS_WORKER, value: "1"}
+      - {key: UDCP_WORKER_SLOTS, value: "1"}
+      - {key: WEB_CONCURRENCY, value: "1"}
+      - {key: UDCP_SWEEP_EVERY, value: "3600"}
+      - {key: UDCP_DB_NULLPOOL, value: "1"}  # Neon pooler, no idle connections that keep the compute awake
+      - {key: UDCP_MAX_RAW_MB, value: "10"}
+      - {key: UDCP_XLSX_MAX_ROWS, value: "15000"}
+      - {key: UDCP_JSONL_CACHE_MB, value: "16"}
+      # Neon pooler endpoints (-pooler, sslmode=require&channel_binding=require), postgresql+psycopg://
+      - {key: DATABASE_URL_APP, sync: false}
+      - {key: DATABASE_URL_SYSTEM, sync: false}
+      # Render Key Value over the private network (no password, not counted as egress)
+      # For Key Value the Blueprint gives only connectionString (redis://red-xxxx:6379), and udcp reads host/port:
+      # copy the `red-xxxx` host of the KV's internal URL into VALKEY_HOST once.
+      - {key: VALKEY_HOST, sync: false}
+      - {key: VALKEY_PORT, value: "6379"}
+      # secrets
+      - {key: UDCP_SECRET_SOURCE, value: render}
+      - {key: UDCP_KEK_FILE, value: /etc/secrets/udcp_kek}
+      - {key: UDCP_SESSION_SECRET_FILE, value: /etc/secrets/udcp_session_secret}
+      - {key: UDCP_ORIGIN_SECRET, sync: false}  # same value as the Pages Production ORIGIN_SECRET
+      - {key: CONSOLE_URL, value: "https://ax-cdp-product.pages.dev"}  # change if Pages adds a suffix
+      - {key: GOOGLE_CLIENT_ID, sync: false}
+      - {key: GOOGLE_CLIENT_SECRET, sync: false}
+      # R2 app bucket, app token (Object Read & Write on cdp-product-001 only)
+      - {key: S3_ENDPOINT, sync: false}  # https://<account id>.r2.cloudflarestorage.com
+      - {key: S3_REGION, value: auto}
+      - {key: S3_BUCKET_RAW, value: cdp-product-001}
+      - {key: S3_ACCESS_KEY, sync: false}
+      - {key: S3_SECRET_KEY, sync: false}
+      # mail: Render free blocks 25/465/587, so the Brevo HTTPS API (ADR-0016 §8)
+      - {key: MAIL_TRANSPORT, value: brevo}
+      - {key: BREVO_API_KEY, sync: false}
+      - {key: MAIL_FROM, sync: false}
+      # free plans (ADR-0016 §7); UDCP_OTLP_URL stays unset: no trace/log/metric push in production
+      - {key: UDCP_FREE_TIER_GUARD, value: "on"}
+      - {key: UDCP_FREE_EGRESS_SOFT_MB, value: "3000"}
+      - {key: UDCP_FREE_EGRESS_MB, value: "3500"}
+      - {key: UDCP_FREE_EGRESS_RESERVE_MB, value: "4000"}
+      - {key: UDCP_SIGNUP, value: open}  # anyone signs in and makes a workspace (user decision 2026-12-29); free-tier guard still caps usage
+      - {key: UDCP_SIGNUP_ALLOW, sync: false}
+      - {key: UDCP_BILLING, value: "off"}
+      - {key: GEMINI_API_KEY, sync: false}
+
+  - type: keyvalue
+    name: ax-cdp-product-kv
+    plan: free  # 25 MB, 50 connections, not persistent: a restart signs everyone out (ADR-0016 §7)
+    region: singapore
+    maxmemoryPolicy: noeviction  # sessions must fail closed, never be evicted silently
+    ipAllowList: []  # private network only

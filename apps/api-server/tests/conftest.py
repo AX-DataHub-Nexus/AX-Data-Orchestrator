@@ -5,6 +5,12 @@ from pathlib import Path
 
 import pytest
 
+os.environ.setdefault("UDCP_FREE_TIER_GUARD", "off")  # before .env: only test_freetier turns the guard on
+os.environ.setdefault("UDCP_OTLP_URL", "")  # tests never push ops metrics (udcp.metrics)
+os.environ.setdefault("UDCP_BILLING", "on")  # before .env: the top-up tests need it, .env.example says off
+# before .env: tests mail the local Mailpit only, never the real provider .env may name
+os.environ.update(MAIL_TRANSPORT="smtp", SMTP_HOST="127.0.0.1", SMTP_STARTTLS="0", SMTP_USER="", SMTP_PASSWORD="",
+                  SMTP_PORT=os.environ.get("MAILPIT_SMTP_PORT") or "11025")
 for line in (Path(__file__).resolve().parents[3] / ".env").read_text().splitlines():
     if "=" in line and not line.lstrip().startswith("#"):
         k, v = line.split("=", 1)

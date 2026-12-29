@@ -1,23 +1,21 @@
-"""Authentication + workspace flows against the real Keycloak realm and Postgres (no mocks)."""
-import os
+"""Authentication + workspace flows: real BFF sessions (tests/idp.py), real Valkey and Postgres (no mocks)."""
 import time
 import uuid
-
-import httpx
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-import kc
-from test_members import join
-from udcp.config import OIDC_AUDIENCE, OIDC_ISSUER
+import idp
+from test_members import h, join
 from udcp.main import app
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
-PUBLIC = {"/api/v1/health", "/api/v1/meta/state-machines"}
+PUBLIC = {"/api/v1/health", "/api/v1/livez", "/api/v1/meta/state-machines", "/api/v1/meta/egress", "/api/v1/auth/login",
+          "/api/v1/auth/callback", "/api/v1/auth/session", "/api/v1/auth/logout",
+          "/api/v1/auth/dev-login", "/api/v1/status", "/api/v1/hooks/{cid}"}  # status: public page; hooks: HMAC-signed
 
 
 @pytest.fixture
@@ -25,7 +23,7 @@ def user():
     users = []
 
     def make(verified=True):
-        u = kc.User(verified)
+        u = idp.User(verified)
         users.append(u)
         return u
     yield make
@@ -34,8 +32,7 @@ def user():
 
 
 def auth(u, tenant=None):
-    h = {"Authorization": "Bearer " + u.token()}
-    return h | ({"X-Tenant-Id": str(tenant)} if tenant else {})
+    return h(u, tenant)
 
 
 def slug():
@@ -57,23 +54,23 @@ def test_malformed_token_rejected(token):
     assert r.status_code == 401 and r.json()["error_message"] == "로그인이 필요합니다."
 
 
-def test_forged_token_rejected():
+def test_any_bearer_but_an_api_token_is_refused():
+    """Review H4: no person Bearer path at all. A JWT, even well formed and validly signed, is 401, and a Bearer never
+    falls back to the session cookie."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = int(time.time())
-    forged = jwt.encode({"iss": OIDC_ISSUER, "aud": OIDC_AUDIENCE, "sub": "attacker", "email_verified": True,
-                         "iat": now, "exp": now + 300}, key, algorithm="RS256", headers={"kid": "forged"})
-    assert client.get("/api/v1/me", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
-    hs = jwt.encode({"iss": OIDC_ISSUER, "aud": OIDC_AUDIENCE, "sub": "x", "iat": now, "exp": now + 300}, "k" * 32)
+    for claims in ({"iss": "https://accounts.google.com", "aud": "x", "sub": "attacker", "email_verified": True},
+                   {"sub": "x"}):
+        forged = jwt.encode(claims | {"iat": now, "exp": now + 300}, key, algorithm="RS256", headers={"kid": "forged"})
+        r = client.get("/api/v1/me", headers={"Authorization": f"Bearer {forged}"})
+        assert r.status_code == 401 and r.json()["error_code"] == "AUTH.UNAUTHENTICATED"
+    hs = jwt.encode({"sub": "x", "iat": now, "exp": now + 300}, "k" * 32)
     assert client.get("/api/v1/me", headers={"Authorization": f"Bearer {hs}"}).status_code == 401
 
 
-def test_unverified_email_gets_no_token(user):
-    # realm verifyEmail=true: Keycloak refuses to issue tokens until the address is verified.
-    # The API's own email_verified check (udcp.auth.principal) stays as defence in depth.
-    import httpx
-    with pytest.raises(httpx.HTTPStatusError) as e:
-        user(verified=False).token()
-    assert e.value.response.status_code == 400
+def test_bearer_does_not_fall_back_to_the_cookie(user):
+    r = client.get("/api/v1/me", headers=auth(user()) | {"Authorization": "Bearer eyJ.x.y"})
+    assert r.status_code == 401
 
 
 def test_signup_to_workspace_flow(user):
@@ -118,44 +115,13 @@ def test_invalid_input_does_not_echo_submitted_values(user):
     assert secret not in r.text
 
 
-def _tokens(u) -> dict:
-    r = httpx.post(f"{kc.BASE}/realms/udcp/protocol/openid-connect/token", data={
-        "grant_type": "password", "client_id": "udcp-dev-tests", "client_secret": os.environ["KEYCLOAK_DEV_TEST_CLIENT_SECRET"],
-        "username": u.email, "password": u.password, "scope": "openid"})
-    r.raise_for_status()
-    return r.json()
-
-
-def _refresh(rt: str):
-    return httpx.post(f"{kc.BASE}/realms/udcp/protocol/openid-connect/token", data={
-        "grant_type": "refresh_token", "client_id": "udcp-dev-tests",
-        "client_secret": os.environ["KEYCLOAK_DEV_TEST_CLIENT_SECRET"], "refresh_token": rt})
-
-
-def test_refresh_token_is_single_use(user):
-    # realm policy (scripts/keycloak-sync.py): a stolen refresh token dies once either party uses it
-    rt = _tokens(user())["refresh_token"]
-    assert _refresh(rt).status_code == 200
-    assert _refresh(rt).status_code == 400
-
-
-def test_revoked_refresh_token_cannot_renew(user):
-    # what the console does on logout (oidc-client-ts revokeTokensOnSignout)
-    rt = _tokens(user())["refresh_token"]
-    r = httpx.post(f"{kc.BASE}/realms/udcp/protocol/openid-connect/revoke", data={
-        "client_id": "udcp-dev-tests", "client_secret": os.environ["KEYCLOAK_DEV_TEST_CLIENT_SECRET"],
-        "token": rt, "token_type_hint": "refresh_token"})
-    assert r.status_code == 200
-    assert _refresh(rt).status_code == 400
-
-
 def test_removed_member_loses_access_with_the_same_token(user):
-    # access tokens live 5 minutes, but workspace access is checked against the DB on every request
+    # the session stays signed in, but workspace access is checked against the DB on every request
     owner, member = user(), user()
     s = slug()
     tid = client.post("/api/v1/tenants", headers=auth(owner), json={"slug": s, "name": "R"}).json()["id"]
     join(owner, tid, member, "viewer")
-    token = {"Authorization": "Bearer " + member.token(), "X-Tenant-Id": tid}
+    token = auth(member, tid)
     assert client.get("/api/v1/tenants/current", headers=token).status_code == 200
     sub = client.get("/api/v1/me", headers=token).json()["sub"]
     assert client.delete(f"/api/v1/members/{sub}", headers=auth(owner, tid)).status_code == 204

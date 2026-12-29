@@ -1,0 +1,124 @@
+import { useEffect, useState } from 'react'
+import { api, type Dataset } from '../../lib/api'
+import { Icon } from '../../lib/icons'
+import { navigate } from '../../lib/nav'
+import { btn, Chip, ErrorBox } from '../../lib/ui'
+import { TAP } from './Ext'
+
+const DONE = ['COMPLETED', 'FAILED', 'CANCELLED']
+// What the worker does for an import, in order (worker ingest → profile.analyze). Decorative pacing only: the real
+// state is the job_state chip, and the report below comes from the stored profile.
+const STEPS = ['응답 받기', '열 구조 읽기', '형식 판별', '개인정보 검사', '품질 점검']
+const PCT = (n: number | undefined) => `${Math.round((n ?? 0) * 100)}%`
+const TYPE_KO: Record<string, string> = { string: '글자', integer: '정수', number: '숫자', boolean: '참/거짓', array: '목록', object: '객체', null: '비어 있음' }
+
+function Analyzing({ state }: { state: string }) {
+  const [step, setStep] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setStep((s) => Math.min(s + 1, STEPS.length - 1)), 1400)
+    return () => clearInterval(t)
+  }, [])
+  return (
+    <div className="grid gap-2.5">
+      <p role="status" className="flex items-center gap-2 text-sub"><Chip>{state === 'RUNNING' ? '분석 중' : '대기 중'}</Chip>데이터를 가져와 분석하고 있어요</p>
+      <ol aria-hidden="true" className="flex flex-wrap gap-1.5">
+        {STEPS.map((s, n) => (
+          <li key={s} className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] transition-colors duration-500 ${n < step ? 'bg-primary/10 text-primary-text' : n === step ? 'bg-white text-ink ring-1 ring-primary/40' : 'bg-white text-sub'}`}>
+            <span className={`size-1.5 rounded-full ${n < step ? 'bg-primary' : n === step ? 'animate-pulse bg-primary' : 'bg-grey-300'}`} />{s}
+          </li>
+        ))}
+      </ol>
+      <div className="h-1 overflow-hidden rounded-full bg-grey-200"><div className="h-full origin-left rounded-full bg-primary/60 transition-transform duration-700" style={{ transform: `scaleX(${((step + 1) / STEPS.length) * 0.9})` }} /></div>
+    </div>
+  )
+}
+
+// The analysis report: real profile output of the stored version (rows, columns, types, missing values, PII, issues).
+function Report({ d }: { d: Dataset }) {
+  const l = d.latest
+  if (!l) return null
+  const sugg = l.suggestions ?? []
+  const key = sugg.find((s) => s.code === 'KEY')?.field
+  const issues = sugg.filter((s) => s.code !== 'KEY')
+  return (
+    <div className="grid gap-2.5">
+      <dl className="grid grid-cols-3 gap-2 text-center">
+        {[['행', l.row_count.toLocaleString()], ['열', String(l.fields.length)], ['개인정보 열', String(l.fields.filter((f) => f.pii).length)]].map(([k, v]) => (
+          <div key={k} className="rounded-lg bg-white px-2 py-2"><dt className="text-[12px] text-sub">{k}</dt><dd className="text-[16px] font-semibold tabular-nums text-ink">{v}</dd></div>
+        ))}
+      </dl>
+      {l.fields.length > 0 && (
+        <div className="max-h-56 overflow-auto rounded-lg bg-white">
+          <table className="w-full text-left text-[13px]">
+            <caption className="sr-only">열별 형식과 빈 값 비율</caption>
+            <thead className="sticky top-0 bg-white text-[12px] text-sub"><tr><th scope="col" className="px-2.5 py-1.5 font-semibold">열</th><th scope="col" className="px-2.5 py-1.5 font-semibold">형식</th><th scope="col" className="px-2.5 py-1.5 text-right font-semibold">빈 값</th></tr></thead>
+            <tbody className="divide-y divide-grey-100">
+              {l.fields.slice(0, 50).map((f) => (
+                <tr key={f.name}>
+                  <td className="max-w-[14rem] truncate px-2.5 py-1.5 font-mono text-[12.5px] text-body" title={f.name}>{f.name}{f.name === key && <Chip tone="ok">키 후보</Chip>}{f.pii && <Chip tone="warn">개인정보</Chip>}</td>
+                  <td className="px-2.5 py-1.5 text-sub">{f.format === 'date' ? '날짜' : TYPE_KO[f.type ?? ''] ?? f.type}</td>
+                  <td className={`px-2.5 py-1.5 text-right tabular-nums ${(f.null_rate ?? 0) >= 0.5 ? 'text-err' : 'text-sub'}`}>{PCT(f.null_rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {issues.length > 0 && (
+        <ul className="grid gap-1 text-[13px]">
+          {issues.slice(0, 8).map((s, n) => <li key={n} className="flex gap-2"><Chip tone={s.level === 'warn' ? 'warn' : 'blue'}>{s.level === 'warn' ? '확인' : '참고'}</Chip><span className="text-body">{s.message}</span></li>)}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+// One import run in the chat: analysis while the job runs (polls briefly, no endless polling), then the report and
+// the next step (processing).
+export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; onAsk?: (t: string) => void }) {
+  const [d, setD] = useState<Dataset | null>(null)
+  const [late, setLate] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const [round, setRound] = useState(0)  // bumped by "다시 가져오기": polls the new run
+  const [retrying, setRetrying] = useState(false)
+  useEffect(() => {
+    let n = 0, stop = false, t: ReturnType<typeof setTimeout>
+    const tick = async () => {
+      try {
+        const x = await api<Dataset>(`/datasets/${id}`, { tenant, poll: n > 0 })
+        if (stop) return
+        setD(x)
+        if (x.job_state && DONE.includes(x.job_state) && (round === 0 || n > 0)) return
+      } catch (err) { if (!stop) setError(err); return }
+      if (++n >= 45) { setLate(true); return }  // about 90 seconds; the data page keeps tracking it
+      t = setTimeout(() => void tick(), 2000)
+    }
+    void tick()
+    return () => { stop = true; clearTimeout(t) }
+  }, [tenant, id, round])
+  const retry = async () => {
+    setRetrying(true); setError(null)
+    try { await api(`/datasets/${id}/refresh`, { tenant, method: 'POST' }); setLate(false); setD(null); setRound((r) => r + 1) } catch (err) { setError(err) } finally { setRetrying(false) }
+  }
+  const st = d?.job_state ?? 'QUEUED'
+  const failed = st === 'FAILED' || st === 'CANCELLED'
+  return (
+    <div className="grid gap-2.5 rounded-xl bg-grey-50 px-3 py-3 text-[14px]">
+      {st === 'COMPLETED' ? <>
+        <p role="status" className="flex flex-wrap items-center gap-2"><Chip tone="ok">분석 완료</Chip><span className="text-body">{(d?.row_count ?? 0).toLocaleString()}행을 가져왔어요</span></p>
+        {d && <Report d={d} />}
+      </> : failed ? <p role="status" className="text-err">가져오지 못했어요{d?.job_error_message || d?.job_error ? `: ${d.job_error_message ?? d.job_error}` : ''}</p>
+        : late ? <p role="status" className="text-sub">아직 가져오는 중이에요. 데이터 화면에서 이어서 볼 수 있어요.</p> : <Analyzing state={st} />}
+      <ErrorBox error={error} />
+      <div className="flex flex-wrap gap-2">
+        {st === 'COMPLETED' && <>
+          {onAsk && <button type="button" className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => onAsk(`데이터셋 ${id}의 분석 리포트를 보고 가공 파이프라인을 제안해 줘.`)}><Icon name="spark" className="size-4" />AI에게 가공 제안 받기</button>}
+          <button type="button" className={`${btn(onAsk ? 'weak' : 'primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/pipelines?dataset=${id}`)}><Icon name="layers" className="size-4" />데이터 가공하기</button>
+          <button type="button" className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => navigate(`/app/api-docs?dataset=${id}`)}><Icon name="code" className="size-4" />API 문서</button>
+        </>}
+        {failed && <button type="button" className={`${btn('primary', 'sm')} ${TAP}`} disabled={retrying} onClick={() => void retry()}>{retrying ? '다시 요청하는 중…' : '다시 가져오기'}</button>}
+        <button type="button" className={`${btn('grey', 'sm')} ${TAP}`} onClick={() => navigate('/app/data')}>데이터 화면에서 보기</button>
+      </div>
+    </div>
+  )
+}

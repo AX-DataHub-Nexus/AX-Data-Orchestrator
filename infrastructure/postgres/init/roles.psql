@@ -3,26 +3,54 @@
 --   udcp_owner    NOLOGIN   owns every schema/table (migrations SET ROLE to it)
 --   udcp_migrator LOGIN     member of udcp_owner; Alembic only
 --   udcp_app      LOGIN     API runtime: DML granted per table by migrations, no DDL, subject to RLS
---   udcp_system   LOGIN     BYPASSRLS: dispatcher, outbox relay, reaper, tenant provisioning. Never in the API process.
+--   udcp_system   LOGIN     BYPASSRLS: dispatcher, outbox relay, reaper, tenant provisioning. Never in the API process,
+--                           except the production in-process worker UDCP_INPROCESS_WORKER=1 (ADR-0016 §2, AGENTS.md).
 --   udcp_reader   LOGIN     read-only mart access (SQL Studio/BI)
+--   udcp_backup   NOLOGIN   always exists (so migrations can grant to it); LOGIN only while PG_BACKUP_PASSWORD is set:
+--                           pg_dump + usage check from GitHub Actions (ADR-0016 §5). pg_read_all_data, BYPASSRLS where
+--                           allowed; function grants and fallback policies in database/migrations/rls_fallback.py
+-- Neon (ADR-0016 §5): run as neondb_owner over the DIRECT (non-pooled) endpoint, PG_DATABASE=udcp created beforehand:
+--   psql "postgresql://neondb_owner@<direct host>/udcp?sslmode=require" -f infrastructure/postgres/init/roles.psql
+-- neondb_owner is not a superuser. Two guards below make that work: it gets SET (not INHERIT) on udcp_owner
+-- (PG16+: needed for CREATE SCHEMA AUTHORIZATION and ALTER DEFAULT PRIVILEGES FOR ROLE), and BYPASSRLS is given only if
+-- the running role has it itself (PG16+ rule). Whether Neon allows it is unverified (ADR-0016 P0): without it
+-- udcp_system/udcp_backup end NOBYPASSRLS and migration 0035 adds using(true) policies for them instead.
 \set ON_ERROR_STOP on
 \getenv app_pw PG_APP_PASSWORD
 \getenv reader_pw PG_READER_PASSWORD
 \getenv migrator_pw PG_MIGRATOR_PASSWORD
 \getenv system_pw PG_SYSTEM_PASSWORD
-\getenv keycloak_pw KEYCLOAK_DB_PASSWORD
+\getenv backup_pw PG_BACKUP_PASSWORD
 
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY['udcp_owner','udcp_migrator','udcp_app','udcp_system','udcp_reader']) r
+SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY['udcp_owner','udcp_migrator','udcp_app','udcp_system','udcp_reader','udcp_backup']) r
  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) \gexec
 
-ALTER ROLE udcp_owner    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-ALTER ROLE udcp_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'migrator_pw';
-ALTER ROLE udcp_app      LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'app_pw';
-ALTER ROLE udcp_system   LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS   PASSWORD :'system_pw';
-ALTER ROLE udcp_reader   LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'reader_pw';
+SELECT rolsuper AS is_super, (rolsuper OR rolbypassrls) AS can_bypass FROM pg_roles WHERE rolname = current_user \gset
+-- A non-superuser may not even name SUPERUSER/BYPASSRLS (PG16+), so the attributes are left out there (roles it
+-- creates start NOSUPERUSER NOBYPASSRLS anyway).
+\if :is_super
+\set su NOSUPERUSER
+\else
+\set su
+SELECT format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', r, current_user) FROM unnest(ARRAY['udcp_owner']) r \gexec
+\endif
+\if :can_bypass
+\set bypass BYPASSRLS
+\set nobypass NOBYPASSRLS
+\else
+\set bypass
+\set nobypass
+\echo 'roles.psql: this role cannot grant BYPASSRLS: udcp_system/udcp_backup get NOBYPASSRLS (migration 0035 policies)'
+\endif
+
+ALTER ROLE udcp_owner    NOLOGIN :su NOCREATEDB NOCREATEROLE :nobypass;
+ALTER ROLE udcp_migrator LOGIN :su NOCREATEDB NOCREATEROLE :nobypass PASSWORD :'migrator_pw';
+ALTER ROLE udcp_app      LOGIN :su NOCREATEDB NOCREATEROLE :nobypass PASSWORD :'app_pw';
+ALTER ROLE udcp_system   LOGIN :su NOCREATEDB NOCREATEROLE :bypass     PASSWORD :'system_pw';
+ALTER ROLE udcp_reader   LOGIN :su NOCREATEDB NOCREATEROLE :nobypass PASSWORD :'reader_pw';
 GRANT udcp_owner TO udcp_migrator;
 
 -- A stuck transaction must not stall the jobs queue.
@@ -50,16 +78,57 @@ CREATE SCHEMA IF NOT EXISTS dom      AUTHORIZATION udcp_owner;
 CREATE SCHEMA IF NOT EXISTS mart     AUTHORIZATION udcp_owner;
 
 -- DBs created before the split: everything udcp_app owned moves to udcp_owner.
+-- (Superuser only: a new Neon DB has none of these, and REASSIGN needs udcp_app's privileges.)
+\if :is_super
 REASSIGN OWNED BY udcp_app TO udcp_owner;
 ALTER DEFAULT PRIVILEGES FOR ROLE udcp_app IN SCHEMA mart REVOKE SELECT ON TABLES FROM udcp_reader;
+\endif
 
 -- Schema access only. Table privileges are granted per table in migrations (least privilege, e.g. append-only history).
+SET ROLE udcp_owner;  -- as the owner: a non-superuser runner (Neon) holds SET on it, not its privileges
 GRANT USAGE ON SCHEMA platform, audit TO udcp_app, udcp_system;
 GRANT USAGE ON SCHEMA mart TO udcp_reader;
 ALTER DEFAULT PRIVILEGES FOR ROLE udcp_owner IN SCHEMA mart GRANT SELECT ON TABLES TO udcp_reader;
+RESET ROLE;
 
--- Keycloak (identity) gets its own role and database: no access to UDCP schemas.
-SELECT 'CREATE ROLE keycloak' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'keycloak') \gexec
-ALTER ROLE keycloak LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'keycloak_pw';
-SELECT 'CREATE DATABASE keycloak OWNER keycloak' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'keycloak') \gexec
-REVOKE ALL ON DATABASE keycloak FROM PUBLIC;
+-- Backup role (ADR-0016 §5): read-only. Always present; it can log in only while PG_BACKUP_PASSWORD is set and non-empty
+-- (running this file without it, e.g. local `make db-roles`, turns an existing udcp_backup back to NOLOGIN).
+\set has_backup false
+\if :{?backup_pw}
+SELECT (:'backup_pw' <> '') AS has_backup \gset
+\endif
+\if :has_backup
+ALTER ROLE udcp_backup LOGIN :su NOCREATEDB NOCREATEROLE :bypass PASSWORD :'backup_pw';
+\else
+ALTER ROLE udcp_backup NOLOGIN :su NOCREATEDB NOCREATEROLE :bypass PASSWORD NULL;
+\endif
+ALTER ROLE udcp_backup SET statement_timeout = '0';  -- pg_dump of a large table
+SELECT format('GRANT CONNECT ON DATABASE %I TO udcp_backup', current_database()) \gexec
+-- pg_read_all_data: SELECT on every table and USAGE on every schema, tenant schemas created later included. Without it
+-- the backup would miss whole schemas, so a role that cannot grant it (Neon: unverified) stops here (review M3).
+DO $$ BEGIN
+  GRANT pg_read_all_data TO udcp_backup;
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE EXCEPTION 'roles.psql: cannot grant pg_read_all_data to udcp_backup'
+    USING HINT = 'run GRANT pg_read_all_data TO udcp_backup as a role with ADMIN on it, then rerun this file';
+END $$;
+
+-- Invariants (review M1): the runtime/login roles never inherit the cross-tenant roles and never bypass RLS.
+DO $$
+DECLARE bad text;
+BEGIN
+  WITH RECURSIVE up(member, role) AS (
+    SELECT m.member, m.roleid FROM pg_auth_members m
+    UNION SELECT up.member, m.roleid FROM up JOIN pg_auth_members m ON m.member = up.role)
+  SELECT string_agg(DISTINCT r.rolname || ' in ' || g.rolname, ', ') INTO bad
+    FROM up JOIN pg_roles r ON r.oid = up.member JOIN pg_roles g ON g.oid = up.role
+   WHERE r.rolname IN ('udcp_app', 'udcp_reader', 'udcp_migrator') AND g.rolname IN ('udcp_system', 'udcp_backup');
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'roles.psql: forbidden role membership: %', bad;
+  END IF;
+  SELECT string_agg(rolname, ', ') INTO bad FROM pg_roles
+   WHERE rolname IN ('udcp_app', 'udcp_reader', 'udcp_migrator') AND (rolsuper OR rolbypassrls);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'roles.psql: superuser or BYPASSRLS on a runtime role: %', bad;
+  END IF;
+END $$;

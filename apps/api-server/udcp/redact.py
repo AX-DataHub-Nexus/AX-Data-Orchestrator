@@ -12,7 +12,7 @@ PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----"), R),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), R),  # JWT
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + R),
-    (re.compile(r"\b(sk-ant-|sk-|sk_live_|rk_live_|ghp_|gho_|ghs_|github_pat_|xox[abpr]-|fc-|AIza|udcp_)[A-Za-z0-9_-]{8,}"), R),
+    (re.compile(r"\b(sk-ant-|sk-|sk_live_|rk_live_|ghp_|gho_|ghs_|github_pat_|xox[abpr]-|fc-|AIza|udcp_|nx_)[A-Za-z0-9_-]{8,}"), R),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), R),
     (re.compile(r"(?i)([a-z_-]*(?:password|passwd|secret|token|api[_-]?key|credential)[a-z_-]*['\"]?\s*[:=]\s*['\"]?)"
                 r"[^\s&,'\"}]+"), r"\1" + R),
@@ -34,7 +34,10 @@ def install() -> None:
 
     def factory(*args, **kwargs):
         rec = base(*args, **kwargs)
-        rec.msg, rec.args = redact(rec.getMessage()), None
+        if rec.name == "uvicorn.access" and isinstance(rec.args, tuple):  # its formatter unpacks args: keep the tuple
+            rec.args = tuple(redact(a) if isinstance(a, str) else a for a in rec.args)
+        else:
+            rec.msg, rec.args = redact(rec.getMessage()), None
         if rec.exc_info:
             rec.exc_text = redact("".join(traceback.format_exception(*rec.exc_info)))
             rec.exc_info = None
@@ -44,3 +47,5 @@ def install() -> None:
     logging.setLogRecordFactory(factory)
     for noisy in ("httpx", "httpcore"):  # their INFO lines carry full URLs (query-string keys)
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    # paramiko logs the bastion's own banner (attacker-chosen text) and tracebacks with host and user names
+    logging.getLogger("paramiko").setLevel(logging.CRITICAL)

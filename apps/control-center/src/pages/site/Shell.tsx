@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { BRANDS } from '../../lib/brands'
-import { BrandMark, Icon, Wordmark, type IconName } from '../../lib/icons'
+import { BrandMark } from '../../lib/brandmark'
+import { Icon, Wordmark, type IconName } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
-import { btn, Chip } from '../../lib/ui'
-import { LINKS, PRODUCTS, SOON, type Service } from './data'
+import { btn, Chip, skip } from '../../lib/ui'
+import { LINKS, PRODUCTS, type Service } from './data'
+import { CONTACT_HREF, OPERATOR, OPERATOR_DRAFT, STATUS_HREF } from '../../lib/operator'
 
 export type SiteProps = { signedIn: boolean; onStart: () => void; onLogin: () => void }
 
@@ -14,13 +15,12 @@ export function Link({ to, className, children, onNavigate }: { to: string; clas
     e.preventDefault()
     onNavigate?.()
     navigate(to)
-    window.scrollTo({ top: 0 })
   }
   return <a href={to} onClick={go} className={className} aria-current={window.location.pathname === to ? 'page' : undefined}>{children}</a>
 }
 
 export function SiteShell({ title, children, ...nav }: SiteProps & { title?: string; children: ReactNode }) {
-  useEffect(() => { document.title = title ? `${title} — Nexus` : 'Nexus — 모든 데이터를 하나의 플랫폼으로' }, [title])
+  useEffect(() => { document.title = title ? `${title} — Nexus` : 'Nexus — 데이터를 연결하고, 정리하고, API로' }, [title])
   // Scroll reveal: mark blocks as they enter; until JS runs, everything is simply visible.
   useEffect(() => {
     const root = document.documentElement
@@ -34,19 +34,28 @@ export function SiteShell({ title, children, ...nav }: SiteProps & { title?: str
   const cta = nav.signedIn ? '콘솔로 가기' : '무료로 시작하기'
   return (
     <div className="min-h-screen bg-white">
+      <a href="#main" className={skip}>본문으로 건너뛰기</a>
       <Header {...nav} cta={cta} />
-      <main>{children}</main>
+      <main id="main" tabIndex={-1} className="outline-none">{children}</main>
       <Footer {...nav} cta={cta} />
     </div>
   )
 }
 
 type NavProps = SiteProps & { cta: string }
+
 const navLink = 'rounded-[10px] px-3.5 py-2 text-[15px] font-medium text-body transition-colors hover:bg-grey-100 hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink'
 
 function Header({ signedIn, cta, onStart, onLogin }: NavProps) {
   const [mobile, setMobile] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
   const close = () => setMobile(false)
+  useEffect(() => {
+    if (!mobile) return
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMobile(false); toggle.current?.focus() } }
+    document.addEventListener('keydown', esc)
+    return () => document.removeEventListener('keydown', esc)
+  }, [mobile])
   return (
     <header className="sticky top-0 z-30 border-b border-grey-100 bg-white/90 backdrop-blur-md">
       <nav aria-label="주요 메뉴" className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-6">
@@ -58,7 +67,7 @@ function Header({ signedIn, cta, onStart, onLogin }: NavProps) {
         <div className="flex items-center gap-2">
           {!signedIn && <button className={`${btn('grey', 'sm')} max-md:hidden`} onClick={onLogin}>로그인</button>}
           <button className={`${btn('primary', 'sm')} max-[380px]:hidden`} onClick={onStart}>{cta}</button>
-          <button className="grid size-10 place-items-center rounded-[10px] text-ink hover:bg-grey-100 md:hidden" aria-expanded={mobile}
+          <button ref={toggle} className="grid size-10 place-items-center rounded-[10px] text-ink hover:bg-grey-100 md:hidden" aria-expanded={mobile}
             aria-controls="mobile-menu" aria-label={mobile ? '메뉴 닫기' : '메뉴 열기'} onClick={() => setMobile((m) => !m)}>
             <Icon name={mobile ? 'x' : 'menu'} className="size-5" />
           </button>
@@ -118,7 +127,7 @@ function ProductLinks({ onNavigate }: { onNavigate?: () => void }) {
           <Link to={p.to} onNavigate={onNavigate} className="flex items-start gap-3.5 rounded-xl p-3 transition-colors hover:bg-grey-50 aria-[current=page]:bg-grey-50">
             <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${p.live ? 'bg-primary text-white' : 'bg-primary-weak text-primary'}`}><Icon name={p.icon} className="size-5" /></span>
             <span>
-              <span className="flex items-center gap-2 text-[15px] font-semibold text-ink">{p.title}{!p.live && <span className="text-[12px] font-semibold text-sub">곧 열려요</span>}</span>
+              <span className="flex items-center gap-2 text-[15px] font-semibold text-ink">{p.title}{!p.live && <span className="text-[13px] font-semibold text-sub">곧 열려요</span>}</span>
               <span className="mt-0.5 block text-[14px] text-sub">{p.desc}</span>
             </span>
           </Link>
@@ -135,12 +144,12 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
       <div className="mx-auto grid max-w-[1200px] gap-12 px-6 pb-12 pt-16 md:grid-cols-[1.6fr_1fr_1fr_1fr] md:gap-8">
         <div>
           <Link to="/" className="inline-block"><Wordmark className="h-8 w-auto" /></Link>
-          <p className="mt-4 max-w-[17rem] text-[15px] leading-[1.7] text-sub">어디에 있든 모든 데이터를 하나의 플랫폼으로 모으고, 원하는 모양으로 가공해요.</p>
+          <p className="mt-4 max-w-[17rem] text-[15px] leading-[1.7] text-sub">원하는 데이터를 말하면 어디서 받는지 찾아 연결하고, 믿을 수 있는 데이터셋으로 만들어요.</p>
         </div>
         <nav aria-label="서비스">
           <p className="text-[14px] font-semibold text-ink">서비스</p>
           <ul className="mt-4 grid gap-3">
-            {PRODUCTS.map((p) => <li key={p.to}><Link to={p.to} className={col}>{p.title}</Link>{!p.live && <span className="ml-2 text-[12px] font-semibold text-sub">곧 열려요</span>}</li>)}
+            {PRODUCTS.map((p) => <li key={p.to}><Link to={p.to} className={col}>{p.title}</Link>{!p.live && <span className="ml-2 text-[13px] font-semibold text-sub">곧 열려요</span>}</li>)}
           </ul>
         </nav>
         <nav aria-label="알아보기">
@@ -157,7 +166,17 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
           </ul>
         </div>
       </div>
-      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 border-t border-grey-200 px-6 py-6 text-[13px] text-sub">
+      <div className="mx-auto grid max-w-[1200px] gap-2 border-t border-grey-200 px-6 pt-6 text-[13px] text-sub">
+        <nav aria-label="정책" className="flex flex-wrap gap-x-4 gap-y-1">
+          <Link to="/terms" className="hover:text-ink">이용약관</Link>
+          <Link to="/privacy" className="font-semibold text-body hover:text-ink">개인정보처리방침</Link>
+          <Link to="/refund" className="hover:text-ink">환불 정책</Link>
+          <Link to={STATUS_HREF} className="hover:text-ink">서비스 상태</Link>
+          <a href={CONTACT_HREF} className="hover:text-ink">문의</a>
+        </nav>
+        {!OPERATOR_DRAFT && <p className="break-words">{`운영자 ${OPERATOR.name} · 문의 ${OPERATOR.email} · 현재 무료 베타(유료 결제 없음)`}</p>}
+      </div>
+      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-6 py-6 text-[13px] text-sub">
         <span>© 2026 Nexus</span>
         <span className="flex items-center gap-1.5"><Icon name="lock" className="size-3.5" />연결에 쓴 키는 암호화해서 보관해요</span>
       </div>
@@ -186,7 +205,7 @@ export function PageHero({ title, lead, live = true, visual, onStart, signedIn }
           <figure data-reveal style={{ '--i': 3 } as CSSProperties} className="window rounded-[28px] bg-white p-2 ring-1 ring-grey-200/80">
             <figcaption className="flex items-center gap-1.5 px-4 pb-2.5 pt-2">
               <span className="size-2.5 rounded-full bg-grey-200" /><span className="size-2.5 rounded-full bg-grey-200" /><span className="size-2.5 rounded-full bg-grey-200" />
-              <span className="ml-auto text-[12px] font-medium text-sub">예시 화면</span>
+              <span className="ml-auto text-[13px] font-medium text-sub">예시 화면</span>
             </figcaption>
             <div className="canvas-dots rounded-[22px] bg-grey-50 px-5 py-8 md:px-12 md:py-12"><div className="mx-auto max-w-[520px]">{visual}</div></div>
           </figure>
@@ -201,10 +220,10 @@ export function Features({ title, lead, items, grey = false }: { title: ReactNod
   return (
     <section className={grey ? 'bg-grey-50' : undefined}>
       <div className="mx-auto grid max-w-[1200px] gap-12 px-6 py-24 md:grid-cols-[5fr_7fr] md:gap-16 md:py-32">
-        <div>
-          <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:sticky md:top-28 md:text-[42px]">{title}</h2>
-          {lead && <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body md:sticky md:top-[15.5rem]">{lead}</p>}
-        </div>
+        <div><div className="md:sticky md:top-28">
+          <h2 data-reveal className="text-[30px] font-bold leading-[1.25] tracking-[-0.03em] text-balance md:text-[42px]">{title}</h2>
+          {lead && <p data-reveal style={{ '--i': 1 } as CSSProperties} className="mt-5 max-w-md text-[17px] leading-[1.75] text-body">{lead}</p>}
+        </div></div>
         <dl className="border-b border-grey-200">
           {items.map(([i, t, d], n) => (
             <div key={t} data-reveal style={{ '--i': n % 3 } as CSSProperties} className="grid grid-cols-[auto_1fr] gap-x-5 border-t border-grey-200 py-8 md:gap-x-7 md:py-10">
@@ -239,38 +258,23 @@ export function Steps({ title, items }: { title: ReactNode; items: string[][] })
   )
 }
 
-export function ServiceTile({ s: [name, how, icon] }: { s: Service }) {
+export function ServiceTile({ s: [name, how, icon, beta] }: { s: Service }) {
   return (
     <li className="flex h-16 shrink-0 items-center gap-3 rounded-2xl bg-white pl-3 pr-5 ring-1 ring-grey-200">
       {icon === 'code'
         ? <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-weak text-primary"><Icon name={icon} className="size-5" /></span>
         : <BrandMark name={name} />}
-      <span className="min-w-0 leading-tight"><span className="block truncate text-[15px] font-semibold text-ink">{name}</span><span className="text-[13px] text-sub">{how}</span></span>
+      <span className="min-w-0 leading-tight"><span className="flex items-center gap-2 text-[15px] font-semibold text-ink"><span className="truncate">{name}</span>{beta && <Chip>베타</Chip>}</span><span className="text-[13px] text-sub">{how}</span></span>
     </li>
-  )
-}
-
-export function SoonList() {
-  return (
-    <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-5">
-      <p className="shrink-0 text-[15px] font-semibold text-sub">곧 열려요</p>
-      <ul className="flex flex-wrap gap-2">
-        {SOON.map((s) => (
-          <li key={s} className={`flex h-10 items-center gap-2 rounded-xl border border-dashed border-grey-300 pr-3 text-[14px] font-medium text-sub ${BRANDS[s] ? 'pl-1.5' : 'pl-3'}`}>
-            {BRANDS[s] && <BrandMark plain name={s} className="size-7 rounded-lg grayscale" />}{s}
-          </li>
-        ))}
-      </ul>
-    </div>
   )
 }
 
 export function CtaBand({ onStart, signedIn, title = '지금 워크스페이스를 만들어 보세요' }: { onStart: () => void; signedIn: boolean; title?: string }) {
   return (
     <section className="mx-auto max-w-[1200px] px-5 pb-24 md:px-6 md:pb-32">
-      <div data-reveal className="cta-panel relative overflow-hidden rounded-[32px] px-6 py-16 text-center md:py-20">
+      <div data-reveal className="brand-panel relative overflow-hidden rounded-[32px] px-6 py-16 text-center md:py-20">
         <h2 className="relative mx-auto max-w-2xl text-[30px] font-bold leading-tight tracking-[-0.03em] text-white text-balance md:text-[42px]">{title}</h2>
-        <p className="relative mt-4 text-[17px] text-white/85">팀원은 메일로 초대하면 돼요.</p>
+        <p className="relative mt-4 text-[17px] text-white">팀원은 메일로 초대하면 돼요.</p>
         <button className="relative mt-10 inline-flex h-14 items-center rounded-2xl bg-white px-7 text-[17px] font-semibold text-primary-text transition-[background-color,transform] duration-150 hover:bg-primary-weak active:scale-[0.98]" onClick={onStart}>{signedIn ? '콘솔로 가기' : '무료로 시작하기'}</button>
       </div>
     </section>

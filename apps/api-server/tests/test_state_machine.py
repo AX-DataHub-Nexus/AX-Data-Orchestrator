@@ -22,12 +22,29 @@ def test_definition_is_closed(name):
             assert to in m["terminal"] or m["transitions"].get(to), f"{name}: dead-end {frm}->{to}"
 
 
-def test_job_exhaustive_against_definition():
-    m = DEFINITIONS["job"]
-    states = set(m["transitions"]) | set(m["terminal"])
+# Hand-copied from docs/architecture/04 §2.4 (job) and §2.7 (tenant), not from
+# definitions.json: comparing allowed() with the json would re-implement it and could never fail (review §7).
+GOLDEN = {
+    "job": {
+        "QUEUED": {"INITIALIZING", "WAITING_APPROVAL", "CANCELLED"},
+        "WAITING_APPROVAL": {"QUEUED", "CANCELLED"},
+        "INITIALIZING": {"RUNNING", "RETRYING", "FAILED", "CANCELLED"},
+        "RUNNING": {"COMPLETED", "RETRYING", "FAILED", "TIMEOUT", "CANCELLED"},
+        "TIMEOUT": {"RETRYING", "FAILED"},
+        "RETRYING": {"QUEUED", "CANCELLED", "FAILED"},
+        "COMPLETED": set(), "FAILED": set(), "CANCELLED": set(),
+    },
+    "tenant": {"ACTIVE": {"SUSPENDED", "DELETION_SCHEDULED"}, "SUSPENDED": {"ACTIVE"},
+               "DELETION_SCHEDULED": {"ACTIVE", "DELETED"}, "DELETED": set()},
+}
+
+
+@pytest.mark.parametrize("name", sorted(GOLDEN))
+def test_every_pair_matches_the_design_table(name):
+    states = GOLDEN[name]
     for frm in states:
         for to in states:
-            assert allowed("job", frm, to) == (frm == to or to in m["transitions"].get(frm, []))
+            assert allowed(name, frm, to) == (frm == to or to in states[frm]), f"{name}: {frm} -> {to}"
 
 
 def test_transition_writes_history_and_outbox(tenant):

@@ -11,6 +11,7 @@ colors:
   grey-100: "#f2f4f6"
   grey-200: "#e5e8eb"
   grey-300: "#d1d6db"
+  field: "#848e9a"
   grey-400: "#b0b8c1"
   sub: "#646e7b"
   body: "#4e5968"
@@ -82,7 +83,7 @@ rounded:
   lg: "16px"
   row: "18px"
   panel: "20px"
-  card: "24px"
+  card: "16px"
   dialog: "28px"
   canvas: "32px"
   pill: "999px"
@@ -140,7 +141,7 @@ components:
     textColor: "{colors.body}"
     typography: "{typography.caption}"
     rounded: "{rounded.sm}"
-    height: "28px"
+    height: "24px"
     padding: "0 10px"
   chip-blue:
     backgroundColor: "{colors.primary-weak}"
@@ -167,7 +168,7 @@ components:
 
 UDCP is a white room with one blue signal. Data from APIs, databases and file stores all over the world travels into one platform, and the interface stays calm while it does: white ground, cool grey fields, near-black ink, and a single blue that only ever means data in motion or the next action. The restraint is Toss-like: large confident buttons, soft generous corners, Korean set tight in Pretendard, short 해요체 sentences.
 
-The system has two modes on one palette. **Persuade** (the public landing) carries one authored moment, a flat dotted world map behind the hero with blue pulses running great-circle arcs into the 내 데이터 플랫폼 hub in Seoul, plus an n8n-style flow diagram of rounded nodes joined by right-angle connectors that explains the product. Everything below the hero arrives once, as you scroll: blocks rise into view and flow connectors draw in. **Operate** (the console) is the same world with the spectacle removed: a white sidebar on a grey-50 canvas, white 24px cards, chips that report real state.
+The system has two modes on one palette. **Persuade** (the public landing) carries one authored moment, a flat dotted world map behind the hero with blue pulses running great-circle arcs into the 내 데이터 플랫폼 hub in Seoul, plus an n8n-style flow diagram of rounded nodes joined by right-angle connectors that explains the product. Everything below the hero arrives once, as you scroll: blocks rise into view and flow connectors draw in. **Operate** (the console) is the same world with the spectacle removed: a white sidebar on a grey-50 canvas, white 16px cards, chips that report real state.
 
 Everything that is sample content is labelled 예시, and everything not yet built is labelled 곧 열려요. Those labels are part of the visual language: grey chips, dashed outlines, sub-grey text.
 
@@ -240,11 +241,11 @@ Flat by default. Depth comes from tonal layering (white on grey-50) and grey-100
 - **Node lift** (`0 3px 6px` drop-shadow at 7% navy; `0 2px 8px rgba(0,23,51,0.06)` on mobile): flow-diagram nodes.
 - **Dialog** (`0 20px 60px rgba(0,23,51,0.18)`, backdrop `rgba(0,23,51,0.35)`): modal dialogs.
 
-**The Flat Field Rule.** Cards, buttons, chips and inputs carry no shadow. If it sits in the page, it is flat; only the map pins, flow nodes and dialogs float.
+**The Flat Field Rule.** Cards, buttons, chips, tabs and inputs carry no shadow. If it sits in the page, it is flat; only the map pins, flow nodes and dialogs float. The selected segment tab is white with a 1px grey-200 ring, not a shadow.
 
 ## Shapes
 
-Soft, generous corners that scale with the element: 8px chips, 10/14/16px buttons by size, 12px nav items, 16px inputs and flow nodes, 18px list rows, 20px flow panels, 24px cards, 28px dialogs, 32px for the flow canvas, full pills for map labels. Connectors in the flow diagram run orthogonally (horizontal, vertical, horizontal), turn their 90° elbows on a 14px radius with round caps and joins, and start and end on round port rings, so even the wiring stays soft.
+Soft, generous corners that scale with the element: 8px chips, 10/14/16px buttons by size, 12px nav items, 16px inputs, cards and flow nodes, 18px list rows, 20px panels (pipeline panels, site figures, brand panels), 28px dialogs, 32px for the flow canvas, full pills for map labels. Connectors in the flow diagram run orthogonally (horizontal, vertical, horizontal), turn their 90° elbows on a 14px radius with round caps and joins, and start and end on round port rings, so even the wiring stays soft.
 
 **The Radius Follows Size Rule.** Larger elements get larger corners; never put a 24px radius on a 36px button or a 10px radius on a card.
 
@@ -257,7 +258,7 @@ Confident, chunky, Toss-sized.
 - **Press / Focus / Disabled:** 150ms background transition, press scales to 0.98, 2px blue focus outline offset 2px, disabled at 40% opacity.
 
 ### Chips
-- **Style:** 28px tall, 8px radius, 13px semibold, status text on its matching wash (grey, blue, ok, warn, err). Used for state and for the 예시 / 곧 열려요 labels.
+- **Style:** 24px tall, 8px radius, 12px semibold, status text on its matching wash (grey, blue, ok, warn, err). Used for state and for the 예시 / 곧 열려요 labels.
 - **Service tags (landing):** live services are white with a grey-200 ring and drift past in a 42s linear marquee with 6% edge fades that pauses on hover; planned ones sit still with a dashed grey-300 border and Sub Grey text.
 
 ### Cards / Containers
@@ -266,7 +267,7 @@ Confident, chunky, Toss-sized.
 - **Internal Padding:** 24px (28px from md); list cards use 8px with 18px-radius rows that tint grey-50 on hover.
 
 ### Inputs / Fields
-- **Style:** 56px tall, 16px radius, grey-200 border, white fill, 17px text; selects 48px with 14px radius.
+- **Style:** 56px tall (48px md, 36px in dense rows), 16px radius, Field Grey (`field`, #848e9a, 3.3:1 on white) border, white fill, 17px text; selects 48px with 14px radius. Invalid fields turn the border Fault Red and show a Korean message under the field.
 - **Focus:** border turns Signal Blue with a 4px blue ring at 15%.
 - **Field:** 15px semibold label above, 13px Sub Grey hint below.
 
@@ -295,12 +296,13 @@ Blocks marked `data-reveal` start hidden only after script adds `reveal-ready` t
 - **Do** keep Signal Blue for the primary action and moving data only.
 - **Do** keep map pin notes qualitative (what the data is, or 곧 열려요 for planned sources), never numeric.
 - **Do** label sample content 예시 and unbuilt features 곧 열려요 with grey chips or dashed outlines.
+- **Do** offer the header motion toggle (모션 끄기): it sets `data-motion="off"` on `<html>`, is saved per browser, and behaves exactly like reduced motion.
 - **Do** honour reduced motion: the map stops animating with arcs drawn fully and the hub at rest; the hub ping, flow dots and marquee stop (the marquee wraps as a static list); revealed blocks show in place; all transitions are removed.
 - **Do** tint every shadow navy (`rgb(0 23 51)`) and keep it soft.
 - **Do** set Korean with `word-break: keep-all` and negative tracking.
 
 ### Don't:
-- **Don't** use gradient fills, glass panels, or a dark hero; gradients appear only as alpha masks (the hero map and marquee edge fades).
+- **Don't** use gradient fills, glass panels, or a dark hero; gradients appear only as alpha masks (the hero map and marquee edge fades). The blue brand panel (`.brand-panel`: CTA band, login aside) is solid primary with a dot pattern, no gradient.
 - **Don't** add shadows to cards, buttons, chips or inputs.
 - **Don't** introduce a second accent hue; status colours are for status only.
 - **Don't** add a second authored motion moment beside the hero map; other motion is a one-shot scroll reveal, the service marquee, the flow dots, or a 150-240ms state change.

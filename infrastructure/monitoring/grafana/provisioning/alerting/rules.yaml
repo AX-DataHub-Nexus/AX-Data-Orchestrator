@@ -1,0 +1,186 @@
+# Grafana alert rules (ADR-0012 §5). Signals come from udcp/metrics.py. Mail goes to UDCP_ALERT_EMAIL (contactpoints.yaml).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: udcp
+    folder: UDCP
+    interval: 1m
+    rules:
+      - uid: udcp-api-errors
+        title: API 오류율 5% 초과
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'sum(rate(udcp_http_errors_total[5m])) / clamp_min(sum(rate(udcp_http_requests_total[5m])), 0.001)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0.05]}}]}
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        annotations: {summary: '최근 5분 동안 API 응답의 5% 넘게 서버 오류(5xx)였어요. API 로그와 Tempo trace를 확인하세요.'}
+        labels: {severity: critical}
+      - uid: udcp-worker-down
+        title: 워커 정지
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'absent_over_time(udcp_worker_last_seen[3m])'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '3분 넘게 워커 신호가 없어요. 작업 실행, 키 만료 처리, 예약 동기화가 멈춰 있어요.'}
+        labels: {severity: critical}
+      - uid: udcp-sweep-failing
+        title: 워커 정리 작업 실패
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'sum(increase(udcp_sweep_errors_total[1h]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [3]}}]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '최근 1시간 동안 워커 정리 작업(키 만료, 보존 기간 정리, 예약 동기화 등)이 여러 번 실패했어요. 워커 로그의 "failed" 줄을 확인하세요.'}
+        labels: {severity: warning}
+      - uid: udcp-kek-down
+        title: KEK 키링 로드 실패
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'min(udcp_kek_ok)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1]}}]}
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '워커가 KEK 키링(UDCP_KEK_FILE)을 읽지 못했어요. 연결 키를 쓰는 작업이 모두 실패해요. 비밀 파일(udcp_kek)이 있는지 확인하세요(docs/security/security-architecture.md §3).'}
+        labels: {severity: critical}
+      - uid: udcp-disk-low
+        title: 디스크 여유 10% 미만
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'min(udcp_disk_free_ratio)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [0.1]}}]}
+        for: 10m
+        noDataState: NoData
+        execErrState: Error
+        annotations: {summary: '서버 디스크 여유가 10% 아래예요. 오래된 로그·백업을 정리하거나 디스크를 늘리세요.'}
+        labels: {severity: critical}
+      - uid: udcp-memory-low
+        title: 메모리 여유 10% 미만
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'min(udcp_memory_available_ratio)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [0.1]}}]}
+        for: 10m
+        noDataState: NoData
+        execErrState: Error
+        annotations: {summary: '서버 메모리 여유가 10% 아래예요. 컨테이너 메모리 사용량을 확인하세요.'}
+        labels: {severity: critical}
+      - uid: udcp-backup-stale
+        title: 백업 26시간 넘게 없음
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: '(time() - max(udcp_backup_last_ok)) or on() vector(1e9)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [93600]}}]}
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        annotations: {summary: '마지막 성공한 백업이 26시간보다 오래됐어요. make backup 로그를 확인하세요.'}
+        labels: {severity: critical}
+      - uid: udcp-restore-stale
+        title: 복구 리허설 35일 넘게 없음
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: '(time() - max(udcp_restore_check_last_ok)) or on() vector(1e9)'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [3024000]}}]}
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        annotations: {summary: '한 달 넘게 복구 리허설(make restore-check)을 하지 않았어요.'}
+        labels: {severity: critical}
+      - uid: udcp-cert-expiry
+        title: TLS 인증서 14일 안에 만료
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom
+            model: {refId: A, instant: true, expr: 'min(udcp_tls_cert_expiry) - time()'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1209600]}}]}
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '공개 주소의 TLS 인증서가 14일 안에 만료돼요. 리버스 프록시의 자동 갱신 로그를 확인하세요.'}
+        labels: {severity: critical}
+      # Log-based until the worker exports a job-outcome counter (launch audit item 12): this catches only crashes
+      # (INTERNAL.UNEXPECTED). Failures with a catalog code (source down, auth) are not logged and are not counted here.
+      - uid: udcp-job-crashes
+        title: 작업 예기치 않은 오류 반복
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({service_name="udcp-worker"} |= "job failed job=" [1h]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [5]}}]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '최근 1시간 동안 작업이 예기치 않은 오류(INTERNAL.UNEXPECTED)로 5번 넘게 멈췄어요. Loki에서 "job failed" 줄과 trace를 확인하세요.'}
+        labels: {severity: warning}
+      - uid: udcp-assistant-crashes
+        title: AI 도우미 예기치 않은 오류 반복
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({service_name="udcp-api"} |= "assistant stream failed" [1h]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [5]}}]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: '최근 1시간 동안 AI 도우미 응답이 예기치 않은 오류로 5번 넘게 끊겼어요. Loki에서 "assistant stream failed" 줄을 확인하세요. 공급자 한도 초과처럼 분류된 오류는 여기에 잡히지 않아요.'}
+        labels: {severity: warning}

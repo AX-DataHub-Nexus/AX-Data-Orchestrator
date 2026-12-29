@@ -1,4 +1,4 @@
-import type { ConnState } from './api'
+import type { AiModels, Connection, ConnState } from './api'
 import type { Tone } from './ui'
 
 export const STATE: Record<ConnState, [string, Tone]> = {
@@ -17,10 +17,16 @@ export const RESULT_TEXT: Record<ConnState, string> = {
 }
 
 export const ACTION_KO: Record<string, string> = {
-  'tenant.created': '워크스페이스를 만들었어요', 'invitation.created': '팀원을 초대했어요', 'invitation.revoked': '초대를 취소했어요',
+  'tenant.created': '워크스페이스를 만들었어요', 'tenant.deletion_scheduled': '워크스페이스 삭제를 예약했어요', 'tenant.restored': '워크스페이스를 복구했어요', 'tenant.purged': '워크스페이스 데이터를 파기했어요', 'member.account_deleted': '멤버가 계정을 삭제했어요', 'invitation.created': '팀원을 초대했어요', 'invitation.revoked': '초대를 취소했어요',
   'member.joined': '팀원이 참여했어요', 'member.role_changed': '역할을 바꿨어요', 'member.removed': '팀원을 내보냈어요',
-  'member.left': '팀원이 나갔어요', 'connection.created': '서비스를 연결했어요', 'connection.updated': '연결 설정을 바꿨어요',
-  'connection.deleted': '연결을 삭제했어요', 'secret.rotated': '키를 바꿨어요',
+  'member.left': '팀원이 나갔어요', 'connection.created': '서비스를 연결했어요', 'connection.updated': '연결 설정을 바꿨어요', 'connection.ssh_host_key_pinned': 'SSH 배스천 지문을 고정했어요', 'connection.ssh_host_key_replaced': 'SSH 배스천 지문을 바꿨어요',
+  'connection.deleted': '연결을 삭제했어요', 'secret.rotated': '키를 바꿨어요', 'secret.expired': '만료된 키를 폐기했어요',
+  'connection.catalog_refreshed': '표 목록을 새로 읽었어요', 'connection.tuning_started': '진단 항목 적용을 시작했어요', 'connection.tuning_applied': '진단 항목을 적용했어요', 'connection.sql_started': 'DB 변경 실행을 시작했어요', 'connection.sql_executed': 'DB 변경을 실행했어요', 'ai_key.saved': 'AI 키를 등록했어요', 'ai_key.deleted': 'AI 키를 삭제했어요',
+  'assistant.message': '에이전트에게 물었어요', 'brief.created': '필요한 데이터를 정리했어요', 'research.fetched': 'API 문서를 분석했어요',
+  'dataset.created': '데이터셋을 만들었어요', 'dataset.ingest_queued': '데이터 가져오기를 시작했어요', 'dataset.ingested': '데이터를 가져왔어요', 'dataset.schedule_changed': '자동 새로고침 주기를 바꿨어요',
+  'dataset.exported': '데이터를 내보냈어요', 'pipeline.created': '가공 파이프라인을 만들었어요', 'pipeline.updated': '가공 파이프라인을 고쳤어요', 'pipeline.deleted': '가공 파이프라인을 지웠어요', 'pipeline.exported': '가공 결과를 내보냈어요', 'credits.topup_started': '크레딧 충전을 시작했어요', 'credits.topped_up': '크레딧을 충전했어요', 'credits.topup_failed': '크레딧 충전이 실패했어요',
+  // kept for audit rows written before credits replaced subscriptions (ADR-0014)
+  'billing.confirmed': '구독 결제를 마쳤어요', 'billing.renewed': '구독이 갱신됐어요', 'billing.canceled': '구독 해지를 예약했어요',
 }
 
 export function ago(iso: string) {
@@ -29,4 +35,34 @@ export function ago(iso: string) {
   if (s < 3600) return `${Math.floor(s / 60)}분 전`
   if (s < 86400) return `${Math.floor(s / 3600)}시간 전`
   return new Date(iso).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })
+}
+
+// the brand each AI provider is drawn with (lib/brands)
+export const AI_BRAND: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', xai: 'xAI', perplexity: 'Perplexity' }
+
+// what one message costs, shown next to each model in the picker
+export function hint(p: AiModels['providers'][number], m: string, free?: AiModels['free']) {
+  if (p.source === 'workspace') return `${p.name} · 내 키`
+  // the operator's model is the product: shown as Nexus agent tokens, not as the provider behind it
+  if (free && free.model === `${p.id}:${m}`) return free.left > 0 ? `Nexus 에이전트 · 이번 달 토큰 ${free.left.toLocaleString('ko-KR')}개 남음` : 'Nexus 에이전트 · 이번 달 토큰을 다 썼어요'
+  const c = p.prices[m]
+  return c == null ? 'Nexus 에이전트' : c === 0 ? 'Nexus 에이전트 · 무료' : `Nexus 에이전트 · ${c.toLocaleString('ko-KR')} 크레딧/건`
+}
+
+export const day = (s: string) => new Date(s).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
+
+// dataset ingest job states, and connections that cannot be read yet
+export const JOB: Record<string, [string, Tone]> = {
+  PENDING: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
+  COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
+}
+
+export const unusable = (c: Connection) => c.state === 'NOT_CONFIGURED' || c.state === 'DISABLED'
+
+// A cell as a number: numbers, and numeric strings with thousands separators ("1,234"); anything else is null.
+export const toNum = (v: unknown) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v !== 'string' || !/^\s*-?[\d,]*\.?\d+\s*$/.test(v)) return null
+  const n = Number(v.replace(/,/g, ''))
+  return Number.isFinite(n) ? n : null
 }

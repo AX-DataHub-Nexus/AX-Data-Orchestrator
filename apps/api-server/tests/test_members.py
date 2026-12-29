@@ -1,4 +1,4 @@
-"""Invitations, roles and the audit chain end to end: real Keycloak tokens, real Postgres, real SMTP (Mailpit)."""
+"""Invitations, roles and the audit chain end to end: real BFF sessions, real Postgres, real SMTP (Mailpit)."""
 import os
 import re
 import time
@@ -9,10 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-import kc
+import idp
+from udcp import session
 from udcp.main import app
+from udcp.provisioning import system_engine
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
 MAILPIT = f"http://127.0.0.1:{os.environ.get('MAILPIT_PORT', '18025')}"
 
@@ -22,7 +24,7 @@ def user():
     made = []
 
     def make():
-        u = kc.User()
+        u = idp.User()
         made.append(u)
         return u
     yield make
@@ -31,7 +33,8 @@ def user():
 
 
 def h(u, tid=None):
-    return {"Authorization": "Bearer " + u.token()} | ({"X-Tenant-Id": str(tid)} if tid else {})
+    """A person's request: the BFF session cookie plus the CSRF header the console sends (ADR-0015 §3)."""
+    return {"Cookie": f"{session.SID_COOKIE}={u.token()}", "X-CSRF": "1"} | ({"X-Tenant-Id": str(tid)} if tid else {})
 
 
 def workspace(owner) -> str:
@@ -131,15 +134,144 @@ def test_audit_chain_records_and_detects_tampering(user):
     owner, guest = user(), user()
     tid = workspace(owner)
     join(owner, tid, guest, "viewer")
-    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
     assert r["chain_intact"] is True
     assert [e["action"] for e in reversed(r["events"])] == ["tenant.created", "invitation.created", "member.joined"]
+    quick = client.get("/api/v1/audit-events?limit=6&verify=false", headers=h(owner, tid)).json()
+    assert quick["chain_intact"] is None and len(quick["events"]) == 3  # the overview's list skips the re-hash
     assert client.get("/api/v1/audit-events", headers=h(guest, tid)).status_code == 403  # viewers cannot read audit
 
     e = os.environ  # superuser edit simulates an attacker with DB access; the app role has no UPDATE at all
     admin = create_engine(f"postgresql+psycopg://{e['PG_ADMIN_USER']}:{e['PG_ADMIN_PASSWORD']}@127.0.0.1:{e['PG_PORT']}/{e['PG_DATABASE']}")
     with admin.begin() as c:
         c.execute(text("update audit.audit_events set detail = '{\"role\": \"owner\"}' where tenant_id = :t and seq = 3"), {"t": tid})
-    r = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
     assert r["chain_intact"] is False and r["first_broken_seq"] == 3
     admin.dispose()
+
+
+def test_my_devices_lists_and_ends_only_my_sessions():
+    u, other = idp.User(), idp.User()
+    try:
+        devices = client.get("/api/v1/me/devices", headers=h(u)).json()
+        sid, first = devices[0]["sessions"][0]["id"], u.token()  # public id is sha256(sid); the raw sid stays private
+        assert devices[0]["current"] is True and sid == session._h(first)
+        assert client.delete("/api/v1/me/sessions/../x", headers=h(u)).status_code in (404, 422)
+        r = client.delete(f"/api/v1/me/sessions/{sid}", headers=h(other))  # someone else's id: only your own index
+        assert r.status_code == 404
+        assert any(s["id"] == sid for d in client.get("/api/v1/me/devices", headers=h(u)).json() for s in d["sessions"])
+        second = idp.User()
+        second.id, second.email = u.id, u.email  # the same person on a second device
+        h2 = h(second)
+        assert len(client.get("/api/v1/me/devices", headers=h(u)).json()) == 2
+        assert client.delete(f"/api/v1/me/sessions/{sid}", headers=h2).status_code == 204  # end the first device
+        assert client.get("/api/v1/me", headers={"Cookie": f"{session.SID_COOKIE}={first}"}).status_code == 401
+        assert client.get("/api/v1/me", headers=h2).status_code == 200
+        assert client.delete("/api/v1/me/sessions", headers=h2).status_code == 204  # sign out everywhere
+        assert client.get("/api/v1/me", headers=h2).status_code == 401
+    finally:
+        u.delete()
+        other.delete()
+
+
+def test_pruned_audit_keeps_a_verifiable_chain(user, monkeypatch):
+    """Retention (0021): old events go, the anchor keeps the chain checkable, and new events continue from it."""
+    from udcp import worker
+    owner = user()
+    tid = workspace(owner)
+    client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune@example.com", "role": "viewer"})
+    monkeypatch.setattr(worker, "KEEP_AUDIT", "0 days")
+    assert worker.prune_audit(only=tid) >= 2
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
+    assert r["events"] == [] and r["chain_intact"] is True
+    client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-prune2@example.com", "role": "viewer"})
+    r = client.get("/api/v1/audit-events?verify=true", headers=h(owner, tid)).json()
+    assert r["events"][0]["seq"] == 3 and r["chain_intact"] is True  # continues after the anchor (seq 1-2 pruned)
+
+
+def test_invitations_are_capped_per_day_and_while_open(user, monkeypatch):
+    import udcp.members as members
+    owner = user()
+    tid = workspace(owner)
+    monkeypatch.setattr(members, "MAX_PENDING_INVITES", 1)
+    invite(owner, tid, f"zz-cap-{uuid.uuid4().hex[:6]}@example.com", "viewer")
+    r = client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-cap2@example.com", "role": "viewer"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.QUOTA_EXCEEDED"
+    monkeypatch.setattr(members, "INVITES_PER_DAY", 1)  # this workspace already sent one today
+    r = client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-cap3@example.com", "role": "viewer"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+
+
+def test_parallel_creates_cannot_pass_the_workspace_cap(user, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import udcp.tenants as tenants
+    owner = user()
+    monkeypatch.setattr(tenants, "MAX_OWNED_TENANTS", 1)
+    hdr = h(owner)
+    def make(_):
+        return client.post("/api/v1/tenants", headers=hdr,
+                           json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "팀"}).status_code
+    with ThreadPoolExecutor(5) as pool:
+        codes = sorted(pool.map(make, range(5)))
+    assert codes == [201, 403, 403, 403, 403]
+
+
+def test_stepping_down_as_owner_does_not_free_a_workspace_slot(user, monkeypatch):
+    import udcp.tenants as tenants
+    owner, partner = user(), user()
+    monkeypatch.setattr(tenants, "MAX_OWNED_TENANTS", 1)
+    tid = client.post("/api/v1/tenants", headers=h(owner), json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "팀"}).json()["id"]
+    with system_engine().begin() as s:  # a co-owner joins, then the creator becomes an admin
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tid, "u": partner.id, "e": partner.email})
+        s.execute(text("update platform.memberships set role = 'admin' where tenant_id = :t and user_sub = :u"), {"t": tid, "u": owner.id})
+    r = client.post("/api/v1/tenants", headers=h(owner), json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "둘째"})
+    assert r.status_code == 403
+
+
+def test_invitation_mail_failure_is_a_clear_error_and_rolls_back(user, monkeypatch):
+    from udcp import mail
+    owner = user()
+    tid = workspace(owner)
+    monkeypatch.setattr(mail, "SMTP_PORT", 1)  # nothing listens: the mail server is down
+    r = client.post("/api/v1/invitations", headers=h(owner, tid), json={"email": "zz-down@example.com", "role": "viewer"})
+    assert r.status_code == 502 and r.json()["error_code"] == "NET.MAIL_FAILED" and r.json()["retryable"]
+    assert r.json()["error_message"] == "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요."
+    assert client.get("/api/v1/invitations", headers=h(owner, tid)).json() == []  # no dangling invitation
+
+
+def _bcc(addr: str, subject_part: str) -> list[dict]:
+    for _ in range(20):
+        msgs = httpx.get(f"{MAILPIT}/api/v1/search", params={"query": f'bcc:"{addr}"'}).json()["messages"]
+        if got := [m for m in msgs if subject_part in m["Subject"]]:
+            return got
+        time.sleep(0.25)
+    return []
+
+
+def test_membership_mails_are_best_effort(user, monkeypatch):
+    """Accepted -> the inviter, removed -> the removed person, deletion scheduled -> the owners. A failing mail never
+    fails the action; the relay keeps going and sends it on a later sweep."""
+    from udcp import mail, notify
+    owner, guest = user(), user()
+    tid = workspace(owner)
+    join(owner, tid, guest, "viewer")
+    for _ in range(50):  # relay takes 200 rows a pass; earlier tests leave a backlog ahead of this event
+        if not notify.relay():
+            break
+    assert _bcc(owner.email, "초대를 수락했어요")
+
+    monkeypatch.setattr(mail, "SMTP_PORT", 1)  # mail down for the next two actions
+    assert client.delete(f"/api/v1/members/{_sub(guest)}", headers=h(owner, tid)).status_code == 204
+    slug = client.get("/api/v1/tenants/current", headers=h(owner, tid)).json()["slug"]
+    r = client.post("/api/v1/tenants/current/delete", headers=h(owner, tid), json={"confirm": slug})
+    assert r.status_code == 200
+    notify.relay()  # failures are logged and the events reopened, never raised
+    monkeypatch.undo()
+    notify.relay()
+    assert _bcc(guest.email, "제외됐어요")
+    got = _bcc(owner.email, "삭제가 예약됐어요")
+    assert got
+    text_body = httpx.get(f"{MAILPIT}/api/v1/message/{got[0]['ID']}").json()["Text"]
+    assert r.json()["delete_after"][:10] in text_body

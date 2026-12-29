@@ -1,0 +1,111 @@
+# Daily dependency and security updates (Asia/Seoul). Minor+patch grouped per ecosystem;
+# security updates get their own grouped PR. Majors stay as single PRs and are never auto-merged.
+# No YAML anchors/aliases: Dependabot rejects them.
+version: 2
+updates:
+- package-ecosystem: uv
+  directory: /apps/api-server
+  schedule:
+    interval: daily
+    time: "06:00"
+    timezone: Asia/Seoul
+  groups:
+    minor-patch:
+      applies-to: version-updates
+      update-types:
+      - minor
+      - patch
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+  open-pull-requests-limit: 5
+  labels:
+  - dependencies
+  - security
+  - python
+- package-ecosystem: npm
+  directory: /apps/control-center
+  schedule:
+    interval: daily
+    time: "06:00"
+    timezone: Asia/Seoul
+  groups:
+    minor-patch:
+      applies-to: version-updates
+      update-types:
+      - minor
+      - patch
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+  open-pull-requests-limit: 5
+  labels:
+  - dependencies
+  - security
+  - javascript
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: daily
+    time: "06:00"
+    timezone: Asia/Seoul
+  groups:
+    minor-patch:
+      applies-to: version-updates
+      update-types:
+      - minor
+      - patch
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+  open-pull-requests-limit: 3
+  labels:
+  - dependencies
+  - security
+  - github-actions
+- package-ecosystem: docker
+  directories:
+  - /apps/api-server
+  schedule:
+    interval: daily
+    time: "06:00"
+    timezone: Asia/Seoul
+  groups:
+    minor-patch:
+      applies-to: version-updates
+      update-types:
+      - minor
+      - patch
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+  open-pull-requests-limit: 3
+  labels:
+  - dependencies
+  - security
+  - docker
+- package-ecosystem: docker-compose
+  directory: /infrastructure/docker
+  schedule:
+    interval: daily
+    time: "06:00"
+    timezone: Asia/Seoul
+  groups:
+    minor-patch:
+      applies-to: version-updates
+      update-types:
+      - minor
+      - patch
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+  open-pull-requests-limit: 3
+  labels:
+  - dependencies
+  - security
+  - docker

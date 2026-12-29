@@ -1,7 +1,7 @@
 // Brand marks from Simple Icons 16.41.0 (https://simpleicons.org, CC0-1.0 data). Trademarks belong to their owners;
 // shown only to say "this service connects" (nominative use). Brands Simple Icons does not carry (AWS, Oracle, OpenAI,
-// Slack, Microsoft, Valkey, Aiven, YugabyteDB, Tigris, Storj, Firecrawl, Bright Data) get a neutral initial instead:
-// never redraw a logo from memory. To add one: copy `d` and `hex` from simple-icons' icons/<slug>.svg and data file.
+// Slack, Microsoft, Valkey, Aiven, YugabyteDB, Tigris, Storj, Firecrawl, Bright Data, Wasabi) use LOGOS below:
+// the vendor's own file (svgl.app library or the vendor's site/GitHub org icon), never a logo redrawn from memory. To add one: copy `d` and `hex` from simple-icons' icons/<slug>.svg and data file.
 // dark: the brand colour is too light on white (contrast < 3:1), so the mark sits on an ink tile instead.
 export type Brand = { path: string; hex: string; dark: boolean }
 const B = (path: string, hex: string, dark = false): Brand => ({ path, hex, dark })
@@ -23,6 +23,7 @@ const clickhouse = B('M21.333 10H24v4h-2.667ZM16 1.335h2.667v21.33H16Zm-5.333 0h
 const mongodb = B('M17.193 9.555c-1.264-5.58-4.252-7.414-4.573-8.115-.28-.394-.53-.954-.735-1.44-.036.495-.055.685-.523 1.184-.723.566-4.438 3.682-4.74 10.02-.282 5.912 4.27 9.435 4.888 9.884l.07.05A73.49 73.49 0 0111.91 24h.481c.114-1.032.284-2.056.51-3.07.417-.296.604-.463.85-.693a11.342 11.342 0 003.639-8.464c.01-.814-.103-1.662-.197-2.218zm-5.336 8.195s0-8.291.275-8.29c.213 0 .49 10.695.49 10.695-.381-.045-.765-1.76-.765-2.405z', '#47A248')
 const ferretdb = B('M12.736.223a7.834 7.834 0 0 0-1.48.12C8.821.744 6.504 2.14 5.02 4.086c-.817 1.098-1.203 1.737-1.04 1.737.045 0 .283-.134.52-.312 1.99-1.41 5.6-2.05 8.005-1.41 2.302.608 3.52 1.559 4.544 3.578.862 1.664 1.04 2.302 1.47 5.05l.105.579.282-.357c.505-.653 1.128-2.123 1.38-3.222.847-3.817-.771-6.995-4.44-8.747-1.03-.49-2.048-.742-3.11-.76zm-6.597 5.76c-.307.018-.637.27-1.12.76-.52.51-1.055 1.007-1.604 1.487C1.975 9.447.653 11.6.193 13.456c-.43 1.768-.12 4.352.727 6.03 1.292 2.584 4.738 4.336 8.42 4.291.728 0 .818-.03.565-.178-.832-.505-2.05-1.856-2.495-2.762-.445-.92-.475-1.07-.475-2.614 0-1.5.03-1.693.416-2.42.683-1.292 1.396-1.901 2.732-2.287 1.604-.46 2.406-1.233 2.852-2.733.178-.579.311-1.129.311-1.203 0-.312-.43-.49-1.559-.653-2.109-.282-3.371-.936-4.574-2.302-.386-.446-.668-.66-.974-.642Zm1.182 1.93c.186 0 .408.056.653.167.342.149.387.238.298.624-.268 1.233-.268 1.574 0 1.871.415.46.816.357 1.559-.356.653-.654.861-.728 1.648-.698.297.015.43.119.49.371.045.208.223.416.386.46.387.12.372.357-.074.98-1.544 2.11-4.633 2.095-5.717-.014-.49-.965-.357-2.376.326-3.238.097-.11.245-.167.431-.167Zm14.702 1.771c-.074 0-.208.342-.297.758-.564 2.613-2.54 5.569-4.678 6.95-1.663 1.084-2.346 1.262-4.99 1.277-1.262 0-2.658-.06-3.103-.119l-.802-.119.104.49c.133.713 1.069 1.976 2.004 2.748 1.708 1.396 3.312 1.9 5.51 1.782 3.906-.208 7.07-2.57 8.034-5.97.12-.446.209-1.381.194-2.302 0-1.292-.075-1.767-.401-2.718-.402-1.173-1.322-2.777-1.575-2.777z', '#042133')
 const anthropic = B('M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z', '#191919')
+const perplexity = B('M22.3977 7.0896h-2.3106V.0676l-7.5094 6.3542V.1577h-1.1554v6.1966L4.4904 0v7.0896H1.6023v10.3976h2.8882V24l6.932-6.3591v6.2005h1.1554v-6.0469l6.9318 6.1807v-6.4879h2.8882V7.0896zm-3.4657-4.531v4.531h-5.355l5.355-4.531zm-13.2862.0676 4.8691 4.4634H5.6458V2.6262zM2.7576 16.332V8.245h7.8476l-6.1149 6.1147v1.9723H2.7576zm2.8882 5.0404v-3.8852h.0001v-2.6488l5.7763-5.7764v7.0111l-5.7764 5.2993zm12.7086.0248-5.7766-5.1509V9.0618l5.7766 5.7766v6.5588zm2.8882-5.0652h-1.733v-1.9723L13.3948 8.245h7.8478v8.087z', '#1FB8CD', true)
 const googlegemini = B('M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81', '#8E75B2')
 const github = B('M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12', '#181717')
 const notion = B('M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z', '#000000')
@@ -57,6 +58,7 @@ export const BRANDS: Record<string, Brand> = {
   "FerretDB": ferretdb,
   "Anthropic": anthropic,
   "Google Gemini": googlegemini,
+  "Perplexity": perplexity,
   "GitHub": github,
   "Notion": notion,
   "Stripe": stripe,
@@ -64,4 +66,16 @@ export const BRANDS: Record<string, Brand> = {
   "OpenSearch": opensearch,
   "GraphQL": graphql,
   "MCP": modelcontextprotocol,
+}
+
+// Original logo files in public/brand/logos (fetched 2026-12-23 from svgl.app or the vendor's own site / GitHub org).
+const AIVEN = '/brand/logos/aiven.png', ORACLE = '/brand/logos/oracle.png', MSSQL = '/brand/logos/sql-server.svg'
+export const LOGOS: Record<string, string> = {
+  'YugabyteDB': '/brand/logos/yugabyte.jpg', 'YugabyteDB Aeon': '/brand/logos/yugabyte.jpg',
+  'Aiven': AIVEN, 'Aiven for PostgreSQL': AIVEN, 'Aiven for MySQL': AIVEN, 'Aiven for Valkey': AIVEN,
+  'Valkey': '/brand/logos/valkey.png', 'SQL Server': MSSQL, 'Azure SQL Database': '/brand/logos/azure.svg',
+  'AWS S3': '/brand/logos/aws.svg', 'Tigris': '/brand/logos/tigris.jpg', 'Storj': '/brand/logos/storj.svg',
+  'Oracle Object Storage': ORACLE, 'Oracle Cloud Object Storage': ORACLE, 'Oracle Database': ORACLE,
+  'Wasabi': '/brand/logos/wasabi.ico', 'OpenAI': '/brand/logos/openai.svg', 'xAI': '/brand/logos/xai.svg', 'Slack': '/brand/logos/slack.svg',
+  'Firecrawl': '/brand/logos/firecrawl.svg', 'Bright Data': '/brand/logos/brightdata.png',
 }

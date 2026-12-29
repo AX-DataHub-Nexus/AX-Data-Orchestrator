@@ -33,6 +33,22 @@ class Blocked(Exception):
     """Destination not allowed (non-global address, bad scheme). Message is safe to show; no IPs."""
 
 
+def classify_exc(exc: Exception) -> tuple[str, str]:
+    """(connection state, error code) for a failed outbound call. Shared by connection tests and the web-table fetch."""
+    if isinstance(exc, Blocked):
+        return "CONNECTION_FAILED", "NET.EGRESS_BLOCKED"
+    if isinstance(exc, socket.gaierror):
+        return "CONNECTION_FAILED", "NET.DNS_FAILED"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "TIMEOUT", "TIMEOUT.CONNECT"
+    if isinstance(exc, httpx.TimeoutException):
+        return "TIMEOUT", "TIMEOUT.READ"
+    if isinstance(exc, httpx.ConnectError):
+        return "CONNECTION_FAILED", "NET.TLS_FAILED" if "SSL" in str(exc) or "certificate" in str(exc) \
+            else "NET.CONNECT_REFUSED"
+    return "CONNECTION_FAILED", "NET.RESET"
+
+
 @dataclass
 class Reply:
     status: int
@@ -97,7 +113,7 @@ def pin(host: str, port: int, *, plain: bool) -> str:
     return str(ips[0])
 
 
-def get(url: str, headers: dict[str, str]) -> Reply:
+def get(url: str, headers: dict[str, str], max_body: int = MAX_BODY, method: str = "GET", content: bytes | None = None) -> Reply:
     scheme, host, port, ip = resolve(url)
     u = urlsplit(url)
     netloc = (f"[{ip}]" if ":" in ip else ip) + f":{port}"
@@ -125,21 +141,21 @@ def get(url: str, headers: dict[str, str]) -> Reply:
         with httpx.Client(follow_redirects=False, timeout=TIMEOUT, trust_env=False) as c:
             clean = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding")}
             # identity: a few KB of gzip must not inflate past MAX_BODY before the cap can look at it
-            req = c.build_request("GET", pinned, headers={**clean, "Host": u.netloc.rsplit("@", 1)[-1],
+            req = c.build_request(method, pinned, content=content, headers={**clean, "Host": u.netloc.rsplit("@", 1)[-1],
                                                           "Accept-Encoding": "identity"},
                                   extensions={"sni_hostname": host, "trace": trace})
             r = c.send(req, stream=True)
             try:
-                body = b""
+                body = bytearray()  # bytes += would copy the whole body per chunk (quadratic at 20 MB)
                 for chunk in r.iter_raw():
                     if time.monotonic() - start > DEADLINE:
                         raise httpx.ReadTimeout("overall deadline exceeded")
                     body += chunk
-                    if len(body) >= MAX_BODY:
+                    if len(body) >= max_body:
                         break
                 if time.monotonic() - start > DEADLINE:  # the cut ends a close-delimited body as a clean EOF
                     raise httpx.ReadTimeout("overall deadline exceeded")
-                return Reply(r.status_code, body[:MAX_BODY], {k.lower(): v for k, v in r.headers.items()})
+                return Reply(r.status_code, bytes(body[:max_body]), {k.lower(): v for k, v in r.headers.items()})
             finally:
                 r.close()
     except httpx.TransportError:

@@ -8,18 +8,18 @@ import os
 import re
 import socket
 import ssl
+import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from urllib.parse import urlencode
 
 import psycopg
 import pymysql
 
-from . import egress
+from . import egress, sshtunnel
 
-SSLMODES = ("verify-full", "require", "disable")
 # libpq reads PGSERVICE, PGSSLROOTCERT, PGREQUIREAUTH, ... from the environment; none may steer a tenant's test.
 # (Our own settings are PG_<NAME>, which libpq ignores.)
 for _k in [k for k in os.environ if re.match(r"PG[A-Z]", k)]:
@@ -41,27 +41,43 @@ MESSAGES = (
 )
 
 
-def probe(cfg: dict, secret: dict) -> None:
-    ip = egress.pin(cfg["host"], cfg["port"], plain=cfg["sslmode"] == "disable")
-    kw = dict(host=cfg["host"], hostaddr=ip, port=cfg["port"], dbname=cfg["database"], user=secret["username"],
+def probe(cfg: dict, secret: dict, then=None, write: bool = False):
+    """then(conn): run after the login. Read-only and statement-bounded (catalog), or write=True for tuning's
+    server-built statements: short lock waits so a busy table is skipped, not blocked."""
+    with ExitStack() as stack:
+        if cfg.get("ssh"):  # through the bastion: the DB host is private by design and resolved over there
+            ip, port = "127.0.0.1", stack.enter_context(sshtunnel.tunnel(cfg, secret))
+        else:
+            ip, port = egress.pin(cfg["host"], cfg["port"], plain=cfg["sslmode"] == "disable"), cfg["port"]
+        return _probe(cfg, secret, ip, port, then, write)
+
+
+def _probe(cfg: dict, secret: dict, ip: str, port: int, then, write: bool):
+    kw = dict(host=cfg["host"], hostaddr=ip, port=port, dbname=cfg["database"], user=secret["username"],
               password=secret["password"], sslmode=cfg["sslmode"], connect_timeout=5, gssencmode="disable",
               sslcertmode="disable",  # never offer this server's own client certificate to a user-chosen host
               passfile="/dev/null", application_name="udcp-connection-test",
               # The server must not pick cleartext/GSS auth; md5 only when the server's certificate was verified.
               require_auth="scram-sha-256,md5" if cfg["sslmode"] == "verify-full" else "scram-sha-256")
-    # A successful login proves the credentials. No query is sent: once logged in, only the server would bound it,
-    # while connect_timeout bounds the whole login on our side.
+    # A successful login proves the credentials. No query is sent for a test: once logged in, only the server would
+    # bound it, while connect_timeout bounds the whole login on our side. A catalog (then) adds both bounds itself.
+    if then:
+        kw["options"] = "-c statement_timeout=120000 -c lock_timeout=3000" if write else \
+            "-c statement_timeout=5000 -c default_transaction_read_only=on"
+
+    def run(**extra):
+        with psycopg.connect(**kw, **extra, autocommit=True) as c:
+            return then(c) if then else None
     if cfg.get("ca_pem"):  # private CA (Supabase, Aiven, ...): libpq takes it as a file
         if cfg["sslmode"] == "require":  # say verify-ca outright instead of relying on libpq's implicit upgrade
             kw["sslmode"] = "verify-ca"
         with tempfile.NamedTemporaryFile("w", suffix=".pem") as f:
             f.write(cfg["ca_pem"])
             f.flush()
-            psycopg.connect(**kw, sslrootcert=f.name, autocommit=True).close()
-        return
+            return run(sslrootcert=f.name)
     if cfg["sslmode"] == "verify-full":
         kw["sslrootcert"] = "system"
-    psycopg.connect(**kw, autocommit=True).close()
+    return run()
 
 
 # ---- MySQL --------------------------------------------------------------------------------------------------------
@@ -81,10 +97,12 @@ class UnsafeAuth(Exception):
 
 
 MYSQL_MAX_LOGIN_BYTES = 1024 * 1024  # a login is a few KB; a server streaming packets must not fill our memory
+MYSQL_MAX_CATALOG_BYTES = 4 * 1024 * 1024
 
 
 class _MySQL(pymysql.connections.Connection):
     _read_total = 0
+    _cap = MYSQL_MAX_LOGIN_BYTES  # raised after the login for a catalog
 
     def _process_auth(self, plugin_name, auth_packet, handler=None):
         if plugin_name in MYSQL_UNSAFE:
@@ -105,12 +123,12 @@ class _MySQL(pymysql.connections.Connection):
 
     def _read_bytes(self, num_bytes):
         self._read_total += num_bytes
-        if self._read_total > MYSQL_MAX_LOGIN_BYTES:
+        if self._read_total > self._cap:
             raise UnsafeAuth("login exchange too large")
         return super()._read_bytes(num_bytes)
 
 
-def probe_mysql(cfg: dict, secret: dict) -> None:
+def probe_mysql(cfg: dict, secret: dict, then=None):
     ip = egress.pin(cfg["host"], cfg["port"], plain=cfg["sslmode"] == "disable")
     tls = {"ssl_disabled": True} if cfg["sslmode"] == "disable" else \
         {"ssl": ssl.create_default_context(cadata=cfg.get("ca_pem"))}  # a private CA replaces the system roots
@@ -132,7 +150,12 @@ def probe_mysql(cfg: dict, secret: dict) -> None:
                       database=cfg["database"], connect_timeout=5, read_timeout=5, write_timeout=5,
                       local_infile=False, defer_connect=True, program_name="udcp-connection-test", **tls)
         conn.connect(sock)
+        out = None
+        if then:  # catalog: still inside MYSQL_DEADLINE
+            conn._cap = MYSQL_MAX_CATALOG_BYTES
+            out = then(conn)
         conn.close()
+        return out
     except Exception as e:
         if fired.is_set():
             raise TimeoutError("deadline") from e
@@ -180,6 +203,17 @@ def classify(exc: Exception | None) -> tuple[str, str | None]:
         return "CONNECTION_FAILED", "NET.EGRESS_BLOCKED"
     if isinstance(exc, socket.gaierror):
         return "CONNECTION_FAILED", "NET.DNS_FAILED"
+    if isinstance(exc, sshtunnel.HostKeyChanged):
+        return "CONNECTION_FAILED", "NET.SSH_HOST_KEY_CHANGED"
+    if isinstance(exc, sshtunnel.HostKeyUnknown):
+        return "CONNECTION_FAILED", "NET.SSH_HOST_KEY_UNVERIFIED"
+    if isinstance(exc, sshtunnel.KeyRejected):
+        return "AUTH_FAILED", "AUTH.SSH_KEY_REJECTED"
+    paramiko = sys.modules.get("paramiko")  # loaded by the first tunnel; without it there is no SSH error to match
+    if paramiko and isinstance(exc, paramiko.ChannelException):  # sshd said no to forwarding (AllowTcpForwarding, PermitOpen)
+        return "PERMISSION_DENIED", "NET.SSH_FORWARD_DENIED"
+    if isinstance(exc, EOFError) or (paramiko and isinstance(exc, paramiko.SSHException)):
+        return "CONNECTION_FAILED", "NET.SSH_FAILED"
     if isinstance(exc, psycopg.errors.ConnectionTimeout):
         return "TIMEOUT", "TIMEOUT.CONNECT"
     msg = str(exc)
@@ -255,7 +289,7 @@ def _dial(host: str, port: int, cfg: dict, deadline: float, tls: bool = True):
             killer.close()
 
 
-def probe_redis(cfg: dict, secret: dict) -> None:
+def probe_redis(cfg: dict, secret: dict, then=None):
     deadline = time.monotonic() + REDIS_DEADLINE  # from before DNS, so the whole test is bounded
     with _dial(cfg["host"], cfg["port"], cfg, deadline) as sock:
         sock.sendall(_resp("AUTH", secret.get("username") or "default", secret["password"]))
@@ -266,6 +300,7 @@ def probe_redis(cfg: dict, secret: dict) -> None:
         line = _reply_line(sock, deadline)
         if line != b"+PONG":
             raise RedisReply(line)
+        return then(sock, deadline) if then else None
 
 
 def _shutdown(s: socket.socket) -> None:
@@ -319,13 +354,15 @@ class BadCredential(ValueError):
     """Credential cannot travel in an HTTP header (control or non-ASCII characters)."""
 
 
-def probe_clickhouse(cfg: dict, secret: dict) -> egress.Reply:
+def probe_clickhouse(cfg: dict, secret: dict, sql: str = "SELECT 1", max_body: int = egress.MAX_BODY) -> egress.Reply:
     if not all(v.isascii() and v.isprintable() and v == v.strip() for v in (secret["username"], secret["password"])):
         raise BadCredential
     scheme = "http" if cfg["sslmode"] == "disable" else "https"
-    query = urlencode({"query": "SELECT 1", "database": cfg["database"]})
+    # No readonly=1 for a catalog: a read-only user may not change any setting, so ClickHouse refuses it (Code 164).
+    # Our catalog SQL is fixed SELECTs on system tables.
+    query = urlencode({"query": sql, "database": cfg["database"]})
     return egress.get(f"{scheme}://{cfg['host']}:{cfg['port']}/?{query}",
-                      {"X-ClickHouse-User": secret["username"], "X-ClickHouse-Key": secret["password"]})
+                      {"X-ClickHouse-User": secret["username"], "X-ClickHouse-Key": secret["password"]}, max_body)
 
 
 def classify_clickhouse(status: int, body: bytes, headers: dict[str, str] | None = None) -> tuple[str, str | None]:

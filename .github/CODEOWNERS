@@ -1,0 +1,10 @@
+# Role owners (AX-DataHub-Nexus teams). A pull request touching these paths asks the team for review.
+*                         @AX-DataHub-Nexus/infra
+/apps/api-server/         @AX-DataHub-Nexus/api
+/database/                @AX-DataHub-Nexus/api
+/packages/                @AX-DataHub-Nexus/api @AX-DataHub-Nexus/console
+/apps/control-center/     @AX-DataHub-Nexus/console
+/infrastructure/          @AX-DataHub-Nexus/infra
+/scripts/                 @AX-DataHub-Nexus/infra
+/.github/                 @AX-DataHub-Nexus/infra
+/docs/security/           @AX-DataHub-Nexus/infra @AX-DataHub-Nexus/api

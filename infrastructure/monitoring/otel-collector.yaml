@@ -6,7 +6,7 @@ receivers:
 
 processors:
   batch: {}
-  memory_limiter: {check_interval: 1s, limit_mib: 400}
+  memory_limiter: {check_interval: 1s, limit_mib: 200, spike_limit_mib: 40}  # under the 256m container limit (was 400: the kernel killed it first)
   # Defence in depth: drop credential-bearing attributes even if an SDK forgot to redact.
   attributes/redact:
     actions:

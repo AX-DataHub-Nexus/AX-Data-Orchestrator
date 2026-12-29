@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, type Catalog, type CatalogItem, type Connection, type Preset } from '../../lib/api'
+import { BrandMark } from '../../lib/brandmark'
+import { Icon, type IconName } from '../../lib/icons'
+import { ago, STATE, unusable } from '../../lib/labels'
+import { navigate } from '../../lib/nav'
+import { TableView } from '../../pages/TableView'
+import { TuningDialog } from './TuningDialog'
+import { btn, Chip, Empty, ErrorBox, input } from '../../lib/ui'
+
+// ---- Data browser: what each connection holds, by platform -------------------------------------------------
+const ITEM: Record<CatalogItem['type'], [string, IconName]> = {
+  table: ['테이블', 'table'], view: ['뷰', 'layers'], collection: ['컬렉션', 'box'], key: ['키', 'key'],
+  folder: ['폴더', 'box'], object: ['파일', 'log'], endpoint: ['엔드포인트', 'code'],
+}
+
+const GROUP: Record<Preset['kind'], string> = {
+  postgres: '스키마', sqlserver: '스키마', mysql: '데이터베이스', clickhouse: '데이터베이스', mongodb: '데이터베이스',
+  redis: '키 공간', s3: '버킷', http: '기본 주소', oracle: '스키마', webhook: '이벤트', webhook_out: '보내는 주소', sample: '기본 주소',
+}
+
+const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`
+
+function Item({ item, i, onOpen }: { item: CatalogItem; i: number; onOpen?: () => void }) {
+  const [label, icon] = ITEM[item.type] ?? ITEM.table
+  const cols = item.columns.length
+  const links = (item.fks?.length ?? 0) + (item.refs_in?.length ?? 0)
+  const meta = [item.rows != null && `약 ${item.rows.toLocaleString()}행`, item.size != null && bytes(item.size),
+    cols > 0 && `열 ${cols}${cols >= 100 ? '+' : ''}개`, links > 0 && `연결 ${links}개`, item.note].filter(Boolean).join(' · ')
+  const tables = item.type === 'table' || item.type === 'view'
+  return (
+    <li className="rise" style={{ '--i': Math.min(i, 12) } as React.CSSProperties}>
+      <button type="button" disabled={!tables || !onOpen} onClick={onOpen}
+        className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors enabled:hover:bg-grey-50">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-grey-100 text-sub"><Icon name={icon} className="size-4" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-semibold text-ink">{item.name}</span>
+          <span className="block truncate text-[13px] text-sub">{[item.purpose?.about && item.purpose.key !== 'other' ? item.purpose.about : '', meta].filter(Boolean).join(' · ')}</span>
+        </span>
+        {item.purpose?.traits.includes('개인정보 가능') && <Chip tone="warn">개인정보</Chip>}
+        {item.purpose && item.purpose.key !== 'other' ? <Chip tone="blue">{item.purpose.label}</Chip> : <Chip>{label}</Chip>}
+        {tables && onOpen && <Icon name="chevron" className="size-4 text-grey-400 transition-transform duration-200 group-hover:translate-x-0.5" />}
+      </button>
+    </li>
+  )
+}
+
+export function Browser({ tenant, edit, conns, presets }: { tenant: string; edit: boolean; conns: Connection[]; presets: Preset[] }) {
+  const [view, setView] = useState<string | null>(null)
+  const [tuning, setTuning] = useState(false)
+  const [only, setOnly] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
+  const [cat, setCat] = useState<Catalog | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const [q, setQ] = useState('')
+  const preset = (c: Connection) => presets.find((p) => p.key === c.preset)
+  const current = conns.find((c) => c.id === picked) ?? conns.find((c) => !unusable(c)) ?? conns[0]
+  const refresh = useCallback(async (id: string) => {
+    setBusy(true)
+    setError(null)
+    try { setCat(await api<Catalog>(`/connections/${id}/catalog`, { tenant, method: 'POST' })) } catch (err) { setError(err) } finally { setBusy(false) }
+  }, [tenant])
+  useEffect(() => {
+    if (!current) return
+    let live = true
+    setCat(null)
+    setError(null)
+    setQ('')
+    setOnly(null)
+    setView(null)
+    api<Catalog>(`/connections/${current.id}/catalog`, { tenant }).then((c) => {
+      if (!live) return
+      setCat(c)
+      if (!c.at && edit && !unusable(current)) void refresh(current.id)  // first visit: read it once, then it is cached
+    }, (err) => live && setError(err))
+    return () => { live = false }
+  }, [tenant, current?.id, edit, refresh])  // eslint-disable-line react-hooks/exhaustive-deps -- re-read on a new connection only
+
+  const groups = useMemo(() => {
+    const t = q.trim().toLowerCase()
+    if (!cat) return []
+    return cat.groups.map((g) => ({ ...g, items: g.items.filter((i) => (!t || i.name.toLowerCase().includes(t) || g.name.toLowerCase().includes(t)) && (!only || i.purpose?.key === only)) }))
+      .filter((g) => !(t || only) || g.items.length > 0)
+  }, [cat, q, only])
+  const purposes = useMemo(() => {
+    const m = new Map<string, [string, number]>()
+    for (const g of cat?.groups ?? []) for (const i of g.items) if (i.purpose) m.set(i.purpose.key, [i.purpose.label, (m.get(i.purpose.key)?.[1] ?? 0) + 1])
+    return [...m.entries()].sort((a, b) => b[1][1] - a[1][1])
+  }, [cat])
+  const total = cat?.groups.reduce((n, g) => n + g.items.length, 0) ?? 0
+
+  if (conns.length === 0) {
+    return (
+      <Empty icon="plug" title="아직 연결된 데이터가 없어요" body="DB, 파일 저장소, API를 연결하면 테이블과 컬렉션을 여기서 한눈에 볼 수 있어요."
+        action={<button className={btn()} onClick={() => navigate('/app/sources')}>데이터 연결하기</button>} />
+    )
+  }
+  const cats = [...new Set(conns.map((c) => preset(c)?.category ?? 'API'))]
+  const p = current && preset(current)
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
+      <nav aria-label="연결된 플랫폼" className="grid gap-5 rounded-3xl bg-white p-3 ring-1 ring-grey-100 lg:sticky lg:top-6">
+        {cats.map((g) => (
+          <div key={g}>
+            <p className="px-3 pb-1.5 pt-1 text-[13px] font-semibold text-sub">{g}</p>
+            <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
+              {conns.filter((c) => (preset(c)?.category ?? 'API') === g).map((c) => {
+                const on = c.id === current?.id
+                const [label, tone] = STATE[c.state]
+                return (
+                  <li key={c.id}>
+                    <button type="button" aria-current={on || undefined} onClick={() => setPicked(c.id)}
+                      className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors ${on ? 'bg-primary-weak' : 'hover:bg-grey-50'}`}>
+                      <BrandMark name={preset(c)?.name ?? c.preset} className="size-9 rounded-xl" />
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate text-[15px] font-semibold ${on ? 'text-primary-text' : 'text-ink'}`}>{c.name}</span>
+                        <span className="block truncate text-[12px] text-sub">{preset(c)?.name ?? c.preset}</span>
+                      </span>
+                      <span title={label} className={`size-2 shrink-0 rounded-full ${tone === 'ok' ? 'bg-ok' : tone === 'err' ? 'bg-err' : tone === 'warn' ? 'bg-warn' : 'bg-grey-300'}`} />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ))}
+      </nav>
+
+      {current && (
+        <section key={current.id} className="rise min-w-0 rounded-3xl bg-white p-4 ring-1 ring-grey-100 sm:p-6" aria-label={`${current.name} 데이터`}>
+          <header className="flex flex-wrap items-center gap-4">
+            <BrandMark name={p?.name ?? current.preset} className="size-12 rounded-2xl" />
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-[20px] font-bold text-ink">{current.name}</h2>
+              <p className="text-[14px] text-sub">
+                {p?.name ?? current.preset}
+                {cat?.at ? ` · ${GROUP[cat.kind]} ${cat.groups.length}개 · 항목 ${total.toLocaleString()}개${cat.truncated ? '+' : ''} · ${ago(cat.at)} 읽음` : ''}
+              </p>
+            </div>
+            {edit && !unusable(current) && ['postgres', 'mysql'].includes(cat?.kind ?? '') && (
+              <button className={btn('weak', 'sm')} onClick={() => setTuning(true)}><Icon name="shield" className="size-4" />데이터 진단</button>
+            )}
+            {edit && !unusable(current) && (
+              <button className={btn('grey', 'sm')} disabled={busy} onClick={() => void refresh(current.id)}>
+                <Icon name="refresh" className={`size-4 ${busy ? 'animate-spin' : ''}`} />{busy ? '읽는 중…' : '새로 읽기'}
+              </button>
+            )}
+          </header>
+
+          <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4">
+            <ErrorBox error={error} />
+            {unusable(current) && <p className="rounded-2xl bg-grey-50 px-4 py-3 text-[15px] text-sub">키를 넣고 연결을 확인하면 목록을 읽을 수 있어요. <button className="font-semibold text-primary-text" onClick={() => navigate('/app/sources')}>데이터 연결로 가기</button></p>}
+            {!unusable(current) && cat && !cat.at && !busy && !error && <p className="text-[15px] text-sub">{edit ? '아직 읽어 온 목록이 없어요.' : '편집자가 목록을 읽어 오면 여기에 보여요.'}</p>}
+            {busy && !cat?.at && (
+              <ul className="grid gap-2" aria-hidden="true">{[0, 1, 2, 3].map((i) => <li key={i} className="h-12 animate-pulse rounded-xl bg-grey-100" />)}</ul>
+            )}
+            {cat?.at && (total > 8 || purposes.length > 1) && (
+              <div className="grid gap-4 border-b border-grey-100 pb-5">
+                {total > 8 && (
+                  <input className={input} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${GROUP[cat.kind]}·이름으로 찾기`} aria-label="목록에서 찾기" />
+                )}
+                {purposes.length > 1 && (
+                  <div className="grid gap-2">
+                    <span className="text-[13px] font-semibold text-sub">용도별로 보기</span>
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="용도별로 보기">
+                      <button type="button" aria-pressed={!only} onClick={() => setOnly(null)}
+                        className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${!only ? 'bg-ink text-white' : 'bg-grey-100 text-body hover:bg-grey-200'}`}>전체 {total}</button>
+                      {purposes.map(([k, [label, n]]) => (
+                        <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(only === k ? null : k)}
+                          className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${only === k ? 'bg-ink text-white' : 'bg-grey-100 text-body hover:bg-grey-200'}`}>{label} {n}</button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {cat?.at && total === 0 && <Empty icon="db" title="볼 수 있는 항목이 없어요" body="이 연결 계정에 읽기 권한이 있는지 확인해 주세요." />}
+            {groups.map((g) => (
+              <div key={g.name}>
+                <p className="mb-1 flex items-center gap-2 px-3 text-[13px] font-semibold text-sub">
+                  <Icon name={cat?.kind === 's3' ? 'box' : cat?.kind === 'http' ? 'link' : 'db'} className="size-3.5" />
+                  <span className="truncate">{g.name}</span>
+                  <span className="font-normal">{g.count != null ? `키 ${g.count.toLocaleString()}개` : `${g.items.length}개`}</span>
+                </p>
+                {g.items.length > 0
+                  ? <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">{g.items.map((it, i) => <Item key={it.type + it.name} item={it} i={i} onOpen={() => setView(`${g.name}.${it.name}`)} />)}</ul>
+                  : <p className="px-3 pb-2 text-[13px] text-sub">{cat?.kind === 'redis' ? '키 샘플은 db0에서만 읽어요.' : '항목이 없어요.'}</p>}
+              </div>
+            ))}
+            {q && groups.length === 0 && <Empty icon="search" title={`'${q}'와 맞는 항목이 없어요`} body="다른 이름이나 일부 글자로 찾아보세요." />}
+            {cat?.truncated && <p className="text-[13px] text-sub">항목이 많아 앞부분만 보여 드려요.</p>}
+          </div>
+          {cat && <TableView cat={cat} full={view} tenant={edit ? tenant : undefined} onNavigate={setView} onClose={() => setView(null)} />}
+          {['postgres', 'mysql'].includes(cat?.kind ?? '') && <TuningDialog tenant={tenant} connId={current.id} name={current.name} open={tuning} onClose={() => setTuning(false)} />}
+        </section>
+      )}
+    </div>
+  )
+}

@@ -2,28 +2,44 @@ import { useEffect, useState } from 'react'
 import { login } from '../../lib/auth'
 import { GoogleG, Icon, Wordmark } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
-import { TOTAL } from './data'
+import { OPEN_DATA, TOTAL } from './data'
 import { Link, type SiteProps } from './Shell'
 
-// Sign-in is Google only (ADR-0008): one button, and the same button signs a new user up.
-// next is only ever a console path, so a crafted link cannot send the user elsewhere after login.
-export function Login({ signedIn }: SiteProps) {
+// Sign-in is Google only (ADR-0008): one button signs in or up. /login and /signup differ only in what they say:
+// a returning user is told "sign in", a new one what they get. next is only ever a console path.
+const COPY = {
+  login: { tab: '로그인', title: 'Nexus에 로그인', lead: '가입할 때 쓴 Google 계정으로 로그인해요.',
+    points: ['처음이어도 같은 버튼으로 바로 가입돼요. 비밀번호는 만들지 않아요.', 'Nexus는 Google 계정의 이름, 이메일, 프로필 사진만 받아요.', '연결에 쓰는 키는 암호화해서 보관하고, 다시 보여 주지 않아요.'],
+    other: ['처음이신가요?', '무료로 시작하기', '/signup'] },
+  signup: { tab: '무료로 시작하기', title: 'Nexus 무료로 시작하기', lead: 'Google 계정 하나로 가입하고, 바로 워크스페이스를 만들어요.',
+    points: ['무료 베타 기간이라 카드 등록 없이 시작해요. 연결, 데이터셋, 데이터 가공은 무료이고, AI는 매달 정해진 AI 사용 횟수 안에서 쓰거나 내 Gemini 키로 써요.', '연결에 쓰는 키는 암호화해서 보관하고, 다시 보여 주지 않아요.', '가입하면 홈에 시작하기 체크리스트가 보여요. 팀원은 메일로 초대하면 돼요.'],
+    other: ['이미 계정이 있나요?', '로그인', '/login'] },
+} as const
+
+export function Login({ signedIn, signup = false }: SiteProps & { signup?: boolean }) {
+  const c = COPY[signup ? 'signup' : 'login']
   const raw = new URLSearchParams(window.location.search).get('next') ?? ''
   const next = /^\/app(\/[\w/-]*)?$/.test(raw) ? raw : '/app'
   const [busy, setBusy] = useState(false)
-  useEffect(() => { document.title = '로그인 · Nexus' }, [])
+  useEffect(() => { document.title = `${c.tab} — Nexus` }, [c.tab])
+  // back from Google (bfcache): the button must not stay disabled
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false) }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [])
   useEffect(() => { if (signedIn) navigate(next, true) }, [signedIn, next])
 
   return (
     <main className="grid min-h-svh bg-white lg:grid-cols-[minmax(420px,44%)_1fr]">
-      <aside className="relative hidden overflow-hidden bg-[linear-gradient(155deg,#4a8af5_0%,#2a6de6_48%,#1a4fb8_100%)] p-14 text-white lg:flex lg:flex-col">
+      <aside className="relative hidden overflow-hidden brand-panel p-14 text-white lg:flex lg:flex-col">
         <img src="/brand/routes.svg" alt="" className="pointer-events-none absolute inset-0 size-full object-cover" />
         <Link to="/" className="relative w-fit rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white" aria-label="Nexus 홈">
           <img src="/brand/nexus-logo-white.svg" alt="" className="h-10 w-auto" />
         </Link>
         <div className="relative mt-auto">
-          <p className="text-[34px] font-bold leading-[1.32] tracking-[-0.035em]">어디에 있든 모든 데이터,<br />하나의 플랫폼으로</p>
-          <p className="mt-5 flex items-center gap-2 text-[15px] text-white/85"><Icon name="lock" className="size-4" />{TOTAL}개 서비스 연결 · 키는 암호화해서 보관해요</p>
+          <p className="text-[34px] font-bold leading-[1.32] tracking-[-0.035em]">연결하고, 정리하고,<br />팀의 API로 내보내요</p>
+          <p className="mt-5 flex items-center gap-2 text-[15px] text-white"><Icon name="lock" className="size-4" />{TOTAL}가지 연결 · 공개 데이터 {OPEN_DATA.length}곳 · 키는 암호화해서 보관해요</p>
         </div>
       </aside>
 
@@ -36,19 +52,21 @@ export function Login({ signedIn }: SiteProps) {
         </div>
 
         <div className="mx-auto my-auto w-full max-w-[400px] py-16">
-          <h1 className="text-[32px] font-bold leading-[1.25] tracking-[-0.035em] md:text-[36px]">Nexus에 로그인</h1>
-          <p className="mt-3 text-[17px] leading-[1.7] text-body">Google 계정 하나로 로그인과 가입을 함께 해요.</p>
+          <h1 className="text-[32px] font-bold leading-[1.25] tracking-[-0.035em] md:text-[36px]">{c.title}</h1>
+          <p className="mt-3 text-[17px] leading-[1.7] text-body">{c.lead}</p>
 
           <button type="button" disabled={busy} onClick={() => { setBusy(true); void login(next).catch(() => setBusy(false)) }}
             className="mt-10 flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-white text-[17px] font-semibold text-ink ring-1 ring-grey-300 transition-[background-color,box-shadow] hover:bg-grey-50 hover:ring-grey-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:bg-grey-100 disabled:cursor-progress disabled:opacity-70">
             <GoogleG className="size-5" />
-            {busy ? 'Google로 이동하는 중…' : 'Google로 계속하기'}
+            {busy ? '로그인하는 중…' : 'Google로 계속하기'}
           </button>
+          <p className="mt-3 text-[13px] leading-relaxed text-sub">계속하면 <Link to="/terms" className="underline underline-offset-2 hover:text-ink">이용약관</Link>과 <Link to="/privacy" className="underline underline-offset-2 hover:text-ink">개인정보처리방침</Link>에 동의하게 돼요.</p>
+          {import.meta.env.DEV && <p className="mt-3 text-[13px] leading-relaxed text-sub">개발 서버에 Google 키가 없으면 개발용 계정(dev@nexus.local)으로 바로 로그인돼요.</p>}
 
           <div className="mt-10 grid gap-3 border-t border-grey-200 pt-6 text-[14px] leading-[1.7] text-sub">
-            <p className="flex gap-2"><Icon name="check" className="mt-1 size-4 shrink-0 text-primary" />처음이면 같은 버튼으로 바로 가입돼요. 비밀번호는 만들지 않아요.</p>
-            <p className="flex gap-2"><Icon name="check" className="mt-1 size-4 shrink-0 text-primary" />Nexus는 Google 계정의 이름, 이메일, 프로필 사진만 받아요.</p>
+            {c.points.map((t) => <p key={t} className="flex gap-2"><Icon name="check" className="mt-1 size-4 shrink-0 text-primary" />{t}</p>)}
           </div>
+          <p className="mt-8 text-[15px] text-sub">{c.other[0]} <Link to={c.other[2] + window.location.search} className="font-semibold text-primary-text hover:underline">{c.other[1]}</Link></p>
         </div>
       </section>
     </main>

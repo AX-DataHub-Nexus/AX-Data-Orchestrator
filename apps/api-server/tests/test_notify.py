@@ -1,0 +1,109 @@
+"""Failure mail: real Postgres outbox, real worker transitions, real SMTP to Mailpit."""
+import json
+import os
+import time
+import uuid
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from udcp import notify, worker
+from udcp.errors import UdcpError
+from udcp.provisioning import system_engine
+
+MAILPIT = f"http://127.0.0.1:{os.environ.get('MAILPIT_PORT', '18025')}"
+
+
+def inbox(addr: str) -> list[dict]:
+    try:
+        return httpx.get(f"{MAILPIT}/api/v1/search", params={"query": f'bcc:"{addr}"'}, timeout=5).json()["messages"]
+    except httpx.HTTPError:
+        pytest.skip("SKIPPED: Mailpit not reachable (make up)")
+
+
+def drain() -> None:
+    while notify.relay():
+        pass
+
+
+def test_failed_import_mails_managers_once_and_old_events_stay_quiet(tenant, monkeypatch):
+    owner, viewer = f"zz-own-{uuid.uuid4().hex[:8]}@example.com", f"zz-view-{uuid.uuid4().hex[:8]}@example.com"
+    with system_engine().begin() as s:
+        for addr, role in ((owner, "owner"), (viewer, "viewer")):
+            s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, :r)"),
+                      {"t": tenant, "u": addr, "e": addr, "r": role})
+    inbox(owner)  # skips early without Mailpit
+
+    def bad(_):
+        raise UdcpError("AUTH.INVALID_CREDENTIALS", "host db.internal rejected user=svc")  # detail must not be mailed
+    monkeypatch.setattr(worker, "HANDLERS", {"dataset.ingest": bad})
+    did = str(uuid.uuid4())
+
+    def fail_once():
+        with system_engine().begin() as s:
+            s.execute(text("insert into platform.jobs (tenant_id, kind, max_attempts, payload) values (:t, 'dataset.ingest', 1, cast(:p as jsonb))"),
+                      {"t": tenant, "p": json.dumps({"dataset_id": did})})
+        assert worker.run(worker.claim()) == "FAILED"
+        drain()
+
+    fail_once()
+    fail_once()  # the same dataset failing again the same day: no second mail
+    time.sleep(0.5)
+    got = inbox(owner)
+    assert len(got) == 1 and "데이터 가져오기가 실패했어요" in got[0]["Subject"]
+    body = httpx.get(f"{MAILPIT}/api/v1/message/{got[0]['ID']}").json()["Text"]
+    assert "db.internal" not in body and "svc" not in body and "/app/w/zz_test_" in body and "/data" in body
+    assert inbox(viewer) == []  # owners and admins only
+
+    with system_engine().begin() as s:  # history from before the relay ran: marked published, never mailed
+        jid = s.execute(text("insert into platform.jobs (tenant_id, kind, state) values (:t, 'dataset.ingest', 'FAILED') returning id"),
+                        {"t": tenant}).scalar_one()
+        s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload, created_at)
+            values (:t, 'job', :j, 'udcp.state.changed', '{"to": "FAILED"}', now() - interval '2 hours')"""), {"t": tenant, "j": jid})
+    drain()
+    with system_engine().begin() as s:
+        assert s.execute(text("select count(*) from platform.outbox where tenant_id = :t and published_at is null"), {"t": tenant}).scalar() == 0
+    assert len(inbox(owner)) == 1
+
+
+def test_a_newline_in_a_name_cannot_break_the_subject():
+    addr = f"zz-nl-{uuid.uuid4().hex[:8]}@example.com"
+    inbox(addr)
+    from udcp.mail import send
+    send([addr], "[Nexus] 'evil\r\nBcc: x@example.com' 실패", "본문")
+    time.sleep(0.5)
+    got = inbox(addr)
+    assert got and got[0]["Subject"] == "[Nexus] 'evil Bcc: x@example.com' 실패"
+
+
+def test_smtp_login_is_refused_without_tls(monkeypatch):
+    from udcp import mail
+    monkeypatch.setattr(mail, "SMTP_USER", "relay-user")
+    monkeypatch.setattr(mail, "SMTP_STARTTLS", False)
+    with pytest.raises(UdcpError) as e:
+        mail.send(["x@example.com"], "s", "b")
+    assert e.value.code == "NET.MAIL_FAILED"
+
+
+def test_a_mail_that_fails_to_send_is_retried_on_the_next_relay(tenant, monkeypatch):
+    owner = f"zz-own-{uuid.uuid4().hex[:8]}@example.com"
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, :u, :e, 'owner')"),
+                  {"t": tenant, "u": owner, "e": owner})
+        jid = s.execute(text("insert into platform.jobs (tenant_id, kind, state, payload) values (:t, 'dataset.ingest', 'FAILED', "
+                             "cast(:p as jsonb)) returning id"), {"t": tenant, "p": json.dumps({"dataset_id": str(uuid.uuid4())})}).scalar_one()
+        oid = s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+            values (:t, 'job', :j, 'udcp.state.changed', '{"to": "FAILED"}') returning id"""), {"t": tenant, "j": jid}).scalar_one()
+    inbox(owner)  # skips early without Mailpit
+
+    def down(*_):
+        raise OSError("smtp down")
+    monkeypatch.setattr(notify, "send", down)
+    notify.relay()
+    with system_engine().connect() as s:
+        assert s.execute(text("select published_at from platform.outbox where id = :o"), {"o": oid}).scalar() is None
+    monkeypatch.undo()
+    drain()
+    time.sleep(0.5)
+    assert len(inbox(owner)) == 1

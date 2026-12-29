@@ -116,7 +116,7 @@ erDiagram
 | providers | id, key, name, service_type, connector_type, auth_methods, default_endpoint, defaults, docs_url, is_preset, cost_model jsonb |
 | connections | id, provider_id, name, environment(`development/staging/production`), endpoint, auth_method, config jsonb(**비밀 아님**), state(연결 상태), enabled, approved_by, approved_at, row_version |
 | secrets | id, connection_id, environment, version, kek_id, wrapped_dek, nonce, ciphertext, masked jsonb, status(`active/superseded/revoked`), expires_at, created_by, revoked_at, revoked_by — 폐기 시 ciphertext와 wrapped_dek를 파기 |
-| secret_access_logs | id, secret_id, connection_id, actor_id, action(`create/rotate/use/reveal/revoke/rekey/denied`), purpose, trace_id, at |
+| secret_access_logs | id, secret_id, connection_id, actor_id, action(`create/rotate/use/revoke/expire/rekey/denied`, reveal 없음), purpose, trace_id, at |
 | connection_tests | id, connection_id, result(7종), checks jsonb, latency_ms, http_status, message(마스킹됨), at |
 | usage_records | id, connection_id, operation, status, latency_ms, records, bytes, est_cost, at — 월 파티션 |
 

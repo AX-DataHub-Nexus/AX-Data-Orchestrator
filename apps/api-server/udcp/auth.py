@@ -1,17 +1,14 @@
-"""OIDC bearer authentication and tenant selection.
+"""Authentication (a person's BFF session cookie, or a workspace API token as Bearer) and tenant selection.
 
 ADR-0007: a request's tenant comes only from a verified identity plus a membership row, never from the client alone.
 Routes take `principal` (who) or `tenant` (who + which workspace); tests enforce that every non-public route does.
 """
+import hashlib
 import uuid
 from dataclasses import dataclass
-from functools import cache
-
-import jwt
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from sqlalchemy import text
 
-from .config import OIDC_AUDIENCE, OIDC_ISSUER
 from .db import engine
 from .errors import UdcpError
 
@@ -20,6 +17,8 @@ from .errors import UdcpError
 class Principal:
     sub: str
     email: str | None
+    grant: tuple | None = None  # API token: (tenant_id, role, state); it reaches only that workspace's APIs
+    hd: str | None = None  # Google Workspace domain claim from the verified id token (signup domain rule)
 
 
 @dataclass(frozen=True)
@@ -27,39 +26,74 @@ class TenantCtx:
     tenant_id: uuid.UUID
     role: str
     principal: Principal
+    state: str = "ACTIVE"
 
 
-@cache
-def _jwks() -> jwt.PyJWKClient:
-    return jwt.PyJWKClient(f"{OIDC_ISSUER}/protocol/openid-connect/certs", cache_keys=True, lifespan=300)
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
-def principal(authorization: str | None = Header(default=None)) -> Principal:
-    if not authorization or not authorization.lower().startswith("bearer "):
+API_TOKEN = "nx_"
+TOKEN_RATE = 120  # requests a minute per API token: a leaked or looping script cannot flood the workspace
+
+
+def caller(request: Request, authorization: str | None = Header(default=None)) -> Principal:
+    """A person (session cookie) or a workspace API token (0020). Only `tenant` takes tokens."""
+    raw = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+    if not raw.startswith(API_TOKEN):
+        return principal(request, authorization)
+    with engine.begin() as c:
+        row = c.execute(text("select * from platform.api_token_lookup(:h)"),
+                        {"h": hashlib.sha256(raw.encode()).digest()}).one_or_none()
+    if row is None:  # unknown, revoked, expired, or its creator left the workspace
+        raise UdcpError("AUTH.UNAUTHENTICATED", "api token not valid")
+    if row.scopes and not any(request.url.path.startswith(f"/api/v1/{sc}") for sc in row.scopes):
+        raise UdcpError("PERM.DENIED", "outside this api token's scopes")
+    from . import ratelimit
+    if not ratelimit.take(row.tenant_id, f"token:{row.id}", TOKEN_RATE, 60):
+        raise UdcpError("RATE.LIMITED", f"{TOKEN_RATE} requests a minute per api token")
+    return Principal(f"token:{row.id}", None, grant=(row.tenant_id, row.role, row.state))
+
+
+def principal(request: Request, authorization: str | None = Header(default=None)) -> Principal:
+    if authorization and authorization.lower().startswith("bearer "):
+        if authorization[7:].strip().startswith(API_TOKEN):  # account routes (workspaces, devices, deletion) are for people
+            raise UdcpError("PERM.DENIED", "api tokens reach workspace APIs only")
+        raise UdcpError("AUTH.UNAUTHENTICATED", "only workspace api tokens are accepted as bearer")  # no cookie fallback
+    from . import session
+    s = session.current(request)
+    if s is None:
         raise UdcpError("AUTH.UNAUTHENTICATED")
-    token = authorization[7:].strip()
-    try:
-        key = _jwks().get_signing_key_from_jwt(token).key
-    except jwt.PyJWKClientConnectionError as e:
-        raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", type(e).__name__)
-    except jwt.PyJWTError as e:
-        raise UdcpError("AUTH.UNAUTHENTICATED", type(e).__name__)
-    try:  # algorithms pinned: no alg=none / HS256 key-confusion
-        claims = jwt.decode(token, key, algorithms=["RS256"], audience=OIDC_AUDIENCE, issuer=OIDC_ISSUER,
-                            options={"require": ["exp", "iat", "iss", "aud", "sub"]}, leeway=30)
-    except jwt.PyJWTError as e:
-        raise UdcpError("AUTH.UNAUTHENTICATED", type(e).__name__)
-    if claims.get("email_verified") is not True:
-        raise UdcpError("PERM.DENIED", "email not verified")
-    return Principal(claims["sub"], claims.get("email"))
+    # Cookie auth: a custom header forces a CORS preflight (no CORS is enabled), so another site cannot send it.
+    if request.method not in SAFE_METHODS and not session._csrf_ok(request):
+        raise UdcpError("PERM.DENIED", "missing CSRF header")
+    request.state.free_sub = s["sub"]  # free-tier person share (freetier.EgressMeter)
+    return Principal(s["sub"], s.get("email"), hd=s.get("hd"))
 
 
 def memberships_of(sub: str) -> list[dict]:
-    with engine.begin() as c:
+    # one statement, no session settings: autocommit saves the BEGIN and COMMIT round trips on every request
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
         return [dict(r) for r in c.execute(text("select * from platform.memberships_of(:s)"), {"s": sub}).mappings()]
 
 
-def tenant(p: Principal = Depends(principal), x_tenant_id: uuid.UUID | None = Header(default=None)) -> TenantCtx:
+def tenant(request: Request, p: Principal = Depends(caller), x_tenant_id: uuid.UUID | None = Header(default=None)) -> TenantCtx:
+    """Every tenant API. A suspended (operator) or deletion-scheduled workspace is closed; only restore and its status
+    use tenant_any."""
+    ctx = tenant_any(request, p, x_tenant_id)
+    if ctx.state == "SUSPENDED":
+        raise UdcpError("TENANT.SUSPENDED", "workspace suspended by the operator")
+    if ctx.state != "ACTIVE":
+        raise UdcpError("TENANT.DELETION_SCHEDULED", "workspace scheduled for deletion")
+    return ctx
+
+
+def tenant_any(request: Request, p: Principal = Depends(caller), x_tenant_id: uuid.UUID | None = Header(default=None)) -> TenantCtx:
+    if p.grant:
+        tid, role, state = p.grant
+        if x_tenant_id not in (None, tid):
+            raise UdcpError("PERM.DENIED", "api token belongs to another tenant")
+        request.state.free_tenant = tid  # free-tier share (freetier.EgressMeter): only a verified workspace is charged
+        return TenantCtx(tid, role, p, state)
     ms = memberships_of(p.sub)
     if x_tenant_id is None:
         if len(ms) != 1:
@@ -69,4 +103,5 @@ def tenant(p: Principal = Depends(principal), x_tenant_id: uuid.UUID | None = He
         m = next((m for m in ms if m["tenant_id"] == x_tenant_id), None)
         if m is None:
             raise UdcpError("PERM.DENIED", "not a member of the requested tenant")
-    return TenantCtx(m["tenant_id"], m["role"], p)
+    request.state.free_tenant = m["tenant_id"]
+    return TenantCtx(m["tenant_id"], m["role"], p, m.get("state", "ACTIVE"))

@@ -26,3 +26,13 @@ def test_log_record_factory_redacts_args_and_traceback(caplog):
         except ValueError:
             log.exception("failed")
     assert CANARIES[0] not in caplog.text and CANARIES[1] not in caplog.text
+
+
+def test_uvicorn_access_keeps_its_args_tuple_and_redacts_them():
+    from uvicorn.logging import AccessFormatter
+    install()
+    rec = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1", "GET", f"/x?token={CANARIES[0]}", "1.1", 200), None)
+    line = AccessFormatter('%(client_addr)s "%(request_line)s" %(status_code)s').format(rec)  # raised TypeError before
+    assert "GET /x" in line and CANARIES[0] not in line

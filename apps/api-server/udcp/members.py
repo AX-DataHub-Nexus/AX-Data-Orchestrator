@@ -6,6 +6,7 @@ Rules (owner > admin > editor > viewer):
 - anyone: leave (remove themselves), except the last owner.
 """
 import hashlib
+import json
 import secrets
 import uuid
 from typing import Literal
@@ -14,6 +15,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import text
 
+from . import ratelimit
 from .audit import MANAGERS, record, require_role
 from .auth import Principal, TenantCtx, principal, tenant
 from .db import engine, tenant_session
@@ -43,6 +45,15 @@ def _token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
+def _notify(s, tid, event: str, to: str | None, trace_id: str | None, **extra) -> None:
+    """Queue a mail for notify.relay in the same transaction: sent after the commit, best-effort, so a mail failure
+    never undoes the change."""
+    if to:
+        s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload, trace_id)
+            values (:t, 'member', :t, :e, cast(:p as jsonb), :tr)"""),
+                  {"t": tid, "e": "udcp." + event, "tr": trace_id, "p": json.dumps({"event": event, "notify": to, **extra})})
+
+
 @router.get("/members")
 def list_members(ctx: TenantCtx = Depends(tenant)):
     with tenant_session(ctx.tenant_id) as s:
@@ -51,15 +62,25 @@ def list_members(ctx: TenantCtx = Depends(tenant)):
     return [dict(r) for r in rows]
 
 
+INVITES_PER_DAY, MAX_PENDING_INVITES = 20, 50
+
+
 @router.post("/invitations", status_code=201)
 def invite(body: InviteIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, MANAGERS)
     if body.role not in CAN_ASSIGN[ctx.role]:
         raise UdcpError("PERM.DENIED", f"{ctx.role} cannot invite {body.role}")
+    if not ratelimit.take(ctx.tenant_id, "invite", INVITES_PER_DAY, 86400):  # each one mails a stranger
+        raise UdcpError("RATE.LIMITED", f"{INVITES_PER_DAY} invitations a day per workspace")
+    if not ratelimit.take("user", f"invite:{ctx.principal.sub}", INVITES_PER_DAY * 2, 86400):  # across workspaces
+        raise UdcpError("RATE.LIMITED", "too many invitations from this account today")
     email, token = body.email.lower(), secrets.token_urlsafe(32)
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select 1 from platform.memberships where email = :e"), {"e": email}).first():
             raise UdcpError("CONFLICT.ALREADY_EXISTS", "already a member")
+        if s.execute(text("""select count(*) from platform.invitations where accepted_at is null and revoked_at is null
+                and expires_at > now()""")).scalar_one() >= MAX_PENDING_INVITES:
+            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_PENDING_INVITES} open invitations")
         inv_id, expires = s.execute(text("""insert into platform.invitations (tenant_id, email, role, token_hash, invited_by)
             values (:t, :e, :r, :h, :by) returning id, expires_at"""),
             {"t": ctx.tenant_id, "e": email, "r": body.role, "h": _token_hash(token), "by": ctx.principal.sub}).one()
@@ -102,6 +123,9 @@ def accept_invitation(body: AcceptIn, request: Request, p: Principal = Depends(p
     with tenant_session(tid) as s:
         record(s, tid, p.sub, "member.joined", "member", p.sub, {"role": role, "email": p.email.lower()},
                request.state.trace_id)
+        inviter = s.execute(text("""select m.email from platform.invitations i join platform.memberships m
+            on m.user_sub = i.invited_by where i.token_hash = :h"""), {"h": _token_hash(body.token)}).scalar()
+        _notify(s, tid, "member.joined", inviter, request.state.trace_id, who=p.email.lower(), role=role)
     return {"tenant_id": tid, "role": role}
 
 
@@ -128,12 +152,16 @@ def change_role(sub: str, body: RoleIn, request: Request, ctx: TenantCtx = Depen
 @router.delete("/members/{sub}", status_code=204)
 def remove_member(sub: str, request: Request, ctx: TenantCtx = Depends(tenant)):
     leaving = sub == ctx.principal.sub
-    with tenant_session(ctx.tenant_id) as s:
+    with tenant_session(ctx.tenant_id, sub) as s:  # sub: the leaving member's own conversations (0021)
         current = _target_role(s, sub)
         if not leaving:
             require_role(ctx, MANAGERS)
             if current not in CAN_MANAGE[ctx.role]:
                 raise UdcpError("PERM.DENIED", f"{ctx.role} cannot remove {current}")
-        s.execute(text("delete from platform.memberships where user_sub = :s"), {"s": sub})
+        # their agent conversations can quote workspace data: they leave with the member (0019)
+        s.execute(text("delete from platform.conversations where user_sub = :s"), {"s": sub})
+        email = s.execute(text("delete from platform.memberships where user_sub = :s returning email"), {"s": sub}).scalar()
         record(s, ctx.tenant_id, ctx.principal.sub, "member.left" if leaving else "member.removed", "member", sub,
                {"role": current}, request.state.trace_id)
+        if not leaving:
+            _notify(s, ctx.tenant_id, "member.removed", email, request.state.trace_id)

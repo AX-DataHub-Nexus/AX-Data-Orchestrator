@@ -3,39 +3,55 @@
 상태: 초안 · 근거: 지시서 3편 + 프로토타입 보안 리뷰(2026-12-16, ecc:security-reviewer)
 
 ## 1. 신원과 인증
-- **사용자**: Keycloak(OIDC, Apache-2.0)에 위임한다. MFA는 운영 환경에서 필수로 켠다(TOTP/WebAuthn). UDCP는 액세스 토큰만 검증하며 비밀번호를 저장하지 않는다.
+- **사용자**: Google OIDC를 API가 직접 처리한다(BFF, PKCE, 봉인된 세션 쿠키; ADR-0015 §3). MFA는 Google 계정 쪽 정책을 따른다. UDCP는 비밀번호를 저장하지 않는다(개발 환경의 dev 로그인만 예외).
 - **서비스와 Open API 소비자**: `api_clients`에 키 해시(SHA-256, 256비트 랜덤 원문)와 만료일, 폐기 상태, 스코프, 쿼터를 둔다. 비교는 상수 시간으로 한다.
 - 세션은 짧은 액세스 토큰(15분)과 refresh 토큰으로 운영한다. 브라우저에는 HttpOnly·Secure·SameSite=Lax 쿠키를 쓰고 CSRF 토큰을 함께 둔다.
 
 ## 2. 권한 (RBAC + 리소스 grant)
+워크스페이스 역할은 구현과 같은 4개다(2026-12-23 결정: 문서를 구현에 맞춘다). 역할 검사는 라우터가 아니라 서비스 계층에서 다시 한다(S3).
+
 | 롤 | 핵심 권한 |
 |---|---|
-| admin | 전체 |
-| integration_engineer | 연결 생성·수정·테스트, secret **입력**(조회 불가), 파이프라인 작성 |
-| security_officer | secret reveal·회전·폐기, 연결 승인, 감사 조회, rekey, grant 관리 |
-| data_engineer | 파이프라인 실행, 데이터셋, Change Request 작성 |
-| analyst | SQL Studio(읽기 전용 롤), 데이터셋 조회, export(분류 등급 제한) |
+| owner | 전체. 마지막 owner는 나가거나 강등될 수 없다(UT002) |
+| admin | 멤버 초대·역할 변경, 감사 조회, 연결 관리 |
+| editor | 연결 생성·수정·확인, 키 **입력과 교체**(조회 불가), 파이프라인 작성 |
 | viewer | 조회 |
 
-- **복호화 권한 분리**: "사용(use)"은 커넥터 내부 메모리에서만 일어나고 평문이 밖으로 나가지 않는다. "열람(reveal)"은 security_officer만 할 수 있으며 사유 입력이 필수다. 모든 열람은 감사 기록에 남는다.
-- **4-eyes**: 연결 승인, Change Request, 운영 환경 secret 회전은 요청자와 승인자가 달라야 한다.
+- 세분화가 필요해지면(분석가의 SQL 읽기 전용, 데이터 분류 등급) 역할을 늘리지 않고 리소스 grant로 더한다.
+- **키는 쓰기 전용이다(2026-12-23 결정)**: 저장한 키를 다시 보여 주는 기능(reveal)은 두지 않는다. AGENTS.md Hard rule 2(비밀은 브라우저로 가지 않는다)와 충돌하기 때문이다. "사용(use)"은 커넥터 내부 메모리에서만 일어나고, 키를 잃어버리면 새 키로 교체한다.
+- **4-eyes**: 연결 승인, Change Request, 운영 환경 secret 회전은 요청자와 승인자가 달라야 한다(reveal은 없다).
 - 데이터 접근: `datasets.classification`과 사용자 clearance를 비교한다. restricted 열은 마스킹된 뷰로만 노출한다.
 
 ## 3. Secrets Vault (봉투 암호화)
 - **암호화 구조**: secret 버전마다 DEK(AES-256-GCM, 96비트 랜덤 nonce)를 새로 만든다. DEK는 KEK로 wrap한다.
   - KEK는 개발 환경에서 `.env` 키링을 쓴다.
-  - 운영 환경에서는 클라우드 KMS나 OpenBao(MPL-2.0)의 Transit을 쓴다.
+  - 운영 환경은 Render 비밀 파일 `udcp_kek`에 키링(`kid:base64,kid:base64`, 첫 키가 현재 키)을 둔다(ADR-0016 §6). 앱은 `UDCP_KEK_FILE`(`/etc/secrets/udcp_kek`)만 읽는다. 파일이 없거나, 그룹 쓰기·기타 권한이 있거나, `dev-` 키가 있거나, `UDCP_VAULT_KEYS_PRODUCTION`이 보이면 시작을 거부한다.
+  - 평문 KEK는 API 프로세스(인프로세스 워커 포함) 메모리에 있다. api 침해는 DB 접근 범위 안의 모든 비밀 복호화와 같다. KEK의 오프라인 사본(Render 밖)을 반드시 둔다(검토 C2).
   - **KEK는 DB와 DB 백업 어디에도 두지 않는다.**
 - **AAD**: `tenant:connection:environment:version`. 행을 복사하거나 다른 환경으로 옮기면 복호화가 실패한다.
 - **환경 분리**: 각 서버 프로세스는 자기 `APP_ENV`의 키링만 로드한다. 개발 서버는 운영 secret을 복호화할 수 없다.
 - **회전**: 새 버전을 만들면 이전 버전은 superseded가 된다.
 - **폐기**: ciphertext와 wrapped DEK를 파기하고(crypto-shred), 연결 상태를 NOT_CONFIGURED로 바꾼다.
 - **rekey**: KEK 교체 시 DEK만 다시 wrap한다.
+- **운영 KEK 회전 절차**
+  1. Render 비밀 파일 `udcp_kek`를 `k2:새키,k1:옛키`로 바꾸고, 오프라인 사본도 갱신한다.
+  2. 수동 배포로 재시작한다(새 파일은 재시작해야 읽는다).
+  3. Render Shell에서 `python -m udcp.rekey`를 돌려 "0 could not be opened"를 확인한다.
+  4. `k2:새키`만 남기고 1·2단계처럼 다시 배포한다.
+  5. 옛 버전은 비활성화만 한다. 남은 백업이 모두 rekey 이후에 만들어졌을 때 옛 kid를 파기한다(가장 오래 남는 사본 기준, 검토 H6). 먼저 파기하면 그 백업의 비밀을 열 수 없다.
+  - 오프라인 사본도 같은 규칙이다: 새 키링으로 바꿀 때 옛 kid를 지우지 않고, 남은 백업이 모두 rekey 이후 것이 될 때까지 함께 보관한다.
 - **동시성**: secret 쓰기는 연결 단위 `SELECT … FOR UPDATE` 아래에서 한다. 회전형 refresh_token이 유실되는 것을 막기 위해서다(리뷰 M5).
 - **마스킹**: 기본은 `••••••••`이고, 끝 4자리는 길이가 32자 이상일 때만 표시한다(리뷰 L1).
 
+### 3.1 수용한 위험: API 프로세스 안의 udcp_system (ADR-0016 §2, AGENTS.md 예외)
+- `UDCP_INPROCESS_WORKER=1`(운영 Render)이면 워커가 API 프로세스의 스레드로 돈다. 기본값은 꺼짐이다.
+- API에서 원격 코드 실행이나 환경 변수 덤프가 생기면 `DATABASE_URL_SYSTEM`(테넌트 생성·purge, 대체 경로에서는 전 테넌트 읽기·쓰기)과 KEK가 함께 넘어간다. 신뢰하지 않는 수집 데이터도 같은 프로세스에서 파싱한다.
+- 지키는 것: import 계약(라우터 → worker/provisioning 금지, lint-imports), `tests/test_hosting.py`(API 프로세스에 provisioning·worker가 올라오지 않음, 동적 import 금지 정적 검사).
+- 유출 의심 시: 새 `PG_SYSTEM_PASSWORD`로 `roles.psql`을 다시 적용(직접 엔드포인트) → Render의 `DATABASE_URL_SYSTEM` 갱신 → 재배포 → 감사 로그와 tenants 변경 확인 → KEK 회전(`rekey`).
+- 워커를 따로 돌릴 무료 호스트가 생기면 프로세스를 다시 나누고 이 예외를 없앤다.
+
 ## 4. 프로토타입 보안 리뷰 → 구현 필수 요구사항
-리뷰 대상은 `prototypes/integration-hub-fastapi`다. 프로토타입 자체는 스택 결정 전이라 수정하지 않는다. 아래 항목은 **어떤 스택으로 구현하든 Phase 2 완료 조건**이다.
+리뷰 대상이던 `prototypes/integration-hub-fastapi`는 2026-12-29에 삭제했다(git 이력에만 남는다). 아래 항목은 `apps/api-server` 구현의 **Phase 2 완료 조건**으로 그대로 유효하다.
 
 | ID | 위협 | 필수 대책 | 검증 테스트 |
 |---|---|---|---|

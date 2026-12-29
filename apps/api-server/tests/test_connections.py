@@ -1,4 +1,4 @@
-"""Integration Hub end to end: real Keycloak tokens, real Postgres, a real local HTTP server for provider
+"""Integration Hub end to end: real BFF sessions, real Postgres, a real local HTTP server for provider
 responses, and (when the network allows) real provider endpoints with a deliberately invalid key."""
 import json
 import logging
@@ -12,16 +12,18 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-import kc
+import idp
 from test_members import h, join, workspace
 from udcp import egress
 from udcp.main import app
 from udcp.provisioning import system_engine
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
 GOOD = "good-key-" + "x" * 30
 seen: list[dict] = []
+TOKEN_CALLS: list[dict] = []
+HOOKS: list[dict] = []
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -53,6 +55,24 @@ class Provider(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):  # noqa: N802 - an OAuth2 token endpoint (client credentials), or a webhook receiver
+        import base64
+        from urllib.parse import parse_qs
+        if self.path.startswith("/hook"):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            HOOKS.append({"body": raw, "sig": self.headers.get("X-Hub-Signature-256")})
+            self.send_response(500 if self.path == "/hook-down" else 204)
+            self.end_headers()
+            return
+        form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        cid, _, sec = base64.b64decode(self.headers.get("Authorization", "Basic ")[6:]).decode().partition(":")
+        TOKEN_CALLS.append(form)
+        ok = self.path == "/token" and form.get("grant_type") == ["client_credentials"] and (cid, sec) == ("app", "s3cret")
+        body = json.dumps({"access_token": GOOD, "token_type": "Bearer", "expires_in": 3600} if ok else {"error": "invalid_client"})
+        self.send_response(200 if ok else 401)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
     def log_message(self, *a):
         pass
 
@@ -70,7 +90,7 @@ def user():
     made = []
 
     def make():
-        u = kc.User()
+        u = idp.User()
         made.append(u)
         return u
     yield make
@@ -332,8 +352,8 @@ def test_result_of_a_test_on_a_rotated_key_is_not_applied(ws, monkeypatch):
     c = custom(owner, tid, base)
     real = egress.get
 
-    def rotate_meanwhile(url, headers):
-        r = real(url, headers)
+    def rotate_meanwhile(url, headers, **kw):
+        r = real(url, headers, **kw)
         client.put(f"/api/v1/connections/{c['id']}/secret", headers=h(owner, tid), json={"secret": {"value": "new-unverified"}})
         return r
     monkeypatch.setattr(egress, "get", rotate_meanwhile)
@@ -347,7 +367,7 @@ def test_app_role_cannot_touch_key_material_or_state_directly(ws):
     from sqlalchemy.exc import DBAPIError
     from udcp.db import tenant_session
     owner, tid, base = ws
-    c = custom(owner, tid, base)
+    custom(owner, tid, base)
     for sql in ("update platform.secret_versions set ciphertext = null",
                 "delete from platform.secret_versions",
                 "delete from platform.connections",
@@ -370,3 +390,136 @@ def test_tests_are_rate_limited_per_workspace(ws, user, monkeypatch):
     other = user()  # another workspace keeps its own budget
     tid2 = workspace(other)
     assert run_test(other, tid2, custom(other, tid2, base)["id"])["result"] == "CONNECTED"
+
+
+# ---- secret expiry ------------------------------------------------------------------------------------------
+
+def test_expiry_is_stored_listed_and_kept_out_of_the_sealed_secret(ws):
+    owner, tid, base = ws
+    when = "2030-01-31T00:00:00+00:00"
+    body = {"preset": "custom_rest", "name": "exp-" + uuid.uuid4().hex[:6], "auth_type": "bearer",
+            "config": {"endpoint": base, "test_path": "/ok"}, "secret": {"value": GOOD, "expires_at": when}}
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json=body).json()
+    assert c["secret_expires_at"].startswith("2030-01-31")
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    r = client.put(f"/api/v1/connections/{c['id']}/secret", headers=h(owner, tid), json={"secret": {"value": GOOD}})
+    assert r.json()["secret_expires_at"] is None  # a new version carries its own expiry
+
+
+@pytest.mark.parametrize("when", ["2020-01-01T00:00:00+00:00", "2030-01-01T00:00:00", "2999-01-01T00:00:00+00:00"])
+def test_expiry_must_be_future_zoned_and_bounded(ws, when):
+    owner, tid, base = ws
+    c = custom(owner, tid, base)
+    r = client.put(f"/api/v1/connections/{c['id']}/secret", headers=h(owner, tid),
+                   json={"secret": {"value": GOOD, "expires_at": when}})
+    assert r.json()["error_code"] == "VAL.INVALID_INPUT"
+
+
+def test_expired_key_is_never_used_and_is_destroyed(ws):
+    owner, tid, base = ws
+    c = custom(owner, tid, base)
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"  # expiry applies from a tested state too
+    with system_engine().begin() as s:  # the API refuses past dates, so age the row directly
+        s.execute(text("update platform.secret_versions set expires_at = created_at + interval '1 millisecond' "
+                       "where connection_id = :c"), {"c": c["id"]})
+    calls = len(seen)
+    r = client.post(f"/api/v1/connections/{c['id']}/test", headers=h(owner, tid))
+    assert r.status_code == 401 and r.json()["error_code"] == "AUTH.EXPIRED"
+    assert len(seen) == calls  # no outbound call with the expired key
+    got = client.get("/api/v1/connections", headers=h(owner, tid)).json()
+    mine = next(x for x in got if x["id"] == c["id"])
+    assert mine["state"] == "NOT_CONFIGURED" and mine["secret_hint"] is None
+    with system_engine().begin() as s:
+        row = s.execute(text("select status, ciphertext from platform.secret_versions where connection_id = :c"),
+                        {"c": c["id"]}).one()
+        events = s.execute(text("select action from audit.audit_events where target_id = :c"),
+                           {"c": c["id"]}).scalars().all()
+    assert row.status == "destroyed" and row.ciphertext is None and "secret.expired" in events
+
+
+def test_concurrent_tests_of_an_expired_key_do_not_deadlock(ws):
+    owner, tid, base = ws
+    c = custom(owner, tid, base)
+    with system_engine().begin() as s:
+        s.execute(text("update platform.secret_versions set expires_at = created_at + interval '1 millisecond' "
+                       "where connection_id = :c"), {"c": c["id"]})
+    codes = []
+    ts = [threading.Thread(target=lambda: codes.append(client.post(
+        f"/api/v1/connections/{c['id']}/test", headers=h(owner, tid)).json()["error_code"])) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    # one shreds and reports the expiry; the other then finds the connection NOT_CONFIGURED
+    assert sorted(codes) == ["AUTH.EXPIRED", "VAL.SECRET_REQUIRED"]
+
+
+def test_oauth2_client_credentials_fetches_a_token_and_reuses_it(ws):
+    owner, tid, base = ws
+    body = {"preset": "custom_rest", "name": "o-" + uuid.uuid4().hex[:6], "auth_type": "oauth2",
+            "config": {"endpoint": base, "test_path": "/ok", "token_url": base + "/token", "scope": "read"},
+            "secret": {"username": "app", "password": "s3cret"}}
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json=body).json()
+    TOKEN_CALLS.clear()
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    assert len(TOKEN_CALLS) == 1 and TOKEN_CALLS[0]["scope"] == ["read"]  # the token is reused until it expires
+    bad = client.post("/api/v1/connections", headers=h(owner, tid), json=body | {
+        "name": "o2-" + uuid.uuid4().hex[:6], "secret": {"username": "app", "password": "wrong"}}).json()
+    r = run_test(owner, tid, bad["id"])
+    assert r["result"] == "AUTH_FAILED" and r["error_code"] == "AUTH.INVALID_CREDENTIALS"
+    assert client.post("/api/v1/connections", headers=h(owner, tid), json=body | {
+        "config": {"endpoint": base, "test_path": "/ok"}}).status_code == 422  # oauth2 without a token_url
+
+
+def test_an_outgoing_webhook_is_signed_and_tells_about_finished_refreshes(ws):
+    from udcp import notify
+    from udcp.provisioning import system_engine
+    from udcp.webhooks import signature
+    owner, tid, base = ws
+    key = "hook-secret-" + "y" * 20
+    body = {"preset": "webhook_out", "name": "w-" + uuid.uuid4().hex[:6], "auth_type": "api_key",
+            "config": {"endpoint": base + "/hook"}, "secret": {"value": key}}
+    assert client.post("/api/v1/connections", headers=h(owner, tid), json=body | {"secret": {"value": "short"}}).status_code == 422
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json=body).json()
+    HOOKS.clear()
+    assert run_test(owner, tid, c["id"])["result"] == "CONNECTED"
+    assert HOOKS[0]["sig"] == signature(key, HOOKS[0]["body"]) and json.loads(HOOKS[0]["body"])["event"] == "ping"
+    assert client.post(f"/api/v1/connections/{c['id']}/catalog", headers=h(owner, tid)).status_code == 422
+
+    def finish(done):
+        did = str(uuid.uuid4())
+        with system_engine().begin() as s:
+            jid = s.execute(text("""insert into platform.jobs (tenant_id, kind, state, payload, result) values (:t, 'dataset.ingest',
+                'COMPLETED', cast(:p as jsonb), '{"version_id": "v1", "rows": 3}') returning id"""),
+                            {"t": tid, "p": json.dumps({"dataset_id": did})}).scalar_one()
+            oid = s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                values (:t, 'job', :j, 'udcp.state.changed', '{"to": "COMPLETED"}') returning id"""), {"t": tid, "j": jid}).scalar_one()
+        for _ in range(20):  # other workspaces' events may be queued ahead
+            notify.relay()
+            if done():
+                break
+        return did, oid
+
+    HOOKS.clear()
+    did, _ = finish(lambda: HOOKS)
+    got = [json.loads(x["body"]) for x in HOOKS]
+    assert got == [{"id": got[0]["id"], "event": "dataset.refreshed", "dataset_id": did, "version_id": "v1", "rows": 3,
+                    "unchanged": False, "at": got[0]["at"]}] and HOOKS[0]["sig"] == signature(key, HOOKS[0]["body"])
+
+    with system_engine().begin() as s:  # the receiver is down: the event is reopened for the next sweep
+        s.execute(text("update platform.connections set config = cast(:c as jsonb) where id = :id"),
+                  {"c": json.dumps({"endpoint": base + "/hook-down"}), "id": c["id"]})
+    HOOKS.clear()
+    _, oid = finish(lambda: HOOKS)
+    with system_engine().connect() as s:
+        assert HOOKS and s.execute(text("select published_at from platform.outbox where id = :o"), {"o": oid}).scalar() is None
+        s.execute(text("update platform.outbox set published_at = now() where id = :o"), {"o": oid})
+        s.commit()
+
+
+def test_a_paired_key_goes_in_two_headers_and_not_basic_auth():
+    from udcp.connections import _request
+    url, headers = _request({"preset": "naver_search", "config": {}, "auth_type": "basic"},
+                            {"username": "cid", "password": "csecret"})
+    assert url.startswith("https://openapi.naver.com/v1/search/news.json?")
+    assert headers["X-Naver-Client-Id"] == "cid" and headers["X-Naver-Client-Secret"] == "csecret"
+    assert "Authorization" not in headers

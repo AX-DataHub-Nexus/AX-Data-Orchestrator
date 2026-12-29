@@ -3,7 +3,7 @@
 Drivers (pymssql/FreeTDS, pytds, ODBC) open their own sockets, which would break the egress rule, so the two messages
 are framed by hand. With TLS, the handshake travels inside PRELOGIN packets (the TDS 7.x way) through a memory BIO and
 then wraps everything after it, verified like every other probe (system roots or the connection's own CA, host name).
-Only a login is attempted; nothing is queried.
+A test only logs in. A catalog (then) runs our own fixed SELECTs on that login, every column cast to NVARCHAR.
 """
 import os
 import ssl
@@ -15,7 +15,8 @@ from . import dbprobe
 DEADLINE = 10.0
 MAX_REPLY = 65536
 PACKET = 4096
-PRELOGIN, LOGIN7, REPLY = 0x12, 0x10, 0x04
+PRELOGIN, LOGIN7, REPLY, BATCH = 0x12, 0x10, 0x04, 0x01
+MAX_CATALOG = 4 * 1024 * 1024
 ENCRYPT_ON, ENCRYPT_NOT_SUP, ENCRYPT_REQ = 1, 2, 3
 
 
@@ -71,7 +72,7 @@ class _Wire:
             last = n == len(chunks) - 1
             self.write(struct.pack(">BBHHBB", kind, 1 if last else 0, 8 + len(chunk), 0, (n + 1) & 0xFF, 0) + chunk)
 
-    def message(self, kinds: tuple[int, ...]) -> bytes:
+    def message(self, kinds: tuple[int, ...], limit: int = MAX_REPLY) -> bytes:
         data = bytearray()
         while True:
             kind, status, length = struct.unpack(">BBH", self.read(4))
@@ -79,7 +80,7 @@ class _Wire:
             if kind not in kinds or length < 8:
                 raise MssqlReply("not a TDS reply")
             data += self.read(length - 8)
-            if len(data) > MAX_REPLY:
+            if len(data) > limit:
                 raise MssqlReply("oversized reply")
             if status & 1:
                 return bytes(data)
@@ -164,7 +165,60 @@ def _tokens(data: bytes) -> None:
         raise MssqlReply("no LOGINACK")
 
 
-def probe(cfg: dict, secret: dict) -> None:
+def _query(wire: _Wire, sql: str) -> list[tuple[str | None, ...]]:
+    """Rows of one SELECT whose columns are all NVARCHAR (the caller casts). Anything else fails closed."""
+    headers = struct.pack("<IIHQI", 22, 18, 2, 0, 1)  # ALL_HEADERS: transaction descriptor (none), 1 outstanding request
+    wire.send(BATCH, headers + sql.encode("utf-16-le"))
+    data, i, ncols, rows, error = wire.message((REPLY,), MAX_CATALOG), 0, 0, [], None
+
+    def nvarchar(i: int) -> tuple[str | None, int]:
+        ln = struct.unpack_from("<H", data, i)[0]
+        if ln == 0xFFFF:
+            return None, i + 2
+        if i + 2 + ln > len(data):
+            raise MssqlReply("truncated token")
+        return data[i + 2:i + 2 + ln].decode("utf-16-le", errors="replace"), i + 2 + ln
+    while i < len(data):
+        token, i = data[i], i + 1
+        if token == 0x81:  # COLMETADATA
+            ncols, i = struct.unpack_from("<H", data, i)[0], i + 2
+            for _ in range(ncols if ncols != 0xFFFF else 0):
+                if data[i + 6] != 0xE7:  # UserType(4) Flags(2) then TYPE_INFO: NVARCHAR only
+                    raise MssqlReply("unexpected column type")
+                i += 6 + 1 + 2 + 5  # type, max length, collation
+                i += 1 + data[i] * 2  # column name (B_VARCHAR)
+        elif token in (0xD1, 0xD2):  # ROW, NBCROW (null bitmap first)
+            nulls = 0
+            if token == 0xD2:
+                nb = (ncols + 7) // 8
+                nulls, i = int.from_bytes(data[i:i + nb], "little"), i + nb
+            row = []
+            for c in range(ncols):
+                if nulls >> c & 1:
+                    row.append(None)
+                else:
+                    v, i = nvarchar(i)
+                    row.append(v)
+            rows.append(tuple(row))
+        elif token in (0xAA, 0xAB, 0xE3, 0xA9):  # ERROR, INFO, ENVCHANGE, ORDER
+            ln = struct.unpack_from("<H", data, i)[0]
+            if token == 0xAA and error is None:
+                error = struct.unpack_from("<i", data, i + 2)[0]
+            i += 2 + ln
+        elif token in (0xFD, 0xFE, 0xFF):
+            if struct.unpack_from("<H", data, i)[0] & 0x02 and error is None:
+                error = "done with error"
+            i += 12
+        else:
+            raise MssqlReply("unexpected token")
+    if i != len(data):
+        raise MssqlReply("truncated token")
+    if error is not None:
+        raise MssqlReply(error)
+    return rows
+
+
+def probe(cfg: dict, secret: dict, then=None):
     deadline = time.monotonic() + DEADLINE
     plain = cfg["sslmode"] == "disable"
     try:
@@ -184,6 +238,8 @@ def probe(cfg: dict, secret: dict) -> None:
                 _handshake(wire, cfg)
             wire.send(LOGIN7, login)
             _tokens(wire.message((REPLY,)))
+            if then:  # catalog: still inside DEADLINE
+                return then(lambda sql: _query(wire, sql))
         except (IndexError, struct.error):
             raise MssqlReply("malformed reply") from None
 

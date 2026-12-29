@@ -11,7 +11,8 @@ from .errors import UdcpError
 DEFINITIONS: dict = {k: v for k, v in json.loads((ROOT / "packages/state-machine/definitions.json").read_text()).items()
                      if not k.startswith("_")}
 # entity -> table; whitelist so the table name is never user input
-TABLES = {"job": "platform.jobs", "connection": "platform.connections"}
+TABLES = {"job": "platform.jobs", "connection": "platform.connections",
+          "tenant": "platform.tenants"}
 
 
 def allowed(machine: str, frm: str, to: str) -> bool:

@@ -1,0 +1,64 @@
+import { useId, useState } from 'react'
+import { api } from '../../lib/api'
+import { Icon } from '../../lib/icons'
+import { btn, ErrorBox, input } from '../../lib/ui'
+import { TAP } from './Ext'
+import { RunStatus } from './RunStatus'
+
+const PART = 1536 * 1024  // datasets.UPLOAD_PART: each request stays under the API's 2 MB body cap
+const MAX = 20 * 1024 * 1024  // the largest UDCP_MAX_RAW_MB; the server enforces its own (smaller in production)
+const ACCEPT = '.csv,.tsv,.xlsx,.json,.jsonl,.ndjson,.zip'
+
+// A file from the person's computer (an AI Hub or 서울 열린데이터광장 download, any CSV/XLSX/JSON/JSONL or a ZIP of
+// them) becomes a dataset: sent in parts, read by the worker, then the same analysis → report → processing.
+export function UploadCard({ tenant, edit, name, onAsk }: { tenant: string; edit: boolean; name: string; onAsk: (t: string) => void }) {
+  const uid = useId()
+  const [file, setFile] = useState<File | null>(null)
+  const [entry, setEntry] = useState('')
+  const [sent, setSent] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [id, setId] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const ext = file?.name.split('.').pop()?.toLowerCase() ?? ''
+  const problem = !file ? null : !ACCEPT.split(',').includes(`.${ext}`) ? 'CSV, TSV, XLSX, JSON, JSONL 파일이나 ZIP만 올릴 수 있어요.'
+    : file.size === 0 ? '빈 파일이에요.' : file.size > MAX ? '20MB를 넘는 파일은 올릴 수 없어요. 필요한 부분만 나눠 올려 주세요.' : null
+  const send = async () => {
+    if (!file || problem || busy || id) return
+    setBusy(true); setError(null); setSent(0)
+    try {
+      const parts = Math.max(1, Math.ceil(file.size / PART))
+      const upload = crypto.randomUUID()
+      let made: { id: string } | null = null
+      for (let n = 0; n < parts; n++) {
+        const q = new URLSearchParams({ name: `${name} · ${file.name}`.slice(0, 100), filename: file.name.slice(-200), entry: entry.trim(),
+          upload_id: upload, part: String(n), parts: String(parts) })
+        const r = await api<{ id?: string }>(`/datasets/upload?${q}`, { tenant, method: 'POST', body: file.slice(n * PART, (n + 1) * PART),
+          headers: { 'Content-Type': 'application/octet-stream' } })
+        setSent(Math.min(file.size, (n + 1) * PART))
+        if (r.id) made = { id: r.id }
+      }
+      if (made) setId(made.id)
+    } catch (err) { setError(err) } finally { setBusy(false) }
+  }
+  if (id) return <RunStatus tenant={tenant} id={id} onAsk={onAsk} />
+  if (!edit) return <p className="text-[13px] text-sub">편집자 이상만 파일을 올릴 수 있어요.</p>
+  return (
+    <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); void send() }}>
+      <label htmlFor={`${uid}-f`} className="text-[12px] font-semibold text-sub">파일 (CSV, XLSX, JSON, JSONL 또는 ZIP)</label>
+      <input id={`${uid}-f`} type="file" accept={ACCEPT} aria-describedby={`${uid}-h`} className="text-[13px] file:mr-3 file:rounded-lg file:border-0 file:bg-grey-100 file:px-3 file:py-2 file:text-[13px] file:font-semibold"
+        onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null) }} />
+      {ext === 'zip' && (
+        <div className="grid gap-1">
+          <label htmlFor={`${uid}-e`} className="text-[12px] font-semibold text-sub">ZIP 안의 파일 경로 (선택)</label>
+          <input id={`${uid}-e`} className={`${input} h-10 font-mono text-[13px]`} spellCheck={false} placeholder="비우면 첫 번째 표 파일" value={entry} onChange={(e) => setEntry(e.target.value)} />
+        </div>
+      )}
+      <p id={`${uid}-h`} className={`text-[12px] ${problem ? 'text-err' : 'text-sub'}`} role={problem ? 'alert' : undefined}>
+        {problem ?? '한글 CSV는 UTF-8과 CP949(EUC-KR) 모두 읽어요. 엑셀은 첫 번째 시트를 읽어요.'}
+      </p>
+      {busy && file && <progress className="h-1.5 w-full accent-primary" max={file.size} value={sent} aria-label="올리는 중" />}
+      <ErrorBox error={error} />
+      <button className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} disabled={!file || !!problem || busy}><Icon name="plus" className="size-4" />{busy ? '올리는 중…' : '올리고 분석하기'}</button>
+    </form>
+  )
+}

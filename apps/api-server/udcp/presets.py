@@ -1,10 +1,13 @@
 """Provider presets: HTTP APIs checked with one authenticated GET (2a), and kind="postgres"/"mysql" checked by logging in, kind="s3" by one signed list request, kind="redis" by AUTH+PING,
 kind="clickhouse" by SELECT 1 over HTTPS, kind="mongodb" by SCRAM-SHA-256 login + ping,
-kind="sqlserver" by a TDS 7.4 login (2b).
+kind="sqlserver" by a TDS 7.4 login, kind="oracle" by a thin-mode login (2b).
+endpoint_only presets (GraphQL, Elasticsearch, MCP) take an address; their test request is fixed here.
 
 Presets hold no credentials. Endpoints and test paths follow each provider's public API docs (docs_url).
 Header names that carry credentials are fixed here, never taken from user config (S7).
 """
+from .sources import SOURCES
+
 PRESETS: dict[str, dict] = {
     "anthropic": dict(name="Anthropic", category="AI", endpoint="https://api.anthropic.com/v1", test_path="/models",
                       auth=["api_key"], key_header="x-api-key", headers={"anthropic-version": "2023-06-01"},
@@ -34,8 +37,57 @@ PRESETS: dict[str, dict] = {
     "brightdata": dict(name="Bright Data", category="수집", endpoint="https://api.brightdata.com",
                        test_path="/zone/get_active_zones", auth=["bearer"], key_label="API 키", key_placeholder="",
                        docs_url="https://docs.brightdata.com/api-reference/account-management-api/Get_active_Zones"),
-    "custom_rest": dict(name="직접 입력한 REST API", category="직접 입력", endpoint=None, test_path=None,
-                        auth=["api_key", "bearer", "basic", "none"], key_label="키", key_placeholder="", docs_url=None),
+    # two keys sent as two headers (pair_headers): the ID goes in user_label's field, the secret in key_label's
+    "naver_search": dict(name="네이버 검색", category="수집", endpoint="https://openapi.naver.com",
+                         test_path="/v1/search/news.json?query=%EB%89%B4%EC%8A%A4&display=1", auth=["basic"],
+                         pair_headers=("X-Naver-Client-Id", "X-Naver-Client-Secret"),
+                         user_label="Client ID", key_label="Client Secret", key_placeholder="",
+                         signup_url="https://developers.naver.com/apps/#/register",
+                         docs_url="https://developers.naver.com/docs/serviceapi/search/news/news.md",
+                         note="애플리케이션 등록 때 사용 API에 '검색'을 고르세요. 하루 25,000회까지 무료예요. 데이터셋 경로는 "
+                              "/v1/search/news.json?query=검색어&display=100, 레코드 위치는 items예요."),
+    # endpoint_only: the user gives the service's address; how it is tested stays fixed here (method, body, ok_field)
+    "graphql": dict(name="GraphQL", category="REST API", endpoint=None, test_path="", endpoint_only=True,
+                    method="POST", body=b'{"query":"{ __typename }"}', ok_field="data",
+                    headers={"Content-Type": "application/json"}, auth=["bearer", "api_key", "basic", "none"],
+                    key_header="X-API-Key", key_label="키", key_placeholder="", hints={"endpoint": "https://api.example.com/graphql"},
+                    docs_url="https://graphql.org/learn/serving-over-http/"),
+    "elasticsearch": dict(name="Elasticsearch", category="데이터베이스", endpoint=None, test_path="/", endpoint_only=True,
+                          ok_field="cluster_name", auth=["api_key", "basic"], key_header="Authorization",
+                          key_prefix="ApiKey ", key_label="API 키 (인코딩된 값)", key_placeholder="",
+                          hints={"endpoint": "https://my-deployment.es.ap-northeast-2.aws.elastic.cloud"},
+                          docs_url="https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-info"),
+    "mcp": dict(name="MCP 서버", category="AI", endpoint=None, test_path="", endpoint_only=True, method="POST",
+                body=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",'
+                     b'"capabilities":{},"clientInfo":{"name":"udcp-connection-test","version":"1"}}}',
+                ok_field="result", headers={"Accept": "application/json, text/event-stream", "Content-Type": "application/json"},
+                auth=["bearer", "none"], key_label="토큰", key_placeholder="", hints={"endpoint": "https://mcp.example.com/mcp"},
+                docs_url="https://modelcontextprotocol.io/specification/2025-06-18/basic/transports"),
+    # built-in synthetic data (udcp/sample.py): nothing is called out; datasets read /orders or /customers
+    "sample": dict(name="예시 데이터 (가상 주문)", category="REST API", kind="sample", endpoint=None, test_path=None,
+                   auth=["none"], key_label="", key_placeholder="", docs_url=None,
+                   note="실제 서비스 없이 둘러볼 수 있는 가상 주문·고객 데이터예요. 데이터셋 경로는 /orders(주문 200건), "
+                        "/customers(고객 50명)이고, 레코드 위치는 data예요. 외부로 나가는 호출은 없어요."),
+    # crawling: any public site; datasets read the page at `path` and take its n-th HTML table (records_path table.N)
+    "web_page": dict(name="웹 페이지 (표 수집)", category="수집", endpoint=None, test_path="", endpoint_only=True,
+                     robots=True, auth=["none"], key_label="", key_placeholder="", hints={"endpoint": "https://www.example.go.kr"},
+                     headers={"User-Agent": "NexusDataBot/1 (data platform; honours robots.txt)", "Accept": "text/html,*/*;q=0.5"},
+                     docs_url="https://www.rfc-editor.org/rfc/rfc9309",
+                     note="사이트 주소만 넣으세요. 데이터셋 경로에 페이지 경로를, 레코드 위치에 table.0(첫 번째 표)처럼 넣으면 그 표를 "
+                          "행으로 가져와요. robots.txt가 막은 페이지는 읽지 않아요. 사이트 이용약관도 확인해 주세요."),
+    # inbound: the sender posts signed JSON to /api/v1/hooks/{id}; nothing is called out (udcp/webhooks.py)
+    "webhook": dict(name="웹훅 (받기)", category="REST API", kind="webhook", endpoint=None, test_path=None, auth=["api_key"],
+                    key_label="서명 비밀값 (24자 이상)", key_placeholder="", docs_url="https://docs.github.com/webhooks/using-webhooks/validating-webhook-deliveries",
+                    note="만든 뒤 보이는 받는 주소와 이 비밀값을 보내는 서비스에 넣어 주세요. 본문의 HMAC-SHA256을 X-Hub-Signature-256: sha256=… 으로 보내야 받아요."),
+    # outbound: a signed JSON POST to the given URL when a dataset refresh finishes (udcp/notify.py); the test sends a ping
+    "webhook_out": dict(name="웹훅 (보내기)", category="REST API", kind="webhook_out", endpoint=None, test_path=None,
+                        endpoint_only=True, auth=["api_key"], key_label="서명 비밀값 (24자 이상)", key_placeholder="",
+                        hints={"endpoint": "https://hooks.example.com/nexus"},
+                        docs_url="https://docs.github.com/webhooks/using-webhooks/validating-webhook-deliveries",
+                        note="데이터셋 새로고침이 끝나면 이 주소로 JSON을 POST해요. 본문의 HMAC-SHA256이 X-Hub-Signature-256: sha256=… 으로 "
+                             "가요. 같은 알림이 두 번 갈 수 있으니 받는 쪽은 id로 중복을 걸러 주세요."),
+    "custom_rest": dict(name="REST API", category="REST API", endpoint=None, test_path=None,
+                        auth=["api_key", "bearer", "basic", "oauth2", "none"], key_label="키", key_placeholder="", docs_url=None),
 }
 
 
@@ -64,6 +116,9 @@ PRESETS |= {
     "azure_sql": _db("sqlserver", "Azure SQL Database", "https://learn.microsoft.com/azure/azure-sql/database/connect-query-content-reference-guide",
                      1433, host="myserver.database.windows.net",
                      note="서버의 네트워킹 설정에서 이 서버의 IP를 방화벽 규칙에 추가해야 해요. 데이터베이스 이름을 꼭 넣으세요."),
+    "oracle": _db("oracle", "Oracle Database", "https://python-oracledb.readthedocs.io/en/latest/user_guide/connection_handling.html",
+                  1521, host="db.example.com", user="app_user",
+                  note="데이터베이스 칸에는 서비스 이름(예: FREEPDB1, ORCLPDB1)을 적어 주세요. 접속 확인은 TLS(TCPS)를 기본으로 해요."),
     # MongoDB wire protocol: SCRAM-SHA-256 login + ping over OP_MSG on our own pinned socket
     "mongodb": _db("mongodb", "MongoDB", "https://www.mongodb.com/docs/manual/core/security-scram/", 27017,
                    host="mongo.example.com"),
@@ -139,6 +194,8 @@ PRESETS |= {
                  hint="https://minio.example.com"),
 }
 
+PRESETS.update(SOURCES)  # open data directory (sources.py): same connect, vault, test and ingest path
+
 # Slack-style APIs answer 200 with ok=false; map their error names to connection results.
 SLACK_ERRORS = {"invalid_auth": "AUTH_FAILED", "not_authed": "AUTH_FAILED", "token_revoked": "AUTH_FAILED",
                 "account_inactive": "AUTH_FAILED", "missing_scope": "PERMISSION_DENIED", "ratelimited": "RATE_LIMITED"}
@@ -146,5 +203,7 @@ SLACK_ERRORS = {"invalid_auth": "AUTH_FAILED", "not_authed": "AUTH_FAILED", "tok
 
 def public(key: str, p: dict) -> dict:
     return {"key": key, **{k: p.get(k) for k in ("name", "category", "auth", "key_label", "key_placeholder", "docs_url",
-                                                 "user_label", "defaults", "hints", "note")},
-            "kind": p.get("kind", "http"), "custom": p["endpoint"] is None and "kind" not in p}
+                                                 "user_label", "defaults", "hints", "note", "signup_url", "approval",
+                                                 "description")},
+            "kind": p.get("kind", "http"), "custom": p["endpoint"] is None and "kind" not in p and not p.get("endpoint_only"),
+            "endpoint_only": bool(p.get("endpoint_only"))}

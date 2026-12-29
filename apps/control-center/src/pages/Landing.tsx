@@ -7,13 +7,21 @@ import { Connect } from './site/Connect'
 import { Home } from './site/Home'
 import { Integrations } from './site/Integrations'
 import { Login } from './site/Login'
+import { Docs } from './site/Docs'
+import { Faq } from './site/Faq'
+import { Legal } from './site/Legal'
 import { Security } from './site/Security'
+import { Status } from './site/Status'
 import { Link, SiteShell, type SiteProps } from './site/Shell'
 
 // Public site: one page per path. Keyed by path so each page's scroll reveal starts fresh.
 const PAGES: Record<string, (p: SiteProps) => JSX.Element> = {
   '/': Home, '/services/connect': Connect, '/services/agent': Agent, '/services/automation': Automation,
-  '/integrations': Integrations, '/security': Security, '/login': Login,
+  '/integrations': Integrations, '/security': Security, '/login': Login, '/faq': Faq, '/status': Status,
+  ...Object.fromEntries(['/docs', '/docs/databases', '/docs/storage', '/docs/api', '/docs/security'].map((d) => [d, (p: SiteProps) => <Docs {...p} path={d} />])),
+  '/signup': (p) => <Login {...p} signup />,
+  '/terms': (p) => <Legal {...p} path="/terms" />, '/privacy': (p) => <Legal {...p} path="/privacy" />,
+  '/refund': (p) => <Legal {...p} path="/refund" />,
 }
 
 export function Landing(props: SiteProps) {

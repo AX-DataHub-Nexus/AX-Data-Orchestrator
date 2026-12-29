@@ -1,0 +1,67 @@
+"""Mail content and transports without a network: HTML escaping, the Brevo API call (httpx mocked), error mapping."""
+import httpx
+import pytest
+
+from udcp import mail
+from udcp.errors import UdcpError
+
+
+def test_invitation_is_multipart_branded_and_escapes_user_values():
+    msg = mail.invitation("guest@example.com", '<script>x</script>"팀"', "a&b<i>@example.com", "editor", "tok_123")
+    assert msg["Subject"].startswith("[Nexus] ")
+    text, html = msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()
+    assert "편집자" in text and "#token=tok_123" in text and "7일" in text and "무시" in text
+    assert "<script>" not in html and "&lt;script&gt;" in html and "a&amp;b&lt;i&gt;" in html
+    assert "<img" not in html and "http" not in html.replace(f"{mail.CONSOLE_URL}/invite#token=tok_123", "")
+
+
+def test_a_newline_in_a_workspace_name_stays_out_of_the_headers():
+    assert mail.invitation("g@example.com", "a\r\nBcc: x@example.com", None, "viewer", "t")["Subject"] == \
+        "[Nexus] 'a Bcc: x@example.com' 워크스페이스에 초대되었습니다"
+
+
+def test_smtp_failure_becomes_mail_failed_without_detail(monkeypatch):
+    monkeypatch.setattr(mail, "SMTP_HOST", "127.0.0.1")
+    monkeypatch.setattr(mail, "SMTP_PORT", 1)  # nothing listens: connection refused
+    with pytest.raises(UdcpError) as e:
+        mail.send(["x@example.com"], "s", "b")
+    assert e.value.code == "NET.MAIL_FAILED" and e.value.entry["retryable"] and "x@example.com" not in str(e.value)
+
+
+@pytest.fixture
+def brevo(monkeypatch):
+    monkeypatch.setattr(mail, "MAIL_TRANSPORT", "brevo")
+    monkeypatch.setattr(mail, "BREVO_API_KEY", "test-key")
+    class Calls(list):
+        response = staticmethod(lambda url: httpx.Response(201, json={"messageId": "m"}))
+    calls = Calls()
+
+    def post(url, **kw):
+        calls.append((url, kw))
+        return calls.response(url)
+    monkeypatch.setattr(mail.httpx, "post", post)
+    return calls
+
+
+def test_brevo_sends_text_html_sender_and_bcc(brevo):
+    mail.send(["a@example.com", "b@example.com"], "[Nexus] 제목", "본문")
+    (url, kw), = brevo
+    assert url == "https://api.brevo.com/v3/smtp/email" and kw["headers"]["api-key"] == "test-key" and kw["timeout"] == 10
+    body = kw["json"]
+    assert body["sender"]["email"] and body["subject"] == "[Nexus] 제목" and "본문" in body["textContent"]
+    assert "<html" in body["htmlContent"] and [b["email"] for b in body["bcc"]] == ["a@example.com", "b@example.com"]
+
+
+@pytest.mark.parametrize("fail", [lambda u: httpx.Response(401), lambda u: (_ for _ in ()).throw(httpx.ConnectError("x"))])
+def test_brevo_failures_become_mail_failed(brevo, fail):
+    brevo.response = fail
+    with pytest.raises(UdcpError) as e:
+        mail.send(["a@example.com"], "s", "b")
+    assert e.value.code == "NET.MAIL_FAILED" and "test-key" not in str(e.value)
+
+
+def test_brevo_without_a_key_fails_closed(brevo, monkeypatch):
+    monkeypatch.setattr(mail, "BREVO_API_KEY", "")
+    with pytest.raises(UdcpError) as e:
+        mail.send(["a@example.com"], "s", "b")
+    assert e.value.code == "NET.MAIL_FAILED" and not brevo

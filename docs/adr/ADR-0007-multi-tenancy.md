@@ -10,6 +10,11 @@
 | Vault | AAD에 tenant 포함, 테넌트별 DEK | 다른 테넌트로 행을 복사하면 복호화 실패 |
 | 쿼터 | 테넌트별 동시 job 수, 저장 용량, AI 예산, Open API rate | 한 테넌트가 자원을 독점하지 못하게 함 |
 
+## 보완 (2026-12-27, 리뷰 F4)
+- 지금 데이터 계층은 객체 저장소의 `raw/{tenant_id}/{dataset_id}/{version}.json`(원본 그대로, write-once)과 `data/{tenant_id}/{dataset_id}/{version}.jsonl`(현재 STANDARD 역할)이다. 위 표의 `tenants/{tenant_id}/` prefix 대신 이 경로를 쓴다. 테넌트 prefix가 맨 앞이 아니므로 버킷 정책으로 테넌트를 나눌 때는 경로를 다시 정한다.
+- 테넌트별 스키마(`t_<slug>_*`)와 DB 롤은 사용자가 쓴 SQL을 실행하는 기능(SQL Studio·BI)이 생길 때 만든다. 그 전에는 만들지 않는다(현재는 퍼지 때 `drop_tenant_schemas`만 존재).
+- 데이터셋 버전은 데이터셋당 최근 20개만 유지하고, 같은 내용이면 새 버전을 만들지 않는다(0023, content_sha256).
+
 ## 구현 규칙
 - 요청의 테넌트는 OIDC 토큰의 `tenant_id` 클레임으로만 정한다. 요청 본문이나 헤더 값은 믿지 않는다.
 - 트랜잭션마다 `set_config('app.tenant_id', …, true)`(SET LOCAL)로 테넌트를 설정한다. 정책은 `(select platform.current_tenant())`를 쓴다. 이 함수는 미설정이면 SQLSTATE `UT001`로 raise한다. 그래서 **조회 결과가 0건이 아니라 쿼리 실패**가 되고(fail-closed), API는 이를 `TENANT.CONTEXT_MISSING`으로 매핑한다(마이그레이션 0002).

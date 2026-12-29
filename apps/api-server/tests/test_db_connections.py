@@ -1,17 +1,36 @@
-"""PostgreSQL connections end to end: real Keycloak tokens and a real login to the local Postgres (make up)."""
+"""PostgreSQL connections end to end: real BFF sessions and a real login to the local Postgres (make up)."""
 import json
 import os
 
 import pytest
 
-import kc
+import idp
 from test_connections import client, run_test, user  # noqa: F401  (user is a fixture)
 from test_members import h, workspace
 from udcp import dbprobe
 
-pytestmark = pytest.mark.skipif(not kc.reachable(), reason="SKIPPED: Keycloak not reachable (make up)")
+pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 PORT = int(os.environ.get("PG_PORT", "15432"))
 READER = os.environ.get("PG_READER_PASSWORD")
+NO_CONNECT_DB = "zz_test_no_connect"
+
+
+@pytest.fixture(scope="module")
+def no_connect_db():
+    """A database udcp_reader has no CONNECT on (PUBLIC revoked), created as the local admin and dropped after."""
+    import psycopg
+    admin_user, admin_pw = os.environ.get("PG_ADMIN_USER"), os.environ.get("PG_ADMIN_PASSWORD")
+    if not admin_user or not admin_pw:
+        pytest.skip("SKIPPED: PG_ADMIN_USER/PG_ADMIN_PASSWORD not set (make env)")
+    with psycopg.connect(host="127.0.0.1", port=PORT, user=admin_user, password=admin_pw,
+                         dbname=os.environ.get("PG_DATABASE", "udcp"), autocommit=True) as c:
+        c.execute(f"drop database if exists {NO_CONNECT_DB}")
+        c.execute(f"create database {NO_CONNECT_DB}")
+        c.execute(f"revoke all on database {NO_CONNECT_DB} from public")
+        try:
+            yield NO_CONNECT_DB
+        finally:
+            c.execute(f"drop database if exists {NO_CONNECT_DB} with (force)")
 
 
 @pytest.fixture
@@ -43,13 +62,19 @@ def test_real_login_connects_and_password_is_write_only(ws):
 @pytest.mark.parametrize("kw,state,code", [
     (dict(password="wrong-password"), "AUTH_FAILED", "AUTH.INVALID_CREDENTIALS"),
     (dict(password=READER or "x", database="no_such_db"), "CONNECTION_FAILED", "VAL.INVALID_CONFIG"),
-    (dict(password=READER or "x", database="keycloak"), "PERMISSION_DENIED", "PERM.DENIED"),
     (dict(password="x", sslmode="require"), "CONNECTION_FAILED", "NET.TLS_FAILED"),  # local server has no TLS
 ])
 def test_result_codes(ws, kw, state, code):
     owner, tid = ws
     res = run_test(owner, tid, pg(owner, tid, **kw)["id"])
     assert (res["result"], res["error_code"]) == (state, code)
+
+
+@pytest.mark.skipif(not READER, reason="SKIPPED: PG_READER_PASSWORD not set (make env)")
+def test_database_without_connect_privilege_is_permission_denied(ws, no_connect_db):
+    owner, tid = ws
+    res = run_test(owner, tid, pg(owner, tid, READER, database=no_connect_db)["id"])
+    assert (res["result"], res["error_code"]) == ("PERMISSION_DENIED", "PERM.DENIED")
 
 
 @pytest.mark.parametrize("host,sslmode", [
@@ -117,10 +142,10 @@ def _mysql_up() -> bool:
 needs_mysql = pytest.mark.skipif(not _mysql_up(), reason="SKIPPED: MySQL fixture not running (make fixtures)")
 
 
-def _mysql_session(user, password, sql=None):
+def _mysql_session(login, password, sql=None):
     """Test-side helper (not product code): log in over TLS without verifying the fixture's self-signed cert."""
     import pymysql
-    c = pymysql.connect(host="127.0.0.1", port=MY_PORT, user=user, password=password,
+    c = pymysql.connect(host="127.0.0.1", port=MY_PORT, user=login, password=password,
                         ssl={"check_hostname": False, "verify_mode": False})
     with c:
         if sql:
@@ -280,8 +305,36 @@ def test_private_ca_is_validated_stored_and_binds_the_password(ws):
 def test_private_ca_with_require_asks_libpq_for_verify_ca(monkeypatch):
     seen = {}
     monkeypatch.setattr(dbprobe.egress, "pin", lambda *a, **k: "203.0.113.7")
-    monkeypatch.setattr(dbprobe.psycopg, "connect", lambda **kw: seen.update(kw) or type("C", (), {"close": lambda s: None})())
+    monkeypatch.setattr(dbprobe.psycopg, "connect", lambda **kw: seen.update(kw) or type("C", (), {"close": lambda s: None, "__enter__": lambda s: s, "__exit__": lambda s, *e: None})())
     dbprobe.probe({"host": "db.example.com", "port": 5432, "database": "d", "sslmode": "require",
                    "ca_pem": _self_signed_pem()}, {"username": "u", "password": "p"})
     assert seen["sslmode"] == "verify-ca" and seen["sslrootcert"].endswith(".pem")
     assert seen["require_auth"] == "scram-sha-256"
+
+
+@pytest.mark.skipif(not READER, reason="SKIPPED: PG_READER_PASSWORD not set (make env)")
+def test_agent_query_is_read_only_masked_and_tenant_scoped(ws, user, monkeypatch):  # noqa: F811
+    import uuid
+    from udcp import assistant
+    from udcp.assistant import run_tool
+    monkeypatch.setattr(assistant, "AI_SQL", True)  # off by default; this test covers the opted-in path
+    from udcp.auth import Principal, TenantCtx
+    owner, tid = ws
+    cid = pg(owner, tid, READER)["id"]
+    ctx = TenantCtx(uuid.UUID(tid), "owner", Principal("test", None))
+
+    def ask(sql, c=ctx, conn=cid):
+        return run_tool(c, "query_connection", {"connection_id": conn, "sql": sql}, [])
+
+    content, err = ask("select 'a@b.c' as email, 42 as n")
+    assert not err and "a@b.c" not in content and '"n": 42' in content and "external_data" in content
+    content, err = ask("select g from generate_series(1, 1000) g")
+    assert not err and '"row_count": 100' in content and '"truncated": true' in content
+    for sql in ("create table zz_agent (x int)", "select 1; drop table zz_agent", "select lo_create(0)"):
+        content, err = ask(sql)
+        assert err and "VAL.INVALID_INPUT" in content, sql
+    viewer = TenantCtx(uuid.UUID(tid), "viewer", Principal("test", None))
+    assert "PERM.DENIED" in ask("select 1", c=viewer)[0]
+    other = user()
+    other_ctx = TenantCtx(uuid.UUID(workspace(other)), "owner", Principal("test", None))
+    assert "VAL.NOT_FOUND" in ask("select 1", c=other_ctx)[0]  # another workspace's connection is invisible

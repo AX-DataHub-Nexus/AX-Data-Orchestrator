@@ -28,15 +28,31 @@
   --color-warn-weak: #fff4e6;
   --color-err: #c4202e;
   --color-err-weak: #ffeeee;
+  --color-primary-weak-hover: #dcebfd;
+  --color-err-weak-hover: #ffe0e0;
+  /* input and select borders: 3.3:1 on white (WCAG 1.4.11) */
+  --color-field: #848e9a;
+  /* flow-diagram connectors (site illustrations) */
+  --color-edge: #c5ccd3;
+  /* chart series: primary, orange, purple; each at least 3.9:1 on white and none reads as a status colour */
+  --color-series-1: #2a6de6;
+  --color-series-2: #d9580f;
+  --color-series-3: #8250df;
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --radius-card: 24px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
 }
 
 @layer base {
-  html { -webkit-text-size-adjust: 100%; }
-  body { @apply bg-white font-sans text-ink antialiased; font-feature-settings: "tnum" 0; letter-spacing: -0.01em; word-break: keep-all; }
-  h1, h2, h3 { letter-spacing: -0.025em; }
+  :root { color-scheme: light; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 72px; }
+  body { @apply bg-white font-sans text-ink antialiased; font-feature-settings: "tnum" 0; letter-spacing: -0.01em; word-break: keep-all; overflow-wrap: anywhere; }
+  h1, h2, h3 { letter-spacing: -0.025em; text-wrap: balance; }
+  /* Figures line up in columns: times, table cells and anything marked as data use fixed-width digits. */
+  time, td, th, data, output, kbd, code { font-variant-numeric: tabular-nums; }
+  th { font-weight: 600; }
+  p { text-wrap: pretty; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   button:not(:disabled), a, select, summary, [role="button"] { cursor: pointer; }
   ::selection { @apply bg-primary-weak; }
@@ -98,7 +114,7 @@
 
 /* Live connectors drift past; hover holds them still. */
 .marquee { overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
-.marquee-track { display: flex; gap: 8px; width: max-content; animation: marquee 42s linear infinite; }
+.marquee-track { display: flex; gap: 8px; width: max-content; animation: marquee var(--marquee-dur, 42s) linear infinite; }
 .marquee:hover .marquee-track { animation-play-state: paused; }
 @keyframes marquee { to { transform: translateX(calc(-50% - 4px)); } }
 
@@ -109,7 +125,7 @@
   .hub-dot::after { display: none; }
   .marquee { mask-image: none; }
   .marquee-track { flex-wrap: wrap; width: auto; }
-  .marquee-track [aria-hidden] { display: none; }
+  .marquee-track > ul[aria-hidden] { display: none; }
 }
 
 /* Hero backdrop: the copy column stays clean, the continents carry the edges. */
@@ -122,7 +138,7 @@
 }
 
 /* Second connector row drifts the other way. */
-.marquee-track--rev { animation-direction: reverse; animation-duration: 48s; }
+.marquee-track--rev { animation-direction: reverse; }
 
 /* Service menu: rises in from an already-laid-out position; hidden panels take no focus. */
 .menu-panel { visibility: hidden; opacity: 0; translate: 0 -6px; transition: opacity 160ms var(--ease-out), translate 160ms var(--ease-out), visibility 0s 160ms; }
@@ -132,9 +148,85 @@
 .hero-wash { background: radial-gradient(56% 70% at 50% 0%, #ebf3fe 0%, rgb(235 243 254 / 0.55) 38%, rgb(255 255 255 / 0) 100%); }
 .window { box-shadow: 0 1px 2px rgb(0 23 51 / 0.04), 0 12px 24px -8px rgb(0 23 51 / 0.06), 0 40px 80px -24px rgb(0 23 51 / 0.16); }
 .canvas-dots { background-image: radial-gradient(circle, #d9dee4 1px, transparent 1.3px); background-size: 20px 20px; background-position: 10px 10px; }
-.cta-panel { background: linear-gradient(155deg, #4a8af5 0%, #2a6de6 50%, #1a4fb8 100%); }
-.cta-panel::before {
+.brand-panel { background: var(--color-primary); }
+.brand-panel::before {
   content: ""; position: absolute; inset: 0; opacity: 0.5;
   background-image: radial-gradient(circle, rgb(255 255 255 / 0.22) 1px, transparent 1.3px); background-size: 22px 22px;
   mask-image: radial-gradient(70% 90% at 50% 100%, #000, transparent);
 }
+
+/* Scrolls with the wheel, touch and keyboard, but draws no scrollbar (modals: one scroll area, no inner box). */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Custom dropdown list (lib/select.tsx): fades and lifts in; no motion when the user asks for less. */
+.select-pop { opacity: 0; visibility: hidden; transform: translateY(-4px) scale(0.98); transform-origin: top; pointer-events: none;
+  transition: opacity 140ms ease, transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 180ms; }
+.select-pop[data-side="top"] { transform: translateY(4px) scale(0.98); transform-origin: bottom; }
+.select-pop[data-open] { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s; }
+
+/* Dialog entrance: fade and settle from 97%. Ends at transform: none, so fixed children (Select lists) are not trapped
+   in a transformed containing block once it is open. Exit stays instant: the content unmounts on close. */
+dialog[open] { transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+dialog[open]::backdrop { transition: opacity 200ms ease; }
+@starting-style {
+  dialog[open] { opacity: 0; transform: scale(0.97); }
+  dialog[open]::backdrop { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .select-pop { transition: none; transform: none; } }
+
+/* Entrances: content rises in; .reveal opens a row's details by animating its grid track (no measured heights). */
+.rise { animation: rise 420ms var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 40ms); }  /* backwards, not both: a filling translate animation would trap fixed children (Select lists) */
+@keyframes rise { from { opacity: 0; translate: 0 8px; } }
+.reveal { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 280ms var(--ease-out), opacity 200ms ease; }
+.reveal[data-open] { grid-template-rows: 1fr; opacity: 1; }
+.reveal > * { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .rise { animation: none; } .reveal { transition: none; } }
+
+/* Data diagnosis report: the browser's "PDF로 저장" prints only the report */
+#print-report { display: none; }
+@media print {
+  @page { size: A4; margin: 16mm; }
+  body > *:not(#print-report) { display: none !important; }
+  #print-report { display: block; }
+}
+
+/* site */
+/* Reduced motion: the marquee stops, so its single row must wrap instead of running off the edge. */
+@media (prefers-reduced-motion: reduce) { .marquee-track > ul { flex-wrap: wrap; justify-content: center; padding-inline: 24px; } }
+
+/* Boot splash (components/Splash.tsx). Entrance about 0.9s, all from-keyframes with backwards fill, so the resting
+   styles are the final frame (reduced motion simply shows it). Route draw animates stroke-dashoffset on a 32px SVG. */
+.splash { --mx: 0; --my: 0; transition: opacity 320ms var(--ease-out), visibility 0s 320ms; }
+.splash[data-done] { opacity: 0; visibility: hidden; pointer-events: none; }
+.splash-lockup { position: relative; transition: transform 320ms var(--ease-out); }
+.splash[data-done] .splash-lockup { transform: translateY(-8px) scale(1.03); }
+.splash-mark { translate: calc(var(--mx) * 8px) calc(var(--my) * 8px); transition: translate 400ms var(--ease-out); }
+.splash-glow { position: absolute; left: 28px; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 999px;
+  background: radial-gradient(circle, rgb(42 109 230 / 0.22), transparent 68%);
+  translate: calc(var(--mx) * -18px) calc(var(--my) * -18px); transition: translate 600ms var(--ease-out);
+  animation: splash-glow 2.4s ease-in-out 0.6s 1 backwards; }
+.splash-tile { transform-box: fill-box; transform-origin: center; animation: splash-tile 380ms var(--ease-out) backwards; }
+.splash-route { stroke-dasharray: 1; stroke-dashoffset: 0; animation: splash-draw 460ms cubic-bezier(0.65, 0, 0.35, 1) 160ms backwards; }
+.splash-node { transform-box: fill-box; transform-origin: center; animation: splash-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards; animation-delay: calc(520ms + var(--i) * 90ms); }
+.splash-letter { display: inline-block; animation: splash-rise 420ms var(--ease-out) backwards; animation-delay: calc(240ms + var(--i) * 45ms); }
+.splash-bar { position: relative; display: block; width: 160px; height: 2px; overflow: hidden; border-radius: 999px; background: var(--color-grey-100); }
+.splash-bar > span { position: absolute; inset: 0; border-radius: inherit; background: var(--color-ink); transform-origin: left;
+  transition: transform 600ms var(--ease-out); animation: splash-bar 700ms var(--ease-out) backwards; }
+@keyframes splash-tile { from { opacity: 0; transform: scale(0.86); } }
+@keyframes splash-draw { from { stroke-dashoffset: 1; } }
+@keyframes splash-pop { from { opacity: 0; transform: scale(0); } }
+@keyframes splash-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes splash-bar { from { transform: scaleX(0); } }
+@keyframes splash-glow { 50% { opacity: 0.55; scale: 0.9; } }
+@media (prefers-reduced-motion: reduce) {
+  .splash { transition: opacity 200ms ease, visibility 0s 200ms !important; } /* a plain fade is the one motion kept */
+  .splash-bar, .splash-glow { display: none; }
+  .splash[data-done] .splash-lockup { transform: none; }
+}
+
+/* "애니메이션 멈춤" (site header): a choice that holds even without an OS reduced-motion setting (WCAG 2.2.2). */
+
+/* Pipeline canvas: connection points large enough to hit (WCAG 2.5.8). */
+.react-flow .react-flow__handle { width: 12px; height: 12px; }
+.react-flow .react-flow__handle::after { content: ""; position: absolute; inset: -6px; border-radius: 999px; }

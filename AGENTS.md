@@ -3,11 +3,11 @@
 This file is the single source of truth for every coding agent (Claude Code, Codex, Gemini/Antigravity).
 `CLAUDE.md` imports it. Do not create per-tool copies of these rules by hand.
 
-## Project state (2026-12-16)
-- Phase 0 design approved. Phase 1a (local infra) verified. Phase 1b skeleton in progress (docs/context/progress.md).
-- Backend: Python 3.12+ FastAPI + SQLAlchemy 2 + Alembic (ADR-0002 accepted). Multi-tenant: metadata RLS FORCE on `app.tenant_id`, data layers schema-per-tenant (ADR-0007 accepted). Always open DB work with `udcp.db.tenant_session`. DB roles (roles.psql): migrations run as `udcp_migrator`→`udcp_owner`; the API uses `udcp_app` (DML only); tenant creation and cross-tenant system work use `udcp_system` (never in the API process).
+## Project state (2026-12-27)
+- Phases 0–2 done; phase 3 (data core) in progress. Current status: docs/architecture/roadmap.md and docs/context/progress.md. Latest review and its agreed decisions: docs/reviews/2026-12-27-role-review.md.
+- Backend: Python 3.12+ FastAPI + SQLAlchemy 2 + Alembic (ADR-0002 accepted). Multi-tenant: metadata RLS FORCE on `app.tenant_id`, data layers schema-per-tenant (ADR-0007 accepted). Always open DB work with `udcp.db.tenant_session`. DB roles (roles.psql): migrations run as `udcp_migrator`→`udcp_owner`; the API uses `udcp_app` (DML only); tenant creation and cross-tenant system work use `udcp_system` (never in the API process, except the production in-process worker `UDCP_INPROCESS_WORKER=1` on Render free, approved by the user 2026-12-29, ADR-0016 §2).
 - Airbyte is dropped (ADR-0009, ELv2). Long-tail connectors are built in-house on the Connector contract (docs/architecture/07).
-- `prototypes/integration-hub-fastapi/` is reference only. It is untested and has known security issues S1–S7 (docs/security/security-architecture.md §4). Never copy it into apps/ without fixing them.
+- Hosting: Cloudflare Pages + Render free + Neon + Render Key Value + R2 (ADR-0016 accepted). No GCP or any host that needs a card.
 
 ## Commands
 - `make env`: generate local `.env` and S3 credentials. Run once. Never commit `.env` or `.local/`.
@@ -15,7 +15,8 @@ This file is the single source of truth for every coding agent (Claude Code, Cod
 - `make verify`: real connectivity and privilege checks. Must stay all PASS.
 - `make db-roles`: apply the idempotent DB role model to an existing local DB.
 - `make migrate` / `make test` / `make api`: apply migrations, run api-server tests against real local Postgres (must stay all PASS; test workspaces use slug prefix `zz_test_` and are removed by `make test-clean` afterwards), run the API.
-- `make keycloak-sync`: apply the identity policy (ADR-0010). `make ci`: everything CI checks (.github/workflows/ci.yml) against the running stack.
+- `make e2e`: console E2E (Playwright) against the running stack (`make api`, `make worker`, `npm run dev`); cleans up after.
+- `make ci`: everything CI checks (.github/workflows/ci.yml) against the running stack.
 - `make down`: stop the stack. Never use `down -v` without the user's approval, because it deletes data volumes.
 
 ## Hard rules
@@ -37,4 +38,4 @@ This file is the single source of truth for every coding agent (Claude Code, Cod
 | — | solution-architect, researcher, frontend/backend/data/database engineer, security-reviewer, code-reviewer, qa, performance, technical-writer | defined when Phase 1b starts (docs/architecture/11) |
 
 ## Design docs
-docs/architecture/00 (gap analysis and critical review) · 01 (architecture) · 04 (state machines) · 05 (errors) · 07 (adapters) · 10 (AI provider capabilities) · 11 (multi-AI) · roadmap · test-plan · docs/database/erd · docs/operations/{infrastructure,retry-recovery} · docs/security/security-architecture · docs/adr/
+docs/architecture/00 (gap analysis and critical review) · 01 (architecture) · 04 (state machines) · 05 (errors) · 07 (adapters) · 10 (AI provider capabilities) · 11 (multi-AI) · roadmap · test-plan · docs/database/erd · docs/operations/{infrastructure,retry-recovery} · docs/security/security-architecture · docs/adr/ (운영 무료 기준 결정: ADR-0012)

@@ -1,24 +1,24 @@
 import { CtaBand, Features, PageHero, SiteShell, Steps, type SiteProps } from './Shell'
-import { AgentSample } from './visuals'
+import { AssistantSample } from './visuals'
 
-// Planned feature (rule 1): every claim here is how it is being built, and the page says it is not open yet.
+// Every claim matches udcp/assistant.py and docs/architecture/12: the agent proposes, a person approves.
 export function Agent(p: SiteProps) {
   return (
-    <SiteShell {...p} title="AI Agent">
-      <PageHero {...p} live={false} title={<>말하면,<br />가공 방법을 골라 드려요</>} visual={<AgentSample />}
-        lead="AI Agent는 연결한 데이터를 대신 살펴보고, 요청에 맞는 정리 방법을 제안해요. 쿼리를 몰라도 원하는 표를 받을 수 있어요." />
+    <SiteShell {...p} title="AI 에이전트">
+      <PageHero {...p} title={<>필요한 데이터를 말하면,<br />출처부터 찾아요</>} visual={<AssistantSample />}
+        lead="AI 에이전트는 공개 데이터 디렉터리와 API 문서에서 맞는 출처를 찾고, 연결과 데이터셋을 제안해요. 연결된 데이터에 대해 물으면 읽기 전용으로 조회해 답해요." />
       <Steps title="이렇게 일해요" items={[
-        ['말로 요청해요', '‘지난달 결제를 고객별로 묶어 줘’처럼 평소 말투로 적으면 돼요. 표 이름이나 컬럼 이름을 몰라도 괜찮아요.'],
-        ['방법을 골라요', '연결된 데이터를 살펴보고 정리 방법을 몇 가지 제안해요. 어떤 데이터를 쓰는지 함께 보여 드려요.'],
-        ['표로 받아요', '고른 방법대로 표 하나를 만들어요. 마음에 들면 레시피로 저장해 다음에도 같은 방식으로 써요.'],
+        ['말로 요청해요', '‘서울 날씨를 매일 받고 싶어요’처럼 평소 말투로 적으면 돼요. 목표와 필요한 열을 니즈로 정리해 드려요.'],
+        ['출처를 골라요', '어디서 받을 수 있는지, 키는 어디서 발급하는지, 승인에 얼마나 걸리는지 함께 보여 드려요.'],
+        ['승인하면 이어져요', '연결과 데이터셋은 사람이 승인해야 만들어져요. 가져온 뒤에는 품질 제안을 근거로 다음 방향을 같이 정해요.'],
       ]} />
-      <Features grey title={<>맡겨도 되도록<br />이렇게 만들어요</>} items={[
-        ['check', '고른 방법만 실행해요', 'AI Agent는 제안까지만 해요. 무엇을 실행할지는 항상 사람이 골라요.'],
-        ['key', '키는 AI에게 건네지 않아요', '연결에 쓴 키는 암호화된 보관소에 있고, AI Agent에게는 보이지 않아요.'],
-        ['shield', '데이터 속 문장을 명령으로 믿지 않아요', '수집한 데이터나 다른 AI의 답에 지시처럼 보이는 문장이 있어도 따르지 않아요.'],
-        ['layers', '어떻게 만들었는지 남아요', '표를 만든 방법은 레시피로 남아요. 레시피에는 키와 데이터가 들어가지 않아요.'],
+      <Features grey title={<>맡겨도 되도록<br />이렇게 만들었어요</>} items={[
+        ['check', '제안만 하고, 사람이 승인해요', '연결, 데이터셋, SQL 모두 에이전트는 제안까지만 해요. 바꾸는 SQL은 소유자나 관리자가 문장을 보고 승인해야 실행돼요.'],
+        ['key', '키는 AI에게 건네지 않아요', '연결에 쓴 키는 암호화된 보관소에 있고, 에이전트에게는 보이지 않아요.'],
+        ['shield', '데이터 속 문장을 명령으로 믿지 않아요', '조회 결과나 수집한 데이터에 지시처럼 보이는 문장이 있어도 따르지 않아요.'],
+        ['lock', 'AI에는 모양만 보내요', '열 이름과 형식, 개인정보로 보이는 값을 가린 표본만 보내요. 대화를 저장할 때도 비밀처럼 보이는 문자열은 가려요.'],
       ]} />
-      <CtaBand {...p} title="AI Agent가 열리기 전에 데이터부터 연결해 두세요" />
+      <CtaBand {...p} title="필요한 데이터를 말해 보세요" />
     </SiteShell>
   )
 }
