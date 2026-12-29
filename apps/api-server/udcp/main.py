@@ -378,7 +378,7 @@ def _status_now() -> dict:
         with engine.connect() as c:
             c.execute(text("select 1"))
     parts = {"api": "UP", "database": up(db), "cache": up(lambda: ratelimit._client().ping()),
-             "storage": up(lambda: storage._call("HEAD", "status-probe").status_code < 500),
+             "storage": up(lambda: storage._call("HEAD", "status-probe").status_code in (200, 404)),
              "worker": up(_worker_alive)}
     body = {"status": "UP" if all(v == "UP" for v in parts.values()) else "DEGRADED", "components": parts,
             "at": datetime.now(timezone.utc).isoformat()}

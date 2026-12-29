@@ -122,3 +122,29 @@ def test_a_mail_that_fails_to_send_is_retried_on_the_next_relay(tenant, monkeypa
     drain()
     time.sleep(0.5)
     assert len(inbox(owner)) == 1
+
+
+def test_webhooks_are_skipped_for_a_suspended_workspace(tenant, monkeypatch):
+    from types import SimpleNamespace
+
+    from udcp import admin, connections
+    with system_engine().begin() as s:
+        slug = s.execute(text("select slug from platform.tenants where id = :t"), {"t": tenant}).scalar_one()
+        s.execute(text("""insert into platform.connections (tenant_id, name, preset, auth_type, state, created_by)
+            values (:t, 'hook', 'webhook_out', 'api_key', 'CONNECTED', 'u')"""), {"t": tenant})
+    posted = []
+    monkeypatch.setattr(connections, "unsealed", lambda ctx, cid, _: (None, None, None))
+    monkeypatch.setattr(connections, "post_event", lambda c, s, e: posted.append(e) or SimpleNamespace(status=200))  # MOCK receiver
+    admin.set_state(slug, "SUSPENDED", "abuse", "ops")
+    assert notify._deliver(tenant, {"id": "1"}) is True and posted == []  # done, not retried
+    admin.set_state(slug, "ACTIVE", "ok", "ops")
+    assert notify._deliver(tenant, {"id": "2"}) is True and posted == [{"id": "2"}]
+
+
+def test_block_mail_links_to_the_block_list(monkeypatch):
+    from types import SimpleNamespace
+
+    from udcp import config
+    monkeypatch.setattr(config, "PLATFORM_ADMINS", frozenset({"ops@example.com"}))
+    m = notify._blocked_mail(SimpleNamespace(id=1), {"who": "x@example.com", "reason": "security.egress_metadata"})
+    assert f"\n{config.CONSOLE_URL}/admin/blocks\n" in m["body"] and "해지했" not in m["body"]
