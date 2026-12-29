@@ -50,7 +50,7 @@
 | 항목 | 사실(확인 필요) | 우리 코드와의 충돌 |
 |---|---|---|
 | 컴퓨트 | 프로젝트당 월 100 CU-시간, 유휴 5분 뒤 자동 정지(무료에서는 끌 수 없음), 다시 깨울 때 수백 ms | 워커가 1초마다 claim을 polling하고(`IDLE=1.0`) 30초마다 sweep한다 → 정지하지 않는다. 0.25 CU × 730h = 182.5 CU-시간 > 100 → **월중 DB 정지 = 서비스 전체 정지**. UptimeRobot의 5분 간격 `/health`(DB 조회)도 정지를 막는다 |
-| 저장 | 0.5GB | 감사 로그·원장·대화가 쌓이면 1년 안에 닿을 수 있다. 닿으면 쓰기가 실패한다 |
+| 저장 | 프로젝트당 1GB(2026-12-29 정정: 처음에는 0.5GB로 적었다) | 감사 로그·원장·대화가 쌓이면 닿을 수 있다(처음 추정 "1년 안"은 0.5GB 기준이었다). 닿으면 쓰기가 실패한다 |
 | PITR | 복원 창 약 6시간 | ADR-0012 §4의 7일보다 짧다 |
 | 풀러 | PgBouncer transaction 모드 | `set_config(...,true)`(SET LOCAL)와 `pg_advisory_xact_lock`은 그대로 된다. psycopg의 서버 측 prepare는 `prepare_threshold=None`으로 꺼야 할 수 있다 |
 | 롤 모델 | 콘솔에서 만든 롤은 `neon_superuser`의 멤버다. `CREATE ROLE`은 가능하다 | **`udcp_system BYPASSRLS`가 막힐 수 있다**: PG16+에서 BYPASSRLS 롤을 만들려면 만드는 롤 자신이 BYPASSRLS 속성을 가져야 하고, 속성은 멤버십으로 상속되지 않는다. 우회는 RLS 표마다 `create policy … to udcp_system using (true) with check (true)` 마이그레이션. owner/migrator/app/reader, FORCE RLS, SECURITY DEFINER 함수, `ALTER ROLE … SET`, pgcrypto·pg_stat_statements는 될 것으로 본다(확인 필요) |
