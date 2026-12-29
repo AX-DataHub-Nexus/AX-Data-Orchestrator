@@ -40,6 +40,7 @@ from .pipelines import router as pipelines_router
 from .apitokens import router as apitokens_router
 from .webhooks import router as webhooks_router
 from .tenants import router as tenants_router
+from .platform_admin import router as platform_admin_router
 from .session import check_environment as check_identity, dev_router as dev_session_router, router as session_router
 
 install_redaction()
@@ -259,6 +260,7 @@ app.include_router(billing_router)
 app.include_router(pipelines_router)
 app.include_router(apitokens_router)
 app.include_router(webhooks_router)
+app.include_router(platform_admin_router)
 app.include_router(freellm.router)
 
 

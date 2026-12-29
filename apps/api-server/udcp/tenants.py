@@ -17,6 +17,7 @@ from .auth import Principal, TenantCtx, memberships_of, principal, tenant, tenan
 from .config import LEGAL_VERSION, WORKSPACE_EXPORT_MAX_BYTES
 from .db import engine, tenant_session
 from .errors import UdcpError
+from .platform_admin import is_admin
 from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1")
@@ -34,7 +35,7 @@ class TenantIn(BaseModel):
 @router.get("/me")
 def me(p: Principal = Depends(principal)):
     return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub), "legal_version": LEGAL_VERSION,
-            "consent_required": consent_required(consents_of(p.sub))}
+            "consent_required": consent_required(consents_of(p.sub)), "platform_admin": is_admin(p)}
 
 
 CONSENT_DOCS = {"terms", "privacy", "age14"}

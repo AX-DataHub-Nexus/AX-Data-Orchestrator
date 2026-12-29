@@ -27,8 +27,8 @@ from . import billing
 from .audit import record
 from .db import tenant_session
 from .errors import UdcpError
+from .platform_admin import set_tenant_state
 from .provisioning import system_engine
-from .state_machine import transition
 
 
 def _tenant_id(slug: str):
@@ -51,21 +51,8 @@ def list_tenants() -> list[dict]:
 
 
 def set_state(slug: str, to: str, reason: str, by: str) -> str:
-    """suspend (to=SUSPENDED) or resume (to=ACTIVE). The state machine rejects anything but ACTIVE <-> SUSPENDED."""
-    if not reason.strip():
-        raise UdcpError("VAL.INVALID_INPUT", "a reason is required")
-    tid = _tenant_id(slug)
-    with tenant_session(tid) as s:
-        t = s.execute(text("select state, row_version from platform.tenants for update")).one()
-        if t.state == to:
-            return to
-        if t.state not in ("ACTIVE", "SUSPENDED"):  # a resume must not revive a workspace scheduled for deletion
-            raise UdcpError("STATE.INVALID_TRANSITION", f"tenant {t.state}")
-        transition(s, "tenant", tid, to, expected_version=t.row_version, actor_type="user", actor_id=f"operator:{by}",
-                   reason_code="tenant.suspended" if to == "SUSPENDED" else "tenant.resumed", reason_text=reason[:500])
-        record(s, tid, f"operator:{by}", "tenant.suspended" if to == "SUSPENDED" else "tenant.resumed", "tenant",
-               str(tid), {"reason": reason[:500]})
-    return to
+    """suspend (to=SUSPENDED) or resume (to=ACTIVE); the same path as the operator console."""
+    return set_tenant_state(_tenant_id(slug), to, reason, by)
 
 
 def adjust_credits(slug: str, amount: int, reason: str, by: str) -> int:
