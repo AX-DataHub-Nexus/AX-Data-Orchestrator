@@ -21,7 +21,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY
+from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY, PLATFORM_ADMINS
 from .errors import CATALOG, UdcpError
 from .mail import ROLE_KO, send
 from .provisioning import system_engine
@@ -142,6 +142,17 @@ def _deletion_mail(s, r) -> dict | None:
                     "직접 요청한 적이 없다면 바로 복원하고 다른 소유자에게 알려 주세요.\n"}
 
 
+def _blocked_mail(r, p: dict) -> dict | None:
+    """moderation.block queued this (capped a day there): the platform operators learn of a new account block."""
+    if not PLATFORM_ADMINS:
+        return None
+    return {"key": f"udcp:notify:outbox:{r.id}", "to": sorted(PLATFORM_ADMINS),
+            "subject": "[Nexus] 보안 위반으로 계정 이용을 제한했어요",
+            "body": f"에이전트 대화에서 높은 확신도의 보안 위반 신호가 감지되어 계정을 바로 제한했어요.\n\n"
+                    f"계정: {p.get('who')}\n신호: {p.get('reason')}\n\n세션과 API 토큰은 해지했고 데이터는 그대로예요. "
+                    "잘못된 제한이면 운영자 API(POST /api/v1/admin/account-blocks/{id}/lift)로 해제해 주세요.\n"}
+
+
 def _ingest_event(s, r) -> dict | None:
     """The event a webhook_out receiver gets: ids and counts only, never row data."""
     job = s.execute(text("select kind, payload, result from platform.jobs where id = :j"), {"j": r.aggregate_id}).one_or_none()
@@ -197,6 +208,8 @@ def relay() -> int:
                 mails.append((r.id, _expired_mail(s, r)))
             elif r.aggregate_type == "member":
                 mails.append((r.id, _member_mail(s, r, p)))
+            elif r.aggregate_type == "account" and p.get("event") == "account.blocked":
+                mails.append((r.id, _blocked_mail(r, p)))
             elif r.aggregate_type == "tenant" and p.get("to") == "DELETION_SCHEDULED":
                 mails.append((r.id, _deletion_mail(s, r)))
     # after the commit: a slow mail server never holds the outbox lock

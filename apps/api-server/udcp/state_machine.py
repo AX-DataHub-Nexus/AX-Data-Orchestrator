@@ -12,7 +12,7 @@ DEFINITIONS: dict = {k: v for k, v in json.loads((ROOT / "packages/state-machine
                      if not k.startswith("_")}
 # entity -> table; whitelist so the table name is never user input
 TABLES = {"job": "platform.jobs", "connection": "platform.connections",
-          "tenant": "platform.tenants"}
+          "tenant": "platform.tenants", "conversation": "platform.conversations"}
 
 
 def allowed(machine: str, frm: str, to: str) -> bool:

@@ -212,6 +212,14 @@ def _prune(kv, sub: str) -> list[str]:
 def start(identity: dict, request: Request | None = None) -> str:
     """A new session for a verified identity {sub, email, name?, hd?}. Called only by the verified callback and the
     development router (and test helpers in-process)."""
+    from sqlalchemy import text
+
+    from .db import engine
+    with engine.connect() as c:  # the account blacklist (ADR-0018): by id and by verified email, kept in Postgres
+        if c.execute(text("select platform.account_blocked(:s, :e)"),
+                     {"s": identity["sub"], "e": identity.get("email")}).scalar():
+            log.warning("login refused: blacklisted subject %s", _h(identity["sub"])[:16])
+            raise UdcpError("AUTH.ACCOUNT_BLOCKED", "account blocked for a security policy violation")
     kv, now = _kv(), time.time()
     if kv.exists(_block(identity["sub"])):
         log.warning("login refused: blocked subject %s", _h(identity["sub"])[:16])
@@ -417,7 +425,12 @@ def callback(request: Request, code: str | None = None, state: str | None = None
             raise
         resp = RedirectResponse(f"{CONSOLE_URL}{safe_next(pending['next'])}", 302, headers=NO_STORE)
         _drop(request, resp)
-        _set_sid(resp, start(identity, request))
+        try:
+            _set_sid(resp, start(identity, request))
+        except UdcpError as e:
+            if e.code != "AUTH.ACCOUNT_BLOCKED":
+                raise
+            resp = RedirectResponse(f"{CONSOLE_URL}/login?blocked=1", 302, headers=NO_STORE)  # the page says why
     resp.delete_cookie(LOGIN_COOKIE, path="/", secure=SECURE, httponly=True, samesite="lax")
     return resp
 
