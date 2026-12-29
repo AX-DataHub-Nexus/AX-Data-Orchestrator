@@ -2116,7 +2116,7 @@ requires-dist = [
     { name = "oracledb", specifier = ">=26.2.0" },
     { name = "paramiko", specifier = ">=5.1.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.9" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "pymysql", specifier = ">=1.1" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "redis", specifier = ">=8.2.1" },
