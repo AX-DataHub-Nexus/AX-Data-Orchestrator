@@ -63,6 +63,10 @@ services:
       - {key: UDCP_SIGNUP_ALLOW, sync: false}
       - {key: UDCP_BILLING, value: "off"}
       - {key: GEMINI_API_KEY, sync: false}
+      # FreeLLMAPI router on a Hugging Face Space (deploy/freellm-space): default chat model once the URL is set
+      - {key: UDCP_AI_FREELLMAPI_URL, sync: false}  # https://<owner>-freellm.hf.space/v1
+      - {key: FREELLMAPI_API_KEY, sync: false}  # the router's unified key
+      - {key: UDCP_FREELLM_BACKUP_TOKEN, sync: false}  # = the Space's FREEAPI_DB_BACKUP_TOKEN, 32+ characters
 
   - type: keyvalue
     name: ax-cdp-product-kv
