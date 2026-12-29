@@ -1,6 +1,6 @@
 # Pages Functions
 
-`api/[[path]].ts` proxies `/api/*` from Cloudflare Pages to the Render API, so the console and API share one origin (ADR-0016 §1). `public/_routes.json` limits Functions to `/api/*`, so static files never use the daily Functions quota.
+`api/[[path]].ts` proxies `/api/*` from Cloudflare Pages to the Render API, so the console and API share one origin (ADR-0016 §1). `public/_routes.json` limits Functions to `/api/*`, so static files never use the daily Functions quota. `public/assets/404.html` makes a missing `/assets/*` file a 404 (the rest of the site keeps the SPA fallback to `index.html`).
 
 ## Settings (Cloudflare dashboard > Workers & Pages > project > Settings)
 - Root directory: `apps/control-center`. Build command: `npm run build`. Output: `dist`. Pages finds `functions/` next to the output.
