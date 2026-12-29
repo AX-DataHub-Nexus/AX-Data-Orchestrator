@@ -56,11 +56,17 @@ def operator(p: Principal = Depends(principal)) -> Principal:
 
 def audit_op(p: Principal, action: str, target_type: str | None, target_id: str | None, detail: dict | None,
              trace_id: str | None) -> None:
-    """The operator's own trail (platform.admin_actions). A failure fails the request: no unrecorded operator action."""
+    """The operator's own trail (platform.admin_actions). A failure fails the request: no unrecorded operator action.
+    Call it before an effect outside this database, or use audit_in inside the transaction that makes the change."""
     with engine.begin() as c:
-        c.execute(text("select platform.admin_log(:o, :a, :tt, :ti, cast(:d as jsonb), :tr)"),
-                  {"o": p.sub, "a": action, "tt": target_type, "ti": target_id,
-                   "d": json.dumps(detail or {}, ensure_ascii=False), "tr": trace_id})
+        audit_in(c, p, action, target_type, target_id, detail, trace_id)
+
+
+def audit_in(c, p: Principal, action: str, target_type: str | None, target_id: str | None, detail: dict | None,
+             trace_id: str | None) -> None:
+    c.execute(text("select platform.admin_log(:o, :a, :tt, :ti, cast(:d as jsonb), :tr)"),
+              {"o": p.sub, "a": action, "tt": target_type, "ti": target_id,
+               "d": json.dumps(detail or {}, ensure_ascii=False), "tr": trace_id})
 
 
 def _rows(sql: str, **kw) -> list[dict]:
@@ -132,10 +138,13 @@ NEON_CAPS = {"neon_compute_seconds": 100 * 3600, "neon_transfer_bytes": 5 * 10**
 
 def _neon() -> dict:
     """Neon's own numbers for this billing period (its API says they lag and are not for billing). Storage is this
-    database's size: the API's storage field is deprecated and always 0. Cached 15 min; "off" without a key."""
+    database's size: the API's storage field is deprecated and always 0. Cached 15 min. "off" without a key: only the
+    storage meter. Production stays "off": a Neon key can manage the project, too much for the API process (ADR-0017)."""
     key, project = os.environ.get("NEON_API_KEY"), os.environ.get("NEON_PROJECT_ID")
+    size = {"counter": "neon_storage_bytes", "cap": NEON_CAPS["neon_storage_bytes"],
+            "used": _rows("select pg_database_size(current_database()) as n")[0]["n"]}
     if not (key and project):
-        return {"status": "off", "usage": []}
+        return {"status": "off", "usage": [size]}
     cache = "udcp:neon:usage"
     try:
         if hit := _kv().get(cache):
@@ -148,11 +157,11 @@ def _neon() -> dict:
         r.raise_for_status()
         d = r.json()["project"]
         used = {"neon_compute_seconds": int(d["compute_time_seconds"]), "neon_transfer_bytes": int(d["data_transfer_bytes"]),
-                "neon_storage_bytes": _rows("select pg_database_size(current_database()) as n")[0]["n"]}
+                "neon_storage_bytes": size["used"]}
         out = {"status": "ok", "usage": [{"counter": k, "used": used[k], "cap": cap} for k, cap in NEON_CAPS.items()]}
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as e:  # type only: the request carries the key
         log.warning("neon usage unavailable (%s)", type(e).__name__)
-        out = {"status": "error", "usage": []}
+        out = {"status": "error", "usage": [size]}
     try:
         _kv().set(cache, json.dumps(out), ex=900 if out["status"] == "ok" else 60)
     except Exception as e:  # noqa: BLE001
@@ -189,6 +198,7 @@ def members(q: str | None = None, since: date | None = None, until: date | None 
             has_workspace: bool | None = None,
             sort: Literal["signed_up_at", "email", "workspaces"] = "signed_up_at", desc: bool = True,
             page: PageNo = 1, size: Size = 50, p: Principal = Depends(operator)):
+    audit_op(p, "member.listed", None, None, {"page": page, "size": size}, None)
     return _paged("select * from platform.admin_members(:q, :since, :until, :ws, null, :sort, :desc, :limit, :offset)",
                   page, size, q=_like(q), since=_day(since), until=_day(until + timedelta(days=1)) if until else None,
                   ws=has_workspace, sort=sort, desc=desc)
@@ -233,11 +243,11 @@ def revoke_sessions(sub: str, body: ReasonIn, request: Request, p: Principal = D
     if not _rows("select 1 from platform.admin_members(null, null, null, null, array[cast(:s as text)], 'signed_up_at', true, 1, 0)", s=sub):
         raise UdcpError("VAL.NOT_FOUND", "no such member")
     n = (_sessions(sub) or {}).get("count", 0)
+    audit_op(p, "member.sessions_revoked", "user", sub, {"reason": body.reason, "sessions": n}, request.state.trace_id)
     try:
         session.end_all(sub)
     except Exception:  # noqa: BLE001  Valkey down: say so, the sessions are not ended
         raise UdcpError("AUTH.PROVIDER_UNAVAILABLE", "session store unreachable") from None
-    audit_op(p, "member.sessions_revoked", "user", sub, {"reason": body.reason, "sessions": n}, request.state.trace_id)
     return {"revoked": n}
 
 
@@ -247,6 +257,7 @@ def revoke_sessions(sub: str, body: ReasonIn, request: Request, p: Principal = D
 def workspaces(q: str | None = None, state: Literal["ACTIVE", "SUSPENDED", "DELETION_SCHEDULED"] | None = None,
                sort: Literal["created_at", "slug", "members", "bytes"] = "created_at", desc: bool = True,
                page: PageNo = 1, size: Size = 50, p: Principal = Depends(operator)):
+    audit_op(p, "workspace.listed", None, None, {"page": page, "size": size}, None)
     return _paged("select * from platform.admin_workspaces(:q, :st, :sort, :desc, :limit, :offset)", page, size,
                   q=_like(q), st=state, sort=sort, desc=desc)
 
@@ -366,6 +377,7 @@ def mail_stats(p: Principal = Depends(operator)):
 def audit(tenant: uuid.UUID | None = None, action: str | None = Query(None, max_length=60, pattern=r"^[a-z_.]*$"),
           actor: str | None = Query(None, max_length=255), since: date | None = None, until: date | None = None,
           page: PageNo = 1, size: Size = 50, p: Principal = Depends(operator)):
+    audit_op(p, "audit.listed", None, None, {"page": page, "size": size}, None)
     return _paged("select * from platform.admin_audit(:t, :a, :actor, :since, :until, :limit, :offset)", page, size,
                   t=tenant, a=action or None, actor=actor or None, since=_day(since),
                   until=_day(until + timedelta(days=1)) if until else None)
@@ -399,6 +411,7 @@ def system(p: Principal = Depends(operator)):
 
 @router.get("/signup")
 def signup(page: PageNo = 1, size: Size = 50, p: Principal = Depends(operator)):
+    audit_op(p, "waitlist.listed", None, None, {"page": page, "size": size}, None)
     return {"mode": "open" if os.environ.get("UDCP_SIGNUP", "open") == "open" else "invite",
             "env_allow": len([e for e in os.environ.get("UDCP_SIGNUP_ALLOW", "").split(",") if e.strip()]),
             "allowlist": _rows("select * from platform.admin_signup_allow()"),

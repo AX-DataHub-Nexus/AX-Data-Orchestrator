@@ -25,7 +25,7 @@ export function FreeTier({ free, mail, neon }: { free: Overview['free_tier']; ma
         {neon?.usage.map((u) => <Meter key={u.counter} label={COUNTER_KO[u.counter] ?? u.counter} used={u.used} cap={u.cap} fmt={fmtOf(u.counter)} />)}
         {mail !== undefined && (mail ? <Meter label={COUNTER_KO.mail} used={mail.sent_today} cap={mail.cap} /> : <p className="text-[14px] text-sub">메일 카운터를 읽지 못했어요 (Valkey).</p>)}
         {neon && <p className="text-[13px] text-sub">{neon.status === 'ok' ? 'Neon 값은 Neon API가 알려 준 이번 청구 기간 값이고 조금 늦게 반영돼요(15분마다 새로 읽음).'
-          : neon.status === 'off' ? 'Neon 사용량: 미설정. Render에 NEON_API_KEY를 넣으면 보여요.' : 'Neon 사용량을 읽지 못했어요. API 키가 유효한지 확인해 주세요.'}</p>}
+          : neon.status === 'off' ? 'Neon 컴퓨트 시간과 송신량은 Neon 콘솔에서 확인하세요. 관리 권한이 있는 키를 서버에 두지 않으려고 꺼 두었어요.' : 'Neon 컴퓨트·송신량을 읽지 못했어요. API 키가 유효한지 확인해 주세요.'}</p>}
       </div>
     </Card>
   )

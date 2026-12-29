@@ -78,7 +78,7 @@ export function MemberDetail({ sub }: { sub: string }) {
       <PageTitle title={name} sub={<span className="font-mono text-[13px]">{p.user_sub}</span>}
         action={<>
           <button className={btn('grey', 'sm')} disabled={!data.sessions?.count} onClick={() => setAction({
-            title: `${name} 세션 강제 종료`, body: `로그인된 기기 ${data.sessions?.count ?? 0}곳이 바로 로그아웃돼요. 다시 로그인하는 것은 막지 않아요.`,
+            title: `${name} 세션 강제 종료`, body: `로그인된 기기 ${data.sessions?.count ?? 0}곳이 바로 로그아웃돼요. 다시 로그인하는 것은 막지 않고, 이 사람이 만든 API 토큰도 그대로예요.`,
             ok: '종료', tone: 'danger', done: '세션을 모두 종료했어요', run: (reason) => post(`/admin/members/${encodeURIComponent(sub)}/revoke-sessions`, { reason }),
           })}>세션 강제 종료</button>
           {live ? (

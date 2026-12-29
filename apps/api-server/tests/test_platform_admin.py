@@ -132,7 +132,7 @@ def test_overview_and_lists_aggregate_across_workspaces(people):
     assert all(set(r) == {"at", "kind", "n"} for r in mail["recent"])  # never addresses or bodies
 
 
-def test_cancel_a_waiting_job_and_revoke_sessions(people):
+def test_cancel_a_waiting_job_and_revoke_sessions(people, monkeypatch):
     op, make = people
     owner = make()
     tid = workspace(owner)
@@ -152,6 +152,16 @@ def test_cancel_a_waiting_job_and_revoke_sessions(people):
     assert r.status_code == 200 and r.json()["revoked"] >= 1
     assert client.get("/api/v1/me", headers={"Cookie": f"{session.SID_COOKIE}={sid}"}).status_code == 401
     assert client.post(f"/api/v1/admin/members/{op.id}/revoke-sessions", headers=h(op), json={"reason": "x"}).status_code == 422
+    assert "member.listed" not in [a for a, _ in _ops(op)]
+    client.get("/api/v1/admin/members", headers=h(op))
+    assert ("member.listed", None) in _ops(op)  # a bulk read of emails is recorded too
+    before, live = _ops(op), make()
+    live.token()
+    monkeypatch.setattr(platform_admin, "audit_in", lambda *a: (_ for _ in ()).throw(RuntimeError("trail down")))
+    r = client.post(f"/api/v1/admin/members/{live.id}/revoke-sessions", headers=h(op), json={"reason": "x"})
+    assert r.status_code == 500 and client.get("/api/v1/me", headers=h(live)).status_code == 200  # nothing unrecorded
+    monkeypatch.undo()
+    assert _ops(op) == before
     assert ("job.cancelled", str(queued)) in _ops(op) and ("member.sessions_revoked", owner.id) in _ops(op)
 
 
@@ -185,7 +195,8 @@ def test_suspend_and_resume_from_the_console(people):
 def test_neon_usage_is_cached_and_never_faked(monkeypatch):
     kv, calls = platform_admin._kv(), []
     monkeypatch.delenv("NEON_API_KEY", raising=False)
-    assert platform_admin._neon() == {"status": "off", "usage": []}
+    off = platform_admin._neon()
+    assert off["status"] == "off" and [u["counter"] for u in off["usage"]] == ["neon_storage_bytes"]  # no key: size only
     monkeypatch.setenv("NEON_API_KEY", "test-key")
     monkeypatch.setenv("NEON_PROJECT_ID", "p1")
     reply = {"code": 200}
@@ -204,6 +215,7 @@ def test_neon_usage_is_cached_and_never_faked(monkeypatch):
         assert len(calls) == 1  # the second read came from the cache
         kv.delete("udcp:neon:usage")
         reply["code"] = 401
-        assert platform_admin._neon() == {"status": "error", "usage": []}
+        bad = platform_admin._neon()
+        assert bad["status"] == "error" and [u["counter"] for u in bad["usage"]] == ["neon_storage_bytes"]
     finally:
         kv.delete("udcp:neon:usage")

@@ -31,7 +31,7 @@ from .audit import record
 from .auth import Principal, TenantCtx, memberships_of
 from .db import engine, tenant_session
 from .errors import UdcpError
-from .platform_admin import ReasonIn, audit_op, operator
+from .platform_admin import ReasonIn, audit_in, operator
 from .state_machine import transition
 
 log = logging.getLogger("udcp.moderation")
@@ -295,11 +295,11 @@ def lift_block(bid: int, request: Request, body: ReasonIn | None = None, p: Prin
     from . import session
     with engine.begin() as c:
         sub = c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": p.email}).scalar()
-    if sub is None:
-        raise UdcpError("VAL.NOT_FOUND", "no live block with that id")
+        if sub is None:
+            raise UdcpError("VAL.NOT_FOUND", "no live block with that id")
+        audit_in(c, p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason if body else None},
+                 request.state.trace_id)
     session.unblock(sub)
     log.warning("operator %s lifted account block %d subject=%s trace_id=%s", _h(p.sub), bid, _h(sub),
                 request.state.trace_id)
-    audit_op(p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason if body else None},
-             request.state.trace_id)
     return {"id": bid, "lifted": True}
