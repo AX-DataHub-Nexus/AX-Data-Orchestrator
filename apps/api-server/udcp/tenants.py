@@ -266,7 +266,7 @@ def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(princ
         if max(owned, made) >= MAX_OWNED_TENANTS:
             raise UdcpError("PERM.DENIED", "workspace limit reached")
         if not ratelimit.take("service", "tenant_create", TENANTS_SERVICE_PER_DAY, 86400):  # open sign-up: all of Nexus
-            raise UdcpError("RATE.LIMITED", "service-wide workspace creation cap reached today")
+            raise UdcpError("RATE.DAILY_WORKSPACES", "service-wide workspace creation cap reached today")
         tid = c.execute(text("select platform.provision_tenant(:slug, :name, :sub, :email)"),
                         {"slug": body.slug, "name": body.name, "sub": p.sub, "email": p.email}).scalar_one()
     with tenant_session(tid) as s:

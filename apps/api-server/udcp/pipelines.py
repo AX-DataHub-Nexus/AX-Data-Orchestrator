@@ -398,7 +398,7 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
     _token_scopes_cover(ctx, {"datasets" if nodes[i].type == "source.dataset" else "connections"
                               for i in need if nodes[i].type.startswith("source.")})
     if not ratelimit.take(ctx.tenant_id, "pipeline", RUN_LIMIT, RUN_WINDOW):
-        raise UdcpError("RATE.TEST_LIMITED", f"{RUN_LIMIT} pipeline runs per {RUN_WINDOW}s per workspace")
+        raise UdcpError("RATE.LIMITED", f"{RUN_LIMIT} pipeline runs per {RUN_WINDOW}s per workspace")
 
     data: dict[str, list[dict]] = {}
     status: dict[str, dict] = {}

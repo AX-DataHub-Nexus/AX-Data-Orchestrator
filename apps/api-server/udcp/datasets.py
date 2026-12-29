@@ -172,7 +172,7 @@ def _active_job(s, dataset_id) -> uuid.UUID | None:
 
 def _take_run_slot(tenant_id) -> None:
     if not ratelimit.take(tenant_id, "dataset_run", RUNS_PER_DAY, 86400):
-        raise UdcpError("RATE.LIMITED", f"{RUNS_PER_DAY} dataset runs a day per workspace")
+        raise UdcpError("RATE.DAILY_RUNS", f"{RUNS_PER_DAY} dataset runs a day per workspace")
 
 
 def _queue(s, tenant_id, actor: str, dataset_id, trace: str | None, extra: dict | None = None) -> uuid.UUID:
@@ -256,7 +256,7 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
         source = _source_spec(body, PRESETS[conn.preset] if conn else {}) | _write_mode(body)
         brief_fields(s, body.brief_id)  # must exist in this tenant
         if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
+            raise UdcpError("RATE.DATASET_LIMIT", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
         _take_run_slot(ctx.tenant_id)
         did = s.execute(text("""insert into platform.datasets (tenant_id, connection_id, brief_id, name, source, created_by)
             values (:t, :c, :b, :n, cast(:src as jsonb), :by) returning id"""),
@@ -309,7 +309,7 @@ async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
     # whole service each day. shortcut: fixed daily counts (40 parts ~ 60 MB a person), tune with real sign-up numbers.
     if not (ratelimit.take(tid, f"upload_part:{ctx.principal.sub}", UPLOAD_PARTS_PER_DAY, 86_400)
             and ratelimit.take("service", "upload_part", UPLOAD_PARTS_SERVICE_PER_DAY, 86_400)):
-        raise UdcpError("RATE.LIMITED", "upload parts per day reached")
+        raise UdcpError("RATE.DAILY_UPLOADS", "upload parts per day reached")
     if part < parts - 1:
         await run_in_threadpool(freetier.check_storage, tid, len(buf))
         await run_in_threadpool(storage.put, _staging(tid, upload_id, part), bytes(buf))
@@ -355,10 +355,10 @@ def _create_upload(ctx: TenantCtx, data: bytes, name: str, filename: str, entry:
     tid, did = ctx.tenant_id, uuid.uuid4()
     with tenant_session(tid) as s:
         if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
+            raise UdcpError("RATE.DATASET_LIMIT", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
         used = s.execute(text("select coalesce(sum(bytes), 0) from platform.dataset_versions")).scalar()
     if used + len(data) > STORAGE_QUOTA:
-        raise UdcpError("RATE.QUOTA_EXCEEDED", f"storage quota: {used + len(data)} of {STORAGE_QUOTA} bytes")
+        raise UdcpError("RATE.STORAGE_FULL", f"storage quota: {used + len(data)} of {STORAGE_QUOTA} bytes")
     freetier.check_storage(tid, len(data))
     _take_run_slot(tid)
     key = storage.put(_staged(tid, did), data)
@@ -700,7 +700,7 @@ def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(te
         if d is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         if _active_job(s, did):
-            raise UdcpError("CONFLICT.IN_USE", "an ingest is waiting or running")
+            raise UdcpError("CONFLICT.DATASET_BUSY", "an ingest is waiting or running")
         keys = s.execute(text("delete from platform.dataset_versions where dataset_id = :d returning raw_key, data_key"),
                          {"d": did}).all()
         s.execute(text("delete from platform.datasets where id = :d"), {"d": did})
@@ -1061,7 +1061,7 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool, 
             {"d": did, "k": KEEP_VERSIONS - 1}).scalar()
     freetier.check_storage(tid, size)  # person share and the R2 free plan (ADR-0015 §8)
     if used + size > STORAGE_QUOTA:
-        raise UdcpError("RATE.QUOTA_EXCEEDED", f"storage quota: {used + size} of {STORAGE_QUOTA} bytes")
+        raise UdcpError("RATE.STORAGE_FULL", f"storage quota: {used + size} of {STORAGE_QUOTA} bytes")
     fields, prof, suggestions = profile.analyze(rows_, doc, wanted)
     suggestions += profile.drift(last.fields if last else None, fields)
     version = uuid.uuid4()

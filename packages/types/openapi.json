@@ -6605,6 +6605,23 @@
     }
    }
   },
+  "/api/v1/meta/limits": {
+   "get": {
+    "summary": "Limits",
+    "description": "Public: the largest file this deployment takes, so the console checks it before sending.",
+    "operationId": "limits_api_v1_meta_limits_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/meta/state-machines": {
    "get": {
     "summary": "State Machines",

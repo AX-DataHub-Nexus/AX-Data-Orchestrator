@@ -31,6 +31,7 @@ from .audit import router as audit_router
 from .connections import router as connections_router
 from .members import router as members_router
 from .research import router as research_router
+from .datasets import MAX_RAW
 from .datasets import router as datasets_router
 from .assistant import router as assistant_router
 from .browse import router as browse_router
@@ -390,6 +391,12 @@ def _status_now() -> dict:
 def egress_ips():
     """Public: the addresses Nexus connects from, for customers' firewall allowlists. Empty = not fixed yet."""
     return {"ips": EGRESS_IPS}
+
+
+@app.get("/api/v1/meta/limits")
+def limits():
+    """Public: the largest file this deployment takes, so the console checks it before sending."""
+    return {"upload_bytes": MAX_RAW}
 
 
 @app.get("/api/v1/meta/state-machines")

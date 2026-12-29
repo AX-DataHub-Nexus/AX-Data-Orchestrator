@@ -74,20 +74,20 @@ def invite(body: InviteIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     if body.role not in CAN_ASSIGN[ctx.role]:
         raise UdcpError("PERM.DENIED", f"{ctx.role} cannot invite {body.role}")
     if not ratelimit.take(ctx.tenant_id, "invite", INVITES_PER_DAY, 86400):  # each one mails a stranger
-        raise UdcpError("RATE.LIMITED", f"{INVITES_PER_DAY} invitations a day per workspace")
+        raise UdcpError("RATE.DAILY_INVITES", f"{INVITES_PER_DAY} invitations a day per workspace")
     if not ratelimit.take("user", f"invite:{ctx.principal.sub}", INVITES_PER_DAY * 2, 86400):  # across workspaces
-        raise UdcpError("RATE.LIMITED", "too many invitations from this account today")
+        raise UdcpError("RATE.DAILY_INVITES", "too many invitations from this account today")
     email, token = body.email.lower(), secrets.token_urlsafe(32)
     if not ratelimit.take("mail", "invite_to:" + hashlib.sha256(email.encode()).hexdigest()[:32], INVITES_PER_RECIPIENT, 86400):
-        raise UdcpError("RATE.LIMITED", "too many invitations to this address today")
+        raise UdcpError("RATE.DAILY_INVITES_TO_ADDRESS", "too many invitations to this address today")
     if not ratelimit.take("service", "invite", INVITES_SERVICE_PER_DAY, 86400):
-        raise UdcpError("RATE.LIMITED", "service-wide invitation cap reached today")
+        raise UdcpError("RATE.DAILY_INVITES", "service-wide invitation cap reached today")
     with tenant_session(ctx.tenant_id) as s:
         if s.execute(text("select 1 from platform.memberships where email = :e"), {"e": email}).first():
             raise UdcpError("CONFLICT.ALREADY_EXISTS", "already a member")
         if s.execute(text("""select count(*) from platform.invitations where accepted_at is null and revoked_at is null
                 and expires_at > now()""")).scalar_one() >= MAX_PENDING_INVITES:
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_PENDING_INVITES} open invitations")
+            raise UdcpError("RATE.OPEN_INVITES", f"at most {MAX_PENDING_INVITES} open invitations")
         inv_id, expires = s.execute(text("""insert into platform.invitations (tenant_id, email, role, token_hash, invited_by)
             values (:t, :e, :r, :h, :by) returning id, expires_at"""),
             {"t": ctx.tenant_id, "e": email, "r": body.role, "h": _token_hash(token), "by": ctx.principal.sub}).one()

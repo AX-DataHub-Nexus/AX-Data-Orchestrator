@@ -353,7 +353,8 @@ def update(cid: uuid.UUID, body: ConnectionPatch, request: Request, ctx: TenantC
             if changes["config"].get("ssh", {}).pop("public_key", None):  # its private half was just destroyed
                 s.execute(text("update platform.connections set config = cast(:c as jsonb) where id = :id"),
                           {"c": json.dumps(changes["config"]), "id": cid})
-            _move(s, ctx, conn, "NOT_CONFIGURED", "destination.changed", trace)
+            # without a key there is nothing to enter again: it only has to be tested again
+            _move(s, ctx, conn, "CONFIGURED" if conn["auth_type"] == "none" else "NOT_CONFIGURED", "destination.changed", trace)
         record(s, ctx.tenant_id, ctx.principal.sub, "connection.updated", "connection", str(cid),
                {"fields": sorted(changes), "secret_destroyed": rebound}, trace)
         return _out(s.execute(text(LIST + " where c.id = :id"), {"id": cid}).mappings().one())

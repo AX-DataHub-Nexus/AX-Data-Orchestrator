@@ -51,7 +51,7 @@ def create_token(body: TokenIn, request: Request, ctx: TenantCtx = Depends(tenan
                                           {"d": list(set(body.dataset_ids))}).scalar_one() != len(set(body.dataset_ids)):
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         if s.execute(text("select count(*) from platform.api_tokens where revoked_at is null and expires_at > now()")).scalar_one() >= 20:
-            raise UdcpError("RATE.QUOTA_EXCEEDED", "20 live api tokens per workspace")
+            raise UdcpError("RATE.API_TOKENS", "20 live api tokens per workspace")
         row = s.execute(text(f"""insert into platform.api_tokens (tenant_id, name, role, scopes, token_hash, prefix, created_by, expires_at)
             values (:t, :n, :r, :sc, :h, :p, :by, now() + make_interval(days => :d)) returning {COLUMNS}"""),
             {"t": ctx.tenant_id, "n": body.name, "r": body.role, "sc": scopes or None, "h": _token_hash(raw), "p": raw[:10],
