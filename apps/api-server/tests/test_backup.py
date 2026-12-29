@@ -32,3 +32,41 @@ def test_only_neon_default_privileges_are_left_out():
     head, tail = OURS.split("4010;")
     assert backup.restorable(f"{head}{NEON}4010;{tail}") == OURS
     assert backup.restorable(OURS) == OURS
+
+
+def test_a_success_is_recorded_and_a_missing_ops_mark_never_fails_the_run(monkeypatch, capsys):
+    ran, valkey = [], []
+
+    class Valkey:
+        def __init__(self, **_):
+            pass
+
+        def set(self, key, _):
+            valkey.append(key)
+    monkeypatch.setattr(backup.redis, "Redis", Valkey)
+    monkeypatch.setattr(backup, "targets", lambda: [{"name": "offsite"}])
+    monkeypatch.setattr(backup, "dump", lambda db: b"dump")
+    monkeypatch.setattr(backup, "seal", lambda name, data: data)
+    monkeypatch.setattr(backup, "store", lambda *a, **k: True)
+    monkeypatch.setattr(backup, "objects", lambda: 0)
+    monkeypatch.setattr(backup, "sql", lambda db, q: ran.append(q) or b"")
+    assert backup.backup() == 0 and ran[-1] == "select platform.ops_mark('backup')" and valkey == ["udcp:backup:last_ok"]
+
+    def missing(db, q):
+        raise RuntimeError("function platform.ops_mark(unknown) does not exist at db.internal")
+    monkeypatch.setattr(backup, "sql", missing)
+    assert backup.backup() == 0 and len(valkey) == 2
+    out = capsys.readouterr().out
+    assert "WARNING" in out and "db.internal" not in out
+    ran.clear()
+    monkeypatch.setattr(backup, "sql", lambda db, q: ran.append(q) or b"")
+    monkeypatch.setattr(backup, "objects", lambda: 1)  # a partial failure leaves no success mark
+    assert backup.backup() == 1 and not any("ops_mark" in q for q in ran)
+
+
+def test_usage_check_covers_the_database_size(monkeypatch, capsys):
+    from udcp import freetier, platform_admin
+    monkeypatch.setattr(freetier, "usage", lambda: {"egress_bytes": (1, 100)})
+    assert backup.usage_check() == 0 and "neon_storage_bytes" in capsys.readouterr().out
+    monkeypatch.setitem(platform_admin.NEON_CAPS, "neon_storage_bytes", 1000)
+    assert backup.usage_check() == 1 and "FAILED at 80% or more: neon_storage_bytes" in capsys.readouterr().out
