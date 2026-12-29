@@ -143,7 +143,7 @@ def measure_r2() -> None:
     """Record what the backups keep on R2, so the storage cap (datasets + backups) sees it (platform.free_usage)."""
     if GUARD:
         n = sum(bucket_bytes(t) for t in targets() if r2(t))
-        sql(DBS[0], f"select platform.free_set_level('r2_backup_bytes', {int(n)})")
+        sql(DBS[0], f"select platform.free_set_backup_level({int(n)})")
         print(f"backup: free tier: backups on R2 {n:,} bytes")
 
 
@@ -229,7 +229,24 @@ def sql(db: str, query: str) -> bytes:
     return pg(f'psql -X -q -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d {db} -c {shlex.quote(query)}')
 
 
+# RLS tables the current role would dump as empty: it has no BYPASSRLS and no permissive SELECT/ALL policy (database
+# review H1; roles.psql + migration 0035 add backup_read where Neon refuses BYPASSRLS). Empty result = complete dump.
+RLS_GAPS = ("select coalesce(string_agg(n.nspname || '.' || c.relname, ' ' order by 1), '') from pg_class c "
+            "join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'p') and c.relrowsecurity "
+            "and not exists (select from pg_roles where rolname = current_user and (rolsuper or rolbypassrls)) "
+            "and not exists (select from pg_policy p where p.polrelid = c.oid and p.polpermissive "
+            "and p.polcmd in ('r', '*') and (0 = any(p.polroles) or exists (select from unnest(p.polroles) r "
+            "where pg_has_role(current_user, r, 'MEMBER'))))")
+
+
+def rls_guard(db: str, what: str) -> None:
+    """Stop loudly instead of writing a dump (or comparing counts) that silently misses rows hidden by RLS."""
+    if gaps := sql(db, RLS_GAPS).decode().strip():
+        sys.exit(f"{what}: FAILED this role would read RLS tables as empty (no BYPASSRLS, no SELECT policy): {gaps}")
+
+
 def dump(db: str) -> bytes:
+    rls_guard(db, "backup")
     if not DSN:
         return pg(f'pg_dump -Fc -U "$POSTGRES_USER" -d {shlex.quote(db)}')
     # --enable-row-security: without BYPASSRLS (Neon fallback, migration 0035) pg_dump would refuse RLS tables; with
@@ -381,6 +398,7 @@ def restore_check() -> int:
     if not targets():
         return int(no_target("restore-check"))
     t, db = targets()[0], DBS[0]
+    rls_guard(db, "restore-check")  # the live counts below are read as this role too
     latest = keys(t, f"pg/{db}/")[-1:]
     if not latest:
         print("restore-check: FAILED no backup found")

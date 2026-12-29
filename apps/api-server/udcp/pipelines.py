@@ -28,7 +28,7 @@ from . import ratelimit
 from .audit import record, require_role
 from .auth import TenantCtx, tenant
 from .connections import EDITORS
-from .datasets import _approved_before, _approved_now, _latest, column_names, table_file
+from .datasets import _approved_before, _approved_now, _latest, _xlsx_slot, column_names, table_file
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 
@@ -536,8 +536,9 @@ def run(body: RunIn, ctx: TenantCtx = Depends(tenant)):
 @router.get("/pipelines/{pid}/export.{fmt}")
 def export(pid: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
     p = _get(ctx, pid)
-    out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
-    result = result_of(out, pipeline_id=str(pid))
+    with _xlsx_slot():  # run_graph holds every row in memory: same one-at-a-time slot as dataset exports (ADR-0016 §4)
+        out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
+        result = result_of(out, pipeline_id=str(pid))
     cols, rows = result["columns"], result["rows"]
     with tenant_session(ctx.tenant_id) as s:
         record(s, ctx.tenant_id, ctx.principal.sub, "pipeline.exported", "pipeline", str(pid), {"rows": len(rows), "format": fmt},

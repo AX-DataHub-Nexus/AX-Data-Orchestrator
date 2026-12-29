@@ -19,7 +19,10 @@ Render, Neon, Cloudflare, GitHub, Google Cloud(OAuth 클라이언트만), Brevo,
 psql "postgresql://neondb_owner@<직접 호스트>/udcp?sslmode=require" -v ON_ERROR_STOP=1 -f infrastructure/postgres/init/roles.psql
 ```
    - "this role cannot grant BYPASSRLS"가 나오면 udcp_system·udcp_backup은 NOBYPASSRLS이고, 다음 단계의 마이그레이션 0035가 대신 `using (true)` 정책을 넣는다.
-   - "could not grant pg_read_all_data" 경고가 나오면 그 권한을 줄 수 있는 롤로 `GRANT pg_read_all_data TO udcp_backup`을 한 번 실행한다(확인 필요).
+   - "cannot grant pg_read_all_data" 오류로 멈추면 그 권한을 줄 수 있는 롤로 `GRANT pg_read_all_data TO udcp_backup`을 한 번 실행하고 파일을 다시 돌린다(확인 필요). 백업이 스키마를 통째로 빠뜨리지 않게 일부러 멈춘다.
+   - `udcp_backup`은 항상 만들어지고(NOLOGIN), `PG_BACKUP_PASSWORD`가 있을 때만 로그인할 수 있다. 이 파일을 다시 돌릴 때도 그 값을 넘긴다(빠뜨리면 NOLOGIN으로 돌아가 백업이 실패한다).
+   - 파일 끝의 검사가 udcp_app·udcp_reader·udcp_migrator가 udcp_system·udcp_backup에 속하거나 superuser·BYPASSRLS이면 오류로 멈춘다.
+   - 같은 서버의 다른 DB(`neondb` 등)에는 `REVOKE CONNECT ON DATABASE <db> FROM PUBLIC`을 따로 한다(roles.psql은 `udcp`만 다룬다).
 4. 마이그레이션(직접 엔드포인트, `udcp_migrator`): `cd apps/api-server && APP_ENV=production DATABASE_URL_MIGRATOR='postgresql+psycopg://udcp_migrator:<비밀번호>@<직접 호스트>/udcp?sslmode=require' uv run alembic upgrade head`(`make migrate`는 로컬 `.env`를 읽으므로 쓰지 않는다). 빈 DB의 0025 문제(ADR-0016 §5)는 먼저 확인한다.
 5. 풀러 연결 문자열 두 개를 만든다(`-pooler` 호스트, `postgresql+psycopg://`, `?sslmode=require&channel_binding=require`): `DATABASE_URL_APP`(udcp_app), `DATABASE_URL_SYSTEM`(udcp_system). 이 둘만 Render에 넣는다. 직접 엔드포인트는 Render에 두지 않는다.
 
@@ -63,7 +66,8 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
   BACKUP_S3_ENDPOINT=... BACKUP_S3_BUCKET=cdp-product-002 BACKUP_S3_ACCESS_KEY=... BACKUP_S3_SECRET_KEY=... \
   PYTHONPATH=. uv run python ../../scripts/backup.py restore-check
 ```
-   - 최신 덤프를 내려받아 비밀키로 열고(UDCPBK2), 로컬 scratch DB에 복원해 Neon 원본과 표·행 수를 비교한 뒤 지운다. 개시 전에는 새 Neon 프로젝트로 복원 리허설을 한 번 한다(`pg_restore`).
+   - 최신 덤프를 내려받아 비밀키로 열고(UDCPBK2), 로컬 scratch DB에 복원해 Neon 원본과 표·행 수를 비교한 뒤 지운다. 개시 전에는 새 Neon 프로젝트로 복원 리허설을 한 번 한다: **roles.psql을 먼저** 적용하고(롤이 없으면 GRANT·정책 복원이 실패한다) `pg_restore`한다.
+   - `backup`과 `restore-check`는 이 롤이 RLS 표를 빈 표로 읽게 되면(BYPASSRLS도 SELECT 정책도 없음) 덤프하지 않고 FAILED로 멈춘다.
    - 예전 UDCPBK1 사본은 `BACKUP_KEY`로 열린다.
    - 6시간 안의 실수는 Neon 시점 복구(PITR)로 되돌린다.
 

@@ -1,6 +1,5 @@
 import createGlobe, { type Arc } from 'cobe'
 import { useEffect, useRef, type CSSProperties } from 'react'
-import { MOTION_EVENT } from './site/Shell'
 
 // Illustration: sources around the world feeding one data platform, drawn as a flat dotted world map (cobe, flatten: 1).
 // Pins carry no figures; a connector that is not live yet would say 곧 열려요.
@@ -27,8 +26,7 @@ export function WorldMap() {
   useEffect(() => {
     const el = canvas.current!
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
-    // the site's "애니메이션 멈춤" toggle stops it too, with the arcs drawn in full and the hub at rest
-    let still = reduce || document.documentElement.dataset.motion === 'off'
+    const still = reduce  // reduced motion: arcs drawn in full, hub at rest
     const small = !matchMedia('(min-width: 768px)').matches  // phones: fewer dots, lower resolution, 30fps
     let last = 0
     let w = el.offsetWidth
@@ -74,12 +72,6 @@ export function WorldMap() {
       frame = visible && !still ? requestAnimationFrame(tick) : 0
     }
     frame = requestAnimationFrame(tick)
-    const onMotion = () => {
-      still = reduce || document.documentElement.dataset.motion === 'off'
-      if (still) { cancelAnimationFrame(frame); frame = 0; map.update({ arcs: arcs(0), markers: markers(0) }) }
-      else if (!frame && visible) frame = requestAnimationFrame(tick)
-    }
-    window.addEventListener(MOTION_EVENT, onMotion)
 
     const io = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting
@@ -89,7 +81,7 @@ export function WorldMap() {
     const ro = new ResizeObserver(() => { w = el.offsetWidth; if (still) map.update({ width: w, height: w / 2 }) })
     ro.observe(el)
 
-    return () => { cancelAnimationFrame(frame); window.removeEventListener(MOTION_EVENT, onMotion); io.disconnect(); ro.disconnect(); map.destroy() }
+    return () => { cancelAnimationFrame(frame); io.disconnect(); ro.disconnect(); map.destroy() }
   }, [])
 
   return (

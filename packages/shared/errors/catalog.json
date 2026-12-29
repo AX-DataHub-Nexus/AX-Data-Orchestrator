@@ -557,6 +557,18 @@
   "recovery_action": "FIX_INPUT",
   "ko": "설정값이 올바르지 않습니다."
  },
+ "VAL.FILE_TOO_LARGE": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "파일이 너무 커요. 압축을 풀었을 때의 크기가 업로드 한도 이하인 파일만 올릴 수 있어요."
+ },
+ "VAL.UNSUPPORTED_FILE": {
+  "status": 415,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "CSV, XLSX, JSON, JSONL 파일이나 이 파일들을 담은 ZIP만 올릴 수 있어요."
+ },
  "VAL.EXPORT_TOO_LARGE": {
   "status": 413,
   "retryable": false,

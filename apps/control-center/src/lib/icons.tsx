@@ -1,6 +1,3 @@
-// BrandMark lives in ./brandmark so the brand data (lib/brands) stays out of the first-load chunk.
-// Re-exported for the agent pages that still import it from here.
-export { BrandMark } from './brandmark'
 
 // Inline SVG icons (stroke 1.75, 24 grid). Decorative by default: pair with visible text or pass a label.
 const P: Record<string, string> = {

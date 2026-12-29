@@ -52,7 +52,7 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <Landing signedIn={!!user} onStart={() => navigate(user === null ? '/signup' : '/app')} onLogin={() => navigate('/login')} />
-        {error ? <div className="fixed bottom-6 left-1/2 w-[min(420px,calc(100vw-32px))] -translate-x-1/2"><ErrorBox error={error} /></div> : null}
+        {error && (path === '/login' || path === '/signup') ? <div className="fixed bottom-6 left-1/2 w-[min(420px,calc(100vw-32px))] -translate-x-1/2"><ErrorBox error={error} /></div> : null}
       </Suspense>
     )
   }

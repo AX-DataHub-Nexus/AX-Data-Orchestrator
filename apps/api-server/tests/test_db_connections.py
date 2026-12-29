@@ -19,10 +19,10 @@ NO_CONNECT_DB = "zz_test_no_connect"
 def no_connect_db():
     """A database udcp_reader has no CONNECT on (PUBLIC revoked), created as the local admin and dropped after."""
     import psycopg
-    user, pw = os.environ.get("PG_ADMIN_USER"), os.environ.get("PG_ADMIN_PASSWORD")
-    if not user or not pw:
+    admin_user, admin_pw = os.environ.get("PG_ADMIN_USER"), os.environ.get("PG_ADMIN_PASSWORD")
+    if not admin_user or not admin_pw:
         pytest.skip("SKIPPED: PG_ADMIN_USER/PG_ADMIN_PASSWORD not set (make env)")
-    with psycopg.connect(host="127.0.0.1", port=PORT, user=user, password=pw,
+    with psycopg.connect(host="127.0.0.1", port=PORT, user=admin_user, password=admin_pw,
                          dbname=os.environ.get("PG_DATABASE", "udcp"), autocommit=True) as c:
         c.execute(f"drop database if exists {NO_CONNECT_DB}")
         c.execute(f"create database {NO_CONNECT_DB}")

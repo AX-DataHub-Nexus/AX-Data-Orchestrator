@@ -12,7 +12,7 @@ export class ApiError extends Error {
 
 export type Membership = { tenant_id: string; slug: string; name: string; role: Role; state?: 'ACTIVE' | 'DELETION_SCHEDULED' | 'SUSPENDED'; delete_after?: string | null }
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer'
-export type Me = { sub: string; email: string | null; memberships: Membership[] }
+export type Me = { sub: string; email: string | null; memberships: Membership[]; consent_required?: boolean; legal_version?: string }
 export type Member = { user_sub: string; email: string | null; role: Role; created_at: string }
 export type Invitation = { id: string; email: string; role: Role; created_at: string; expires_at: string }
 export type AuditEvent = {
@@ -42,7 +42,7 @@ export async function api<T>(path: string, init: RequestInit & { tenant?: string
   // Automatic refreshes say so: the API then does not count them as activity for the 30-minute idle sign-out.
   if (init.poll) headers.set('X-Poll', '1')
   if (init.tenant) headers.set('X-Tenant-Id', init.tenant)
-  if (init.body) headers.set('Content-Type', 'application/json')
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')  // file parts send octet-stream
   const r = await fetch(`/api/v1${path}`, { ...init, headers })
   if (r.status === 204) return undefined as T
   const NOT_JSON = Symbol()
@@ -51,7 +51,12 @@ export async function api<T>(path: string, init: RequestInit & { tenant?: string
   return body as T
 }
 
-function fail(r: Response, body: { error_code?: string } | null): never {
+let traceSeen = ''
+// The trace id of the last failed call, for the console help dialog (M6). Not a secret: it is shown on every error box.
+export const lastTrace = () => traceSeen
+
+function fail(r: Response, body: { error_code?: string; trace_id?: string } | null): never {
+  traceSeen = body?.trace_id || r.headers.get('x-trace-id') || traceSeen
   if (body?.error_code === 'AUTH.UNAUTHENTICATED') window.dispatchEvent(new Event(SIGNED_OUT))
   throw new ApiError(body?.error_code ? body as never : {
     error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.',
@@ -124,8 +129,8 @@ export type AiModels = {
 }
 export type AiKey = { provider: string; name: string; set: boolean; hint: string | null; updated_at: string | null }
 
-export async function download(path: string, tenant: string, filename: string) {
-  const r = await fetch(`/api/v1${path}`, { headers: { 'X-Tenant-Id': tenant } })
+export async function download(path: string, tenant: string | null, filename: string) {
+  const r = await fetch(`/api/v1${path}`, { headers: tenant ? { 'X-Tenant-Id': tenant } : {} })
   if (!r.ok) {
     fail(r, await r.json().catch(() => null)) // same handling as api(): a lost session signs the console out
   }

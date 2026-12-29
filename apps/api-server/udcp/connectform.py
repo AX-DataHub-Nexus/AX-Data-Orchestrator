@@ -184,7 +184,8 @@ def prefill(spec: dict, values) -> tuple[dict, list[str]]:
             dropped.append(n)
         else:
             got[n] = v
-    return spec | {"fields": [f | ({"value": got[f["name"]]} if f["name"] in got else {}) for f in spec["fields"]]}, dropped
+    # filled: the console merges a later proposal for the same source field by field (only what the model filled)
+    return spec | {"fields": [f | ({"value": got[f["name"]], "filled": True} if f["name"] in got else {}) for f in spec["fields"]]}, dropped
 
 
 def blank(spec: dict) -> dict:

@@ -79,3 +79,7 @@ types:          ## OpenAPI -> packages/types/api.ts (no server needed)
 ui:             ## Control Center dev server (proxies /api to make api)
 	cd apps/control-center && npm run dev
 
+
+.PHONY: prodsim
+prodsim:        ## emulate Render free + Neon + Pages locally and measure (MODE=smoke|full|suite; scripts/prodsim/README.md)
+	scripts/prodsim/run.sh $(or $(MODE),smoke)

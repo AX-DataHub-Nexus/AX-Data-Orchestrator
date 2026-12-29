@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 // One source's connect form (server: udcp/connectform.py). Non-secret fields only: keys go through the key inputs.
-export type FormField = { name: string; label: string; at: 'path' | 'query' | 'meta'; required: boolean; pattern: string | null; options: [string, string][] | null; help: string; value: string; raw: boolean }
+export type FormField = { name: string; label: string; at: 'path' | 'query' | 'meta'; required: boolean; pattern: string | null; options: [string, string][] | null; help: string; value: string; raw: boolean; filled?: boolean }
 export type Form = { source: string; access: 'api' | 'crawl' | 'guide'; path: string; fields: FormField[]; page_param: string; note: string; guide: string[]; links: { label: string; url: string }[] }
 export type Values = Record<string, string>
 
@@ -53,6 +53,37 @@ export const fill = (t: string, form: Form, vals: Values) => {
   return missing ? null : out
 }
 
-export function useValues(form: Form) {
-  return useState<Values>(() => Object.fromEntries(form.fields.map((f) => [f.name, f.value ?? ''])))
+// The form's values, kept in step with newer proposals for the same source (live filling from the chat): a newer
+// value replaces a field unless the person typed something else there (a cleared field takes it again).
+export function useLiveValues(form: Form | null) {
+  const incoming: Values = Object.fromEntries((form?.fields ?? []).map((f) => [f.name, f.value ?? '']))
+  const sig = JSON.stringify(incoming)
+  const [st, setSt] = useState({ sig, seed: incoming, vals: incoming })
+  if (st.sig !== sig) {  // adjusting state while rendering (React's documented pattern): no effect, no extra commit
+    const vals = Object.fromEntries(Object.entries(incoming).map(([k, v]) => [k, st.vals[k] && st.vals[k] !== st.seed[k] ? st.vals[k] : v]))
+    setSt({ sig, seed: incoming, vals })
+  }
+  return [st.vals, (v: Values) => setSt((s) => ({ ...s, vals: v }))] as const
+}
+
+type CardInput = { preset: string; source_name: string; form?: Form | null; draft?: { config: { endpoint?: string } } | null }
+
+// One connection card per source in a conversation: the first proposal keeps its place (and its React state); later
+// proposals for the same source update it in place. A field takes a later value only where the model filled it.
+// Returns proposal id -> the merged input to render there, or null where an earlier card already shows that source.
+export function mergeCards<T extends CardInput>(proposals: { id: string; type: string; input: unknown }[]): Map<string, T | null> {
+  const out = new Map<string, T | null>()
+  const first = new Map<string, string>()
+  for (const p of proposals) {
+    if (p.type !== 'connection') continue
+    const i = p.input as T
+    const k = `${i.preset}|${i.source_name}|${i.draft?.config.endpoint ?? ''}`
+    const at = first.get(k)
+    if (at === undefined) { first.set(k, p.id); out.set(p.id, i); continue }
+    const prev = out.get(at) as T
+    const form = prev.form && i.form ? { ...i.form, fields: i.form.fields.map((f) => f.filled ? f : prev.form!.fields.find((x) => x.name === f.name) ?? f) } : i.form ?? prev.form
+    out.set(at, { ...i, form })
+    out.set(p.id, null)
+  }
+  return out
 }

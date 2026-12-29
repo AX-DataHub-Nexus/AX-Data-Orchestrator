@@ -18,6 +18,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [open, setOpen] = useState<string | null>(null)
   const [rotating, setRotating] = useState<Connection | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
+  const [delBusy, setDelBusy] = useState(false)
+  const [delErr, setDelErr] = useState<unknown>(null)
   const [testing, setTesting] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, TestResult>>({})
   const canEdit = role !== 'viewer'
@@ -47,7 +49,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
 
   return (
     <>
-      <PageTitle title="데이터 연결" sub={<>연결에 쓴 키는 암호화해서 보관하고, 다시 보여 주지 않아요. <a href="/docs" target="_blank" rel="noreferrer" className="font-semibold text-primary-text hover:underline">연결 방법 보기</a></>}
+      <PageTitle title="데이터 연결" sub={<>연결에 쓴 키는 암호화해서 보관하고, 다시 보여 주지 않아요. <a href="/docs" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">연결 방법 보기</a></>}
         action={canEdit && <button className={btn('primary', 'md')} onClick={() => setAdding(true)}><Icon name="plus" className="size-5" />데이터 연결</button>} />
       <ErrorBox error={error} onRetry={list ? undefined : () => { setError(null); void load() }} />
 
@@ -80,14 +82,19 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                     <Chip tone={tone}>{label}</Chip>
                     <Icon name="chevron" className={`size-5 text-grey-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
                   </button>
+                  {!expanded && tone === 'err' && (
+                    <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-3.5 md:pl-[76px]">
+                      <span className="text-[14px] text-err">{RESULT_TEXT[c.state]}</span>
+                      {canEdit && <button className={btn('grey', 'sm')} disabled={testing === c.id} onClick={() => void check(c)}>
+                        {testing === c.id ? '확인하는 중…' : '다시 확인'}</button>}
+                    </div>
+                  )}
                   {expanded && (
                     <div className="px-5 pb-5 md:pl-[76px]">
-                      {r && (
-                        <p role="status" className={`mb-4 text-[15px] font-medium ${r.result === 'CONNECTED' ? 'text-ok' : 'text-err'}`}>
-                          {r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : RESULT_TEXT[r.result]}
-                          {r.result === 'CONNECTED' && ` · ${r.latency_ms}ms`}
-                        </p>
-                      )}
+                      <p role="status" className={`text-[15px] font-medium ${r ? 'mb-4' : ''} ${r?.result === 'CONNECTED' ? 'text-ok' : 'text-err'}`}>
+                        {r && (r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : RESULT_TEXT[r.result])}
+                        {r?.result === 'CONNECTED' && ` · ${r.latency_ms}ms`}
+                      </p>
                       <SshPanel c={c} r={r ?? c.last_test} canEdit={canEdit} tenant={tenant} onPinned={() => void check(c)} onError={setError} />
                       {c.preset === 'webhook' && <HookPanel id={c.id} waiting={(r ?? c.last_test)?.error_code === 'NET.NO_EVENTS'} />}
                       {canEdit ? (
@@ -113,15 +120,20 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
         />
       <RotateDialog conn={rotating} tenant={tenant} onClose={() => setRotating(null)}
         onDone={() => { const id = rotating?.id; setRotating(null); setResults((m) => { const { [id ?? '']: _, ...rest } = m; return rest }); void load() }} />
-      <Dialog open={!!deleting} onClose={() => setDeleting(null)} title={`${deleting?.name ?? ''} 연결을 삭제할까요?`}>
+      <Dialog open={!!deleting} onClose={() => { if (!delBusy) { setDeleting(null); setDelErr(null) } }} title={`${deleting?.name ?? ''} 연결을 삭제할까요?`}>
         <p className="text-[16px] leading-relaxed text-body">저장된 키를 바로 파기해요. 되돌릴 수 없어요.</p>
+        <div className="mt-4"><ErrorBox error={delErr} /></div>
         <div className={dialogFooter}>
-          <button className={btn('grey', 'lg')} onClick={() => setDeleting(null)}>취소</button>
-          <button className={btn('primary', 'lg')} onClick={async () => {
-            try { await api(`/connections/${deleting!.id}`, { tenant, method: 'DELETE' }) } catch (e) { setError(e) }
-            setDeleting(null)
-            void load()
-          }}>삭제하기</button>
+          <button className={btn('grey', 'lg')} disabled={delBusy} onClick={() => { setDeleting(null); setDelErr(null) }}>취소</button>
+          <button className={btn('danger', 'lg')} disabled={delBusy} onClick={async () => {
+            setDelBusy(true)
+            setDelErr(null)
+            try {
+              await api(`/connections/${deleting!.id}`, { tenant, method: 'DELETE' })
+              setDeleting(null)
+              void load()
+            } catch (e) { setDelErr(e) } finally { setDelBusy(false) }
+          }}>{delBusy ? '삭제하는 중…' : '삭제하기'}</button>
         </div>
       </Dialog>
     </>

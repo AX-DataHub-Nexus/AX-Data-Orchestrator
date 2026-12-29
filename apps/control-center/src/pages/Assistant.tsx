@@ -1,6 +1,7 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, stream, type Conversation, type ConversationDetail, type AiModels, type ChatReply, type ChatTurn, type Proposal, type Role, type Workspace } from '../lib/api'
-import { BrandMark, Icon } from '../lib/icons'
+import { Icon } from '../lib/icons'
+import { BrandMark } from '../lib/brandmark'
 import { AI_BRAND, hint } from '../lib/labels'
 import { Dialog } from '../lib/dialog'
 import { RichText, stripEmoji } from '../lib/rich'
@@ -12,6 +13,8 @@ import { PipelineCard } from '../components/assistant/PipelineCard'
 import { ChoicesCard } from '../components/assistant/ChoicesCard'
 import { SourcesCard } from '../components/assistant/SourcesCard'
 import { type ConnectInput, ConnectionCard } from '../components/assistant/ConnectionCard'
+import { mergeCards } from '../components/assistant/form'
+import { UploadCard } from '../components/assistant/UploadCard'
 import { page } from '../lib/lazy'
 
 const AiKeys = page(() => import('../components/assistant/AiKeys').then((m) => m.AiKeys))  // managers only, on demand
@@ -31,6 +34,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   const [error, setError] = useState<unknown>(null)
   const [models, setModels] = useState<AiModels | null>(null)
   const [keysOpen, setKeysOpen] = useState(false)
+  const [attach, setAttach] = useState(false)  // the composer's file upload panel
   const [cid, setCid] = useState<string | null>(null)  // saved on the server: follow-ups send only this, not the history
   // the open conversation survives a reload or a trip to another page (this tab only); the server keeps the messages
   const chatKey = `nexus.chat.${tenant}`
@@ -42,6 +46,8 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   const live = useRef<AbortController | null>(null)  // the answer being streamed; leaving or starting over closes it
   useEffect(() => () => live.current?.abort(), [])
   const manager = role === 'owner' || role === 'admin'
+  // one connection card per source: a later proposal for it fills the earlier card in place
+  const cards = useMemo(() => mergeCards<ConnectInput>(msgs.flatMap((m) => m.proposals ?? [])), [msgs])
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { api<Workspace>('/tenants/current', { tenant }).then(setWs, setError) }, [tenant])
   // analysis failed: still offer the questions that need no connection data
@@ -200,7 +206,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
                       : <span role="status" aria-label="답을 만드는 중" className="flex gap-1 py-1.5">{[0, 1, 2].map((d) => <i key={d} className="size-1.5 animate-bounce rounded-full bg-grey-300" style={{ animationDelay: `${d * 120}ms` }} />)}</span>)}
                   </article>
                   {m.proposals?.map((p) => p.type === 'sql' ? <SqlCard key={p.id} p={p} tenant={tenant} manager={role === 'owner' || role === 'admin'} />
-                    : p.type === 'connection' ? <ConnectionCard key={p.id} i={p.input as ConnectInput} id={p.id} tenant={tenant} edit={role !== 'viewer'} onAsk={(t) => void sendRef.current(t)} />
+                    : p.type === 'connection' ? (cards.get(p.id) ? <ConnectionCard key={p.id} i={cards.get(p.id)!} id={p.id} tenant={tenant} edit={role !== 'viewer'} onAsk={(t) => void sendRef.current(t)} /> : null)
                     : p.type === 'sources' ? <SourcesCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} onPick={(t) => void sendRef.current(t)} />
                     : p.type === 'pipeline' ? <PipelineCard key={p.id} p={p} tenant={tenant} edit={role !== 'viewer'} />
                     : p.type === 'choices' ? <ChoicesCard key={p.id} p={p} busy={busy} onAsk={(t) => void sendRef.current(t)} />
@@ -220,7 +226,17 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
             {manager && <button type="button" className={btn('primary', 'sm')} onClick={() => setKeysOpen(true)}><Icon name="key" />AI 키 넣기</button>}
           </div>
         )}
-        <form className="flex items-end gap-2 rounded-2xl border border-field bg-white p-2 pl-4 transition-colors focus-within:border-primary" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
+        {attach && (
+          <section aria-label="파일 올리기" className="mb-2 grid gap-2 rounded-2xl border border-grey-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[14px] font-semibold text-ink">파일로 데이터 만들기</p>
+              <button type="button" aria-label="파일 올리기 닫기" className={btn('grey', 'sm')} onClick={() => setAttach(false)}><Icon name="x" /></button>
+            </div>
+            <UploadCard tenant={tenant} edit={role !== 'viewer'} name="업로드" onAsk={(t) => void sendRef.current(t)} />
+          </section>
+        )}
+        <form className="flex items-end gap-2 rounded-2xl border border-field bg-white p-2 pl-2 transition-colors focus-within:border-primary" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
+          <button type="button" aria-label="파일 올리기" aria-expanded={attach} className="grid size-11 shrink-0 place-items-center rounded-xl text-sub transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => setAttach((a) => !a)}><Icon name="plus" className="size-5" /></button>
           <label htmlFor="ask" className="sr-only">메시지</label>
           <textarea id="ask" rows={1} maxLength={8000} value={text} disabled={!ready} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text) } }}

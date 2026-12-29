@@ -44,24 +44,6 @@ export function SiteShell({ title, children, ...nav }: SiteProps & { title?: str
 
 type NavProps = SiteProps & { cta: string }
 
-// "애니메이션 멈춤": stops the marquee, hub ping, flow dots and the map pulses (WorldMap listens for MOTION_EVENT).
-export const MOTION_KEY = 'udcp.motion', MOTION_EVENT = 'udcp:motion'
-function MotionToggle() {
-  const [off, setOff] = useState(() => localStorage.getItem(MOTION_KEY) === 'off')
-  useEffect(() => {
-    if (off) document.documentElement.dataset.motion = 'off'
-    else delete document.documentElement.dataset.motion
-    window.dispatchEvent(new Event(MOTION_EVENT))
-  }, [off])
-  const flip = () => { localStorage.setItem(MOTION_KEY, off ? 'on' : 'off'); setOff(!off) }  // a UI preference, not a secret
-  return (
-    <button type="button" aria-pressed={off} onClick={flip} title={off ? '애니메이션 다시 켜기' : '애니메이션 멈춤'}
-      className="grid size-10 place-items-center rounded-[10px] text-body hover:bg-grey-100 hover:text-ink">
-      <span className="sr-only">애니메이션 멈춤</span>
-      <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true" fill="currentColor">{off ? <path d="M8 5.5v13l11-6.5z" /> : <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />}</svg>
-    </button>
-  )
-}
 const navLink = 'rounded-[10px] px-3.5 py-2 text-[15px] font-medium text-body transition-colors hover:bg-grey-100 hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink'
 
 function Header({ signedIn, cta, onStart, onLogin }: NavProps) {
@@ -83,7 +65,6 @@ function Header({ signedIn, cta, onStart, onLogin }: NavProps) {
           {LINKS.map(([to, t]) => <Link key={to} to={to} className={navLink}>{t}</Link>)}
         </div>
         <div className="flex items-center gap-2">
-          <MotionToggle />
           {!signedIn && <button className={`${btn('grey', 'sm')} max-md:hidden`} onClick={onLogin}>로그인</button>}
           <button className={`${btn('primary', 'sm')} max-[380px]:hidden`} onClick={onStart}>{cta}</button>
           <button ref={toggle} className="grid size-10 place-items-center rounded-[10px] text-ink hover:bg-grey-100 md:hidden" aria-expanded={mobile}

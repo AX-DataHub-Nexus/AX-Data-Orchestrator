@@ -5,7 +5,7 @@ const LOOK = {
   segment: {
     list: 'no-scrollbar inline-flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-2xl bg-grey-100 p-1',
     tab: 'shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-[background-color,color,box-shadow] duration-200',
-    on: 'bg-white text-ink shadow-sm', off: 'text-sub hover:text-ink',
+    on: 'bg-white text-ink ring-1 ring-grey-200', off: 'text-sub hover:text-ink',
   },
   pill: {
     list: 'no-scrollbar -mx-6 mb-8 flex gap-2 overflow-x-auto px-6 md:mx-0 md:flex-wrap md:overflow-visible md:px-0',

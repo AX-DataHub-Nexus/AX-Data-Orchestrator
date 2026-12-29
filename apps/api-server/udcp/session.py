@@ -451,6 +451,8 @@ dev_router = APIRouter(prefix="/api/v1/auth")
 def dev_login(request: Request):
     if APP_ENV != "development":
         raise UdcpError("VAL.NOT_FOUND", "dev login is off")
+    if os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"):
+        raise UdcpError("VAL.NOT_FOUND", "Google is configured: the console uses the real sign-in")  # 404 -> /auth/login
     if not _csrf_ok(request):
         raise UdcpError("PERM.DENIED", "missing CSRF header")
     # a development build put on a public host must not hand out the dev account

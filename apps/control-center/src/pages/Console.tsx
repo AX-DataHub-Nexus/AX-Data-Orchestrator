@@ -3,7 +3,9 @@ import { api, type Me, type Membership } from '../lib/api'
 import { logout } from '../lib/auth'
 import { Icon, Wordmark, type IconName } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
-import { CONTACT_HREF, STATUS_HREF } from '../lib/operator'
+import { CONTACT_HREF } from '../lib/operator'
+import { Help, NoticeBanner } from '../components/Help'
+import { Consent } from './Consent'
 import { btn, Empty, ErrorBox, ROLE_KO, Skeleton, skip } from '../lib/ui'
 import { page } from '../lib/lazy'
 import { Select } from '../lib/select'
@@ -212,10 +214,8 @@ export function Console({ path }: { path: string }) {
           <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
             <Icon name="logout" className="size-[18px] text-sub" />로그아웃
           </button>
-          <p className="flex gap-3 px-3 pt-2 text-[12px] text-sub">
-            <a href={CONTACT_HREF} className="hover:text-ink">문의</a>
-            <a href={STATUS_HREF} target="_blank" rel="noopener" className="hover:text-ink">서비스 상태</a>
-          </p>
+          <Help onTour={membership ? () => setGuide(true) : undefined} label={<><Icon name="search" className="size-[18px] text-sub" />도움말 · 문의</>}
+            className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" />
         </div>
       </aside>
 
@@ -228,7 +228,10 @@ export function Console({ path }: { path: string }) {
                 onChange={switchTo}
                 options={wsOptions(me.memberships)} />
             )}
-            <button className="-mr-2 h-11 shrink-0 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" onClick={() => void logout()}>로그아웃</button>
+            <span className="-mr-2 flex shrink-0">
+              <Help label="도움말" onTour={membership ? () => setGuide(true) : undefined} className="h-11 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" />
+              <button className="h-11 rounded-lg px-2 text-[14px] font-semibold text-body active:bg-grey-100" onClick={() => void logout()}>로그아웃</button>
+            </span>
           </div>
           <nav aria-label="콘솔 메뉴 (모바일)" className="no-scrollbar flex gap-1 overflow-x-auto px-3">
             {[...menu.flatMap((g) => g.items), ...ACCOUNT].map((n) => <NavLink key={n.label} item={n} path={here} compact />)}
@@ -236,8 +239,10 @@ export function Console({ path }: { path: string }) {
         </header>
         <main id="main" tabIndex={-1} className={`mx-auto grid outline-none ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'} grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-5 md:px-8 md:py-10`}>
           {me && <ErrorBox error={error} />}
+          {me && !me.consent_required && <NoticeBanner />}
           {inviting ? <AcceptInvite onJoined={joined} onCancel={stopInviting} />
             : !me ? (error ? <ErrorBox error={error} onRetry={() => void refresh()} /> : loading)
+            : me.consent_required ? <Consent version={me.legal_version ?? ''} onDone={() => void refresh()} />
             : me.memberships.length === 0 ? <CreateWorkspace onCreated={(id) => void refresh(id)} />
             : slug === null ? <div role="status" aria-label="워크스페이스를 여는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
             : !membership ? <NoWorkspace ms={me.memberships} onPick={switchTo} />
@@ -252,7 +257,7 @@ export function Console({ path }: { path: string }) {
               : here === '/app/members' ? <Members tenant={membership.tenant_id} role={membership.role} me={me.sub} slug={membership.slug} onChanged={() => void refresh()} />
               : here === '/app/audit' && manager ? <Audit tenant={membership.tenant_id} />
               : here === '/app/billing' ? <Billing tenant={membership.tenant_id} role={membership.role} />
-              : here === '/app/security' ? <Security />
+              : here === '/app/security' ? <Security tenant={membership.tenant_id} wsName={membership.name} />
               : <Overview tenant={membership.tenant_id} name={membership.name} manager={manager} canEdit={membership.role !== 'viewer'} onTour={() => setGuide(true)} />
             )}</PageGuard>}
               {kept.map((p) => (

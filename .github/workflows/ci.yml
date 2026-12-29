@@ -50,3 +50,69 @@ jobs:
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f infrastructure/docker/compose.yaml --env-file .env logs --no-color --tail=200
+
+  # Database review 2026-12-29 M4: the role model and every migration on a fresh Postgres run by a NON-superuser with
+  # CREATEROLE/CREATEDB, as on Neon (neondb_owner). It cannot grant BYPASSRLS, so the 0035 fallback policies must make
+  # the backup role see every RLS table (the query backup.py refuses to dump without). pg_read_all_data WITH ADMIN for
+  # the runner stands in for Neon's neon_superuser grant (whether Neon allows it is unverified: roles.psql then stops).
+  roles-non-superuser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_PASSWORD: ci-superuser-only
+          POSTGRES_DB: udcp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d udcp" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGDATABASE: udcp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Throwaway passwords (never uploaded)
+        run: |
+          for k in PG_APP_PASSWORD PG_READER_PASSWORD PG_MIGRATOR_PASSWORD PG_SYSTEM_PASSWORD PG_BACKUP_PASSWORD OWNER_PW; do
+            v=$(openssl rand -hex 24); echo "::add-mask::$v"; echo "$k=$v" >> "$GITHUB_ENV"
+          done
+      - name: Non-superuser runner (superuser only sets it up, like a managed Postgres)
+        env:
+          PGUSER: postgres
+          PGPASSWORD: ci-superuser-only
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -v pw="$OWNER_PW" <<'SQL'
+          create role ci_owner login createrole createdb password :'pw';
+          alter database udcp owner to ci_owner;
+          create extension pg_stat_statements;
+          grant pg_read_all_data to ci_owner with admin option;
+          SQL
+      - name: roles.psql twice as the non-superuser (idempotent)
+        env:
+          PGUSER: ci_owner
+        run: |
+          PGPASSWORD="$OWNER_PW" psql -X -q -v ON_ERROR_STOP=1 -f infrastructure/postgres/init/roles.psql
+          PGPASSWORD="$OWNER_PW" psql -X -q -v ON_ERROR_STOP=1 -f infrastructure/postgres/init/roles.psql
+      - name: Migrations to head, twice (the env.py fallback hook reruns)
+        working-directory: apps/api-server
+        env:
+          APP_ENV: development
+          DATABASE_URL: postgresql+psycopg://unused:unused@127.0.0.1:1/unused
+        run: |
+          export DATABASE_URL_MIGRATOR="postgresql+psycopg://udcp_migrator:${PG_MIGRATOR_PASSWORD}@127.0.0.1:5432/udcp"
+          uv run alembic upgrade head
+          uv run alembic upgrade head
+      - name: Backup and system roles see every RLS table (backup.py RLS_GAPS is empty)
+        working-directory: apps/api-server
+        run: |
+          q=$(PYTHONPATH=.:../../scripts uv run python -c "import backup; print(backup.RLS_GAPS)")
+          for pair in udcp_backup:PG_BACKUP_PASSWORD udcp_system:PG_SYSTEM_PASSWORD; do
+            role=${pair%%:*}; var=${pair#*:}
+            gaps=$(PGPASSWORD="${!var}" psql -X -At -U "$role" -c "$q")
+            echo "$role: '${gaps}'"; test -z "$gaps"
+          done
+          # the runner's pg_dump may be older than the server: use the server image's own
+          docker exec -e PGPASSWORD="$PG_BACKUP_PASSWORD" "${{ job.services.postgres.id }}" \
+            pg_dump -Fc --enable-row-security -h 127.0.0.1 -U udcp_backup -d udcp >/dev/null

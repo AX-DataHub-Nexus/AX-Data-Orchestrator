@@ -33,7 +33,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import egress, freetier, profile, ratelimit, sample, storage, vault, xlsx
+from . import egress, filerows, freetier, profile, ratelimit, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
@@ -272,6 +272,112 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
 def post_dataset(body: DatasetIn, request: Request, ctx: TenantCtx = Depends(tenant)):
     require_role(ctx, EDITORS)
     return create_dataset(ctx, body, request.state.trace_id)
+
+
+def _staged(tid, did) -> str:
+    return f"raw/{tid}/{did}/upload"  # under raw/<tenant>/: the workspace purge removes it by prefix
+
+
+UPLOAD_PART = 1536 * 1024  # under main.MAX_BODY (2 MB, also the Pages proxy cap): bigger files come in parts
+
+
+@router.post("/datasets/upload", status_code=201)
+async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
+                         name: str = Query(min_length=1, max_length=100), filename: str = Query(min_length=1, max_length=200),
+                         entry: str = Query(default="", max_length=300),
+                         records_path: str = Query(default="", max_length=100, pattern=r"^[A-Za-z0-9_.-]*$"),
+                         upload_id: uuid.UUID | None = None, part: int = Query(default=0, ge=0, le=99),
+                         parts: int = Query(default=1, ge=1, le=100)):
+    """The file is the request body (application/octet-stream), at most UDCP_MAX_RAW_MB, sent in parts of at most
+    UPLOAD_PART bytes (upload_id, part 0..parts-1, in order). Each part but the last is staged and answered 202; the
+    last assembles the file, stages it and queues the read, so the same job, report and processing follow."""
+    from fastapi.responses import JSONResponse
+    from starlette.concurrency import run_in_threadpool
+    require_role(ctx, EDITORS)
+    filerows.kind(filename)
+    if parts * UPLOAD_PART > MAX_RAW + UPLOAD_PART or part >= parts or (parts > 1 and upload_id is None):
+        raise UdcpError("VAL.FILE_TOO_LARGE" if parts * UPLOAD_PART > MAX_RAW + UPLOAD_PART else "VAL.INVALID_INPUT", "bad parts")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > UPLOAD_PART:
+            raise UdcpError("VAL.FILE_TOO_LARGE", f"a part is at most {UPLOAD_PART} bytes")
+    tid = ctx.tenant_id
+    if part < parts - 1:
+        await run_in_threadpool(storage.put, f"raw/{tid}/staging/{upload_id}/{part}", bytes(buf))
+        return JSONResponse({"part": part, "received": len(buf)}, status_code=202)
+    data = await run_in_threadpool(_assemble, tid, upload_id, parts, bytes(buf))
+    if not data:
+        raise UdcpError("DATA.NO_RECORDS", "empty file")
+    if filename.lower().endswith(".zip"):  # refuse a bomb or an empty archive now; the full read happens in the worker
+        found = filerows.entries(data, MAX_RAW)
+        if not found:
+            raise UdcpError("VAL.UNSUPPORTED_FILE", "no table file in zip")
+        if entry and entry not in found:
+            raise UdcpError("VAL.NOT_FOUND", "entry not in zip")
+    return await run_in_threadpool(_create_upload, ctx, data, name, filename.rsplit("/", 1)[-1], entry, records_path,
+                                   request.state.trace_id)
+
+
+def _assemble(tid, upload_id, parts: int, last: bytes) -> bytes:
+    """Staged parts in order, then the last; the parts are deleted. shortcut: parts of an abandoned upload stay until
+    the workspace purge (raw/<tenant>/ prefix); add a sweep of raw/*/staging/ older than a day if they pile up."""
+    keys = [f"raw/{tid}/staging/{upload_id}/{n}" for n in range(parts - 1)]
+    try:
+        data = b"".join(storage.get(k) for k in keys) + last
+    except UdcpError as e:
+        raise UdcpError("VAL.INVALID_INPUT", "a part is missing; send the file again") if e.code == "VAL.NOT_FOUND" else e from None
+    finally:
+        for k in keys:
+            try:
+                storage.delete(k)
+            except UdcpError:
+                log.warning("staged part delete failed tenant=%s", tid)
+    if len(data) > MAX_RAW:
+        raise UdcpError("VAL.FILE_TOO_LARGE", f"over {_MB}")
+    return data
+
+
+def _create_upload(ctx: TenantCtx, data: bytes, name: str, filename: str, entry: str, records_path: str, trace) -> dict:
+    tid, did = ctx.tenant_id, uuid.uuid4()
+    with tenant_session(tid) as s:
+        if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
+            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
+        used = s.execute(text("select coalesce(sum(bytes), 0) from platform.dataset_versions")).scalar()
+    if used + len(data) > STORAGE_QUOTA:
+        raise UdcpError("RATE.QUOTA_EXCEEDED", f"storage quota: {used + len(data)} of {STORAGE_QUOTA} bytes")
+    freetier.check_storage(tid, len(data))
+    _take_run_slot(tid)
+    key = storage.put(_staged(tid, did), data)
+    source = {"upload": {"filename": filename, "entry": entry, "bytes": len(data)}, "records_path": records_path}
+    try:
+        with tenant_session(tid) as s:
+            s.execute(text("""insert into platform.datasets (id, tenant_id, connection_id, name, source, created_by)
+                values (:id, :t, null, :n, cast(:src as jsonb), :by)"""),
+                {"id": did, "t": tid, "n": name, "src": json.dumps(source), "by": ctx.principal.sub})
+            record(s, tid, ctx.principal.sub, "dataset.created", "dataset", str(did), {"name": name, "upload": filename}, trace)
+            jid = _queue(s, tid, ctx.principal.sub, did, trace)
+    except Exception:
+        storage.delete(key)  # no row points at it
+        raise
+    return {"id": did, "job_id": jid}
+
+
+def _from_upload(tid, ds) -> tuple[list[dict], object, bytes, bool]:
+    """The staged file; after the first landing it is gone and the latest version's RAW (the same bytes) is read."""
+    up = ds["source"]["upload"]
+    try:
+        data = storage.get(_staged(tid, ds["id"]))
+    except UdcpError:
+        with tenant_session(tid) as s:
+            raw = s.execute(text("select raw_key from platform.dataset_versions where dataset_id = :d "
+                                 "order by created_at desc limit 1"), {"d": ds["id"]}).scalar()
+        if raw is None:
+            raise
+        data = storage.get(raw)
+    rows_, doc, _, truncated = filerows.rows(up["filename"], data, MAX_RAW, up.get("entry") or "",
+                                             ds["source"].get("records_path") or "")
+    return rows_, doc, data, truncated
 
 
 @router.post("/datasets/{did}/refresh", status_code=202)
@@ -587,7 +693,7 @@ def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(te
         s.execute(text("delete from platform.datasets where id = :d"), {"d": did})
         record(s, ctx.tenant_id, ctx.principal.sub, "dataset.deleted", "dataset", str(did),
                {"name": d.name, "versions": len(keys)}, request.state.trace_id)
-    _drop_objects(ctx.tenant_id, keys)
+    _drop_objects(ctx.tenant_id, [*keys, (_staged(ctx.tenant_id, did),)])  # an upload's staged file, if no run took it
 
 
 def _drop_objects(tenant_id, keys) -> None:
@@ -848,9 +954,17 @@ def ingest(job) -> dict:
         if "pipeline_id" in ds["source"]:
             rows_, body, truncated = _from_pipeline(tid, ds)
             doc = None
+        elif "upload" in ds["source"]:
+            rows_, doc, body, truncated = _from_upload(tid, ds)
         else:
             rows_, doc, body, truncated = _from_source(tid, ds)
-        return _store(job, tid, did, rows_, doc, body, truncated, wanted, ds["source"])
+        out = _store(job, tid, did, rows_, doc, body, truncated, wanted, ds["source"])
+    if "upload" in ds["source"]:  # the version's RAW now holds the file: drop the staged copy (a failed delete is retried next read)
+        try:
+            storage.delete(_staged(tid, did))
+        except UdcpError:
+            log.warning("staged upload delete failed tenant=%s", tid)
+    return out
 
 
 def _from_source(tid, ds) -> tuple[list[dict], object, bytes, bool]:

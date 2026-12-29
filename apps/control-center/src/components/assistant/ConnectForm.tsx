@@ -3,7 +3,7 @@ import { Icon } from '../../lib/icons'
 import { stripEmoji } from '../../lib/rich'
 import { btn, input } from '../../lib/ui'
 import { TAP, Ext } from './Ext'
-import { fieldError, fill, useValues, type Form, type Values } from './form'
+import { fieldError, fill, type Form, type Values } from './form'
 
 // The form's fields with live Korean validation (shown once a field was touched or a submit was tried)
 export function FormFields({ form, vals, setVals, id, tried, disabled }: { form: Form; vals: Values; setVals: (v: Values) => void; id: string; tried: boolean; disabled?: boolean }) {
@@ -36,8 +36,7 @@ export function FormFields({ form, vals, setVals, id, tried, disabled }: { form:
 }
 
 // access "guide": no programmatic read here. The fields fill the official download commands and links.
-export function GuideSteps({ form, id, signup, approval }: { form: Form; id: string; signup: string | null; approval: string | null }) {
-  const [vals, setVals] = useValues(form)
+export function GuideSteps({ form, vals, setVals, id, signup, approval }: { form: Form; vals: Values; setVals: (v: Values) => void; id: string; signup: string | null; approval: string | null }) {
   const [copied, setCopied] = useState<number | null>(null)
   const lines = form.guide.map((g) => fill(g, form, vals))
   const copy = async (n: number, t: string) => {

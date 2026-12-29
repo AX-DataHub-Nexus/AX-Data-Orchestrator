@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
 import type { FieldSpec } from '../lib/api'
+import { toNum as num } from '../lib/labels'
 import { Select } from '../lib/select'
 
 // Dataset chart: one numeric measure over one column, optionally split by a category (at most 3 series).
-// Dates and numbers on x draw a line; anything else draws bars sorted by value. Series colors are the first three
-// validated categorical slots (dataviz palette), fixed by series order and never cycled.
-const SERIES = ['#257de0', '#f47230', '#00b894']
+// Dates and numbers on x draw a line; anything else draws bars sorted by value. Series colours are the --color-series
+// tokens (index.css), fixed by series order and never cycled; lines also differ by dash, so colour is not the only cue.
+const SERIES = ['var(--color-series-1)', 'var(--color-series-2)', 'var(--color-series-3)']
+const DASH = [undefined, '6 4', '2 3']
 const MAX_SERIES = 3
 const MAX_BARS = 20
 const W = 720
@@ -14,7 +16,6 @@ const PAD = { l: 56, r: 16, t: 12, b: 40 }
 
 type Row = Record<string, unknown>
 type Agg = 'sum' | 'avg' | 'count'
-const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
 const fmt = (v: number) => Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(1)}억` : Math.abs(v) >= 1e4 ? `${(v / 1e4).toFixed(1)}만` : v.toLocaleString('ko-KR', { maximumFractionDigits: 2 })
 
 export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[] }) {
@@ -79,23 +80,32 @@ export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[
       </div>
       {xs.length === 0 ? <p className="py-10 text-center text-[14px] text-sub">그릴 값이 없어요. 가로축이나 값 열을 바꿔 보세요.</p> : (
         <div className="relative">
-          <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`${x}별 ${measure}`} onMouseLeave={() => setHover(null)}>
+          <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="group" aria-label={`${x}별 ${measure} 차트. 좌우 화살표로 값을 옮겨 봐요.`} onMouseLeave={() => setHover(null)}
+            onKeyDown={(e) => {
+              const at = hover ?? 0
+              const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: xs.length - 1 }[e.key]
+              if (to === undefined) return
+              e.preventDefault()
+              const i = Math.max(0, Math.min(xs.length - 1, to))
+              setHover(i)
+              e.currentTarget.querySelectorAll<SVGRectElement>('[data-hit]')[i]?.focus()
+            }}>
             {ticks.map((t) => (
               <g key={t}>
-                <line x1={PAD.l} x2={W - PAD.r} y1={sy(t)} y2={sy(t)} stroke="#f2f4f6" />
-                <text x={PAD.l - 8} y={sy(t)} textAnchor="end" dominantBaseline="middle" fontSize="11" fill="#646e7b">{fmt(t)}</text>
+                <line x1={PAD.l} x2={W - PAD.r} y1={sy(t)} y2={sy(t)} stroke="var(--color-grey-100)" />
+                <text x={PAD.l - 8} y={sy(t)} textAnchor="end" dominantBaseline="middle" fontSize="11" fill="var(--color-sub)">{fmt(t)}</text>
               </g>
             ))}
-            <line x1={PAD.l} x2={W - PAD.r} y1={sy(0)} y2={sy(0)} stroke="#d1d6db" />
+            <line x1={PAD.l} x2={W - PAD.r} y1={sy(0)} y2={sy(0)} stroke="var(--color-grey-300)" />
             {xs.map((k, i) => i % labelEvery === 0 && (
-              <text key={k} x={sx(i)} y={H - PAD.b + 16} textAnchor="middle" fontSize="11" fill="#646e7b">{k.length > 10 ? `${k.slice(0, 9)}…` : k}</text>
+              <text key={k} x={sx(i)} y={H - PAD.b + 16} textAnchor="middle" fontSize="11" fill="var(--color-sub)">{k.length > 10 ? `${k.slice(0, 9)}…` : k}</text>
             ))}
-            {hover != null && <line x1={sx(hover)} x2={sx(hover)} y1={PAD.t} y2={PAD.t + ih} stroke="#b0b8c1" strokeDasharray="3 3" />}
+            {hover != null && <line x1={sx(hover)} x2={sx(hover)} y1={PAD.t} y2={PAD.t + ih} stroke="var(--color-grey-400)" strokeDasharray="3 3" />}
             {series.map((s, si) => line ? (
               <g key={s}>
-                <polyline fill="none" stroke={SERIES[si]} strokeWidth="2" strokeLinejoin="round"
+                <polyline fill="none" stroke={SERIES[si]} strokeWidth="2" strokeLinejoin="round" strokeDasharray={DASH[si]}
                   points={points.map((p, i) => (p[si] == null ? '' : `${sx(i)},${sy(p[si]!)}`)).filter(Boolean).join(' ')} />
-                {hover != null && points[hover][si] != null && <circle cx={sx(hover)} cy={sy(points[hover][si]!)} r="4" fill={SERIES[si]} stroke="#fff" strokeWidth="2" />}
+                {hover != null && points[hover][si] != null && <circle cx={sx(hover)} cy={sy(points[hover][si]!)} r="4" fill={SERIES[si]} stroke="var(--color-white)" strokeWidth="2" />}
               </g>
             ) : (
               <g key={s}>
@@ -106,13 +116,14 @@ export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[
               </g>
             ))}
             {xs.map((k, i) => (  // hit targets: the whole column, wider than the mark; focusable for keyboard users
-              <rect key={k} x={PAD.l + step * i} y={PAD.t} width={step} height={ih} fill="transparent" tabIndex={0} className="outline-none focus-visible:fill-grey-100/60"
+              <rect key={k} data-hit x={PAD.l + step * i} y={PAD.t} width={step} height={ih} fill="transparent" role="img" tabIndex={i === (hover ?? 0) ? 0 : -1}
+                className="outline-none focus-visible:stroke-primary focus-visible:stroke-2"
                 aria-label={`${k}: ${series.map((s, si) => `${s || measure} ${points[i][si] == null ? '없음' : fmt(points[i][si]!)}`).join(', ')}`}
                 onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} />
             ))}
           </svg>
           {hover != null && (
-            <div role="status" className="pointer-events-none absolute top-2 rounded-lg bg-white px-3 py-2 text-[12px] shadow-[0_4px_16px_rgba(0,23,51,0.12)] ring-1 ring-grey-200"
+            <div aria-hidden="true" className="pointer-events-none absolute top-2 rounded-lg bg-white px-3 py-2 text-[12px] shadow-[0_4px_16px_rgba(0,23,51,0.12)] ring-1 ring-grey-200"
               style={{ left: `min(calc(${(sx(hover) / W) * 100}% + 12px), calc(100% - 180px))` }}>
               <p className="font-semibold text-ink">{xs[hover]}</p>
               {series.map((s, si) => (
@@ -127,16 +138,19 @@ export function DatasetChart({ rows, fields }: { rows: Row[]; fields: FieldSpec[
           <summary className="cursor-pointer text-sub hover:text-ink">데이터 표로 보기</summary>
           <div className="mt-2 max-h-72 overflow-auto">
             <table className="w-full text-left tabular-nums">
-              <thead><tr className="text-sub"><th className="py-1 pr-4 font-medium">{x}</th>{series.map((s) => <th key={s} className="py-1 pr-4 font-medium">{s || measure}</th>)}</tr></thead>
+              <caption className="sr-only">{x}별 {measure}</caption>
+              <thead><tr className="text-sub"><th scope="col" className="py-1 pr-4 font-medium">{x}</th>{series.map((s) => <th key={s} scope="col" className="py-1 pr-4 font-medium">{s || measure}</th>)}</tr></thead>
               <tbody>{xs.map((k, i) => (
-                <tr key={k} className="border-t border-grey-100"><td className="py-1 pr-4 text-ink">{k}</td>{series.map((s, si) => <td key={s} className="py-1 pr-4 text-body">{points[i][si] == null ? '없음' : fmt(points[i][si]!)}</td>)}</tr>
+                <tr key={k} className="border-t border-grey-100"><th scope="row" className="py-1 pr-4 font-normal text-ink">{k}</th>{series.map((s, si) => <td key={s} className="py-1 pr-4 text-body">{points[i][si] == null ? '없음' : fmt(points[i][si]!)}</td>)}</tr>
               ))}</tbody>
             </table>
           </div>
         </details>
       )}
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-sub">
-        {series.length > 1 && series.map((s, si) => <span key={s} className="flex items-center gap-1.5 text-body"><span className="size-2.5 rounded-sm" style={{ background: SERIES[si] }} />{s}</span>)}
+        {series.length > 1 && series.map((s, si) => <span key={s} className="flex items-center gap-1.5 text-body">{line
+          ? <svg viewBox="0 0 16 4" className="h-1 w-4" aria-hidden="true"><line x1="0" x2="16" y1="2" y2="2" stroke={SERIES[si]} strokeWidth="2.5" strokeDasharray={DASH[si]} /></svg>
+          : <span className="size-2.5 rounded-sm" style={{ background: SERIES[si] }} />}{s}</span>)}
         <span>{measure} · 처음 {rows.length.toLocaleString()}행 기준{!line && xs.length >= MAX_BARS ? ` · 상위 ${MAX_BARS}개` : ''}{dropped > 0 ? ` · 나머지 ${dropped}개 묶음은 뺐어요(상위 ${MAX_SERIES}개)` : ''}</span>
       </figcaption>
     </figure>

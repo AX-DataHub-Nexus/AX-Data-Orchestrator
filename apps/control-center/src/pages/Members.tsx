@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Invitation, type Member, type Role } from '../lib/api'
+import { api, download, type Invitation, type Member, type Role } from '../lib/api'
 import { Dialog, dialogFooter, useConfirm } from '../lib/dialog'
 import { Avatar, btn, Card, Chip, ErrorBox, Field, input, PageTitle, ROLE_KO, Skeleton } from '../lib/ui'
 import { Select } from '../lib/select'
@@ -148,8 +148,28 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
           }}>{busy ? (removing?.user_sub === me ? '나가는 중…' : '내보내는 중…') : removing?.user_sub === me ? '나가기' : '내보내기'}</button>
         </div>
       </Dialog>
+      {role === 'owner' && <ExportWorkspace tenant={tenant} slug={slug} />}
       {role === 'owner' && <DeleteWorkspace tenant={tenant} slug={slug} onDone={onChanged} />}
     </>
+  )
+}
+
+// M2, owner only: the workspace's definitions as JSON (GET /tenants/current/export). Row data has its own CSV download.
+function ExportWorkspace({ tenant, slug }: { tenant: string; slug: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const get = async () => {
+    setBusy(true); setError(null)
+    try { await download('/tenants/current/export', tenant, `nexus-${slug}.json`) } catch (e) { setError(e) } finally { setBusy(false) }
+  }
+  return (
+    <Card title="워크스페이스 내보내기">
+      <div className="grid gap-3">
+        <p className="text-[14px] leading-relaxed text-sub">멤버, 연결(키 제외), 데이터셋, 파이프라인 설정을 JSON 파일로 받아요. 데이터셋의 행 데이터는 각 데이터셋에서 CSV로 받아요. 한 시간에 3번까지 받을 수 있어요.</p>
+        <div><button className={btn('grey', 'sm')} disabled={busy} onClick={() => void get()}>{busy ? '준비하는 중…' : '워크스페이스 내보내기'}</button></div>
+        <ErrorBox error={error} />
+      </div>
+    </Card>
   )
 }
 

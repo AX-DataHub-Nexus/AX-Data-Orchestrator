@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Device, type Me } from '../lib/api'
+import { api, download, type Device, type Me } from '../lib/api'
 import { deleteAccount, logout } from '../lib/auth'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Icon } from '../lib/icons'
@@ -12,7 +12,7 @@ const browser = (b: string | null) => (b && !b.startsWith('Other') ? b.replace('
 
 type End = { id: string; label: string; current: boolean }
 
-export function Security() {
+export function Security({ tenant, wsName }: { tenant: string; wsName: string }) {
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [end, setEnd] = useState<End | null>(null)
@@ -72,8 +72,56 @@ export function Security() {
           <button className={btn('danger')} disabled={busy} onClick={() => void finish()}>로그아웃</button>
         </div>
       </Dialog>
+      <Notifications tenant={tenant} wsName={wsName} />
+      <MyData />
       <DeleteAccount />
     </>
+  )
+}
+
+// M3: optional mail for this workspace (GET/PUT /me/notifications). Security and invitation mails always go out.
+function Notifications({ tenant, wsName }: { tenant: string; wsName: string }) {
+  const [on, setOn] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  useEffect(() => {
+    api<{ job_failures: boolean }>('/me/notifications', { tenant }).then((r) => setOn(r.job_failures), setError)
+  }, [tenant])
+  const set = async (v: boolean) => {
+    setBusy(true); setError(null)
+    try { setOn((await api<{ job_failures: boolean }>('/me/notifications', { tenant, method: 'PUT', body: JSON.stringify({ job_failures: v }) })).job_failures) }
+    catch (e) { setError(e) } finally { setBusy(false) }
+  }
+  return (
+    <Card title={`알림 메일 · ${wsName}`}>
+      <div className="grid gap-3">
+        <label className="flex min-h-11 items-center gap-3 text-[15px] text-body">
+          <input type="checkbox" className="size-5 accent-primary" checked={!!on} disabled={on === null || busy} onChange={(e) => void set(e.target.checked)} />
+          <span>수집·가공 작업이 실패하면 메일로 알려 주세요</span>
+        </label>
+        <p className="text-[13px] text-sub">이 워크스페이스에만 적용돼요. 초대, 보안, 키 만료, 삭제 안내 메일은 끌 수 없어요.</p>
+        <ErrorBox error={error} />
+      </div>
+    </Card>
+  )
+}
+
+// M2: the person's own data as a JSON file (GET /me/export, 3 an hour).
+function MyData() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const get = async () => {
+    setBusy(true); setError(null)
+    try { await download('/me/export', null, 'nexus-my-data.json') } catch (e) { setError(e) } finally { setBusy(false) }
+  }
+  return (
+    <Card title="내 데이터 내려받기">
+      <div className="grid gap-3">
+        <p className="text-[14px] leading-relaxed text-sub">내 계정 정보, 약관 동의 기록, 로그인 기기, 속한 워크스페이스, 내가 한 활동 기록을 JSON 파일로 받아요. 한 시간에 3번까지 받을 수 있어요.</p>
+        <div><button className={btn('grey', 'sm')} disabled={busy} onClick={() => void get()}><Icon name="download" />{busy ? '준비하는 중…' : '내 데이터 내려받기'}</button></div>
+        <ErrorBox error={error} />
+      </div>
+    </Card>
   )
 }
 

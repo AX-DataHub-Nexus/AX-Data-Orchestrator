@@ -152,29 +152,29 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
               {cols.length === 0
                 ? <p className="px-4 py-6 text-center text-[14px] text-sub">열이 없거나 이 연결 계정으로는 구조를 볼 수 없어요.</p>
                 : (
-                  <ul className="max-h-[26rem] overflow-y-auto py-1" role="listbox" aria-label="열 목록">
+                  <ul className="max-h-[26rem] overflow-y-auto py-1" aria-label="열 목록">
                     {cols.map((c) => {
                       const ref = fkTo.get(c.name)
                       const key = pk.has(c.name)
                       const on = sel?.name === c.name
                       return (
-                        <li key={c.name} role="option" aria-selected={on} tabIndex={0}
+                        <li key={c.name} className="mx-1"><button type="button" aria-pressed={on}
                           onMouseEnter={() => setPicked(c.name)} onFocus={() => setPicked(c.name)} onClick={() => setPicked(c.name)}
-                          className={`relative mx-1 grid cursor-pointer grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-2 rounded-xl px-3 py-2 outline-none transition-colors ${on ? 'bg-primary-weak/60' : 'hover:bg-grey-50'} focus-visible:ring-2 focus-visible:ring-primary/40`}>
+                          className={`relative grid w-full grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors ${on ? 'bg-primary-weak/60' : 'hover:bg-grey-50'}`}>
                           {on && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-primary" aria-hidden="true" />}
                           <span className="flex">
                             {key ? <Chip tone="blue">PK</Chip> : ref ? <Chip tone="ok">FK</Chip> : indexed.has(c.name) ? <Chip>IX</Chip> : null}
                           </span>
                           <span className={`truncate text-[14px] ${key ? 'font-bold' : 'font-medium'} text-ink`}>{c.name}</span>
                           <span className="truncate font-mono text-[12px] text-sub">{c.type}</span>
-                        </li>
+                        </button></li>
                       )
                     })}
                   </ul>
                 )}
             </div>
             {sel && (
-              <aside aria-live="polite" className="grid gap-3 rounded-2xl border border-grey-100 bg-grey-50 p-4 md:sticky md:top-0">
+              <aside aria-label="열 설명"className="grid gap-3 rounded-2xl border border-grey-100 bg-grey-50 p-4 md:sticky md:top-0">
                 <div>
                   <p className="text-[12px] font-semibold text-sub">열 설명</p>
                   <p className="mt-0.5 break-all text-[17px] font-bold text-ink">{sel.name}</p>

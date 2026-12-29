@@ -58,10 +58,10 @@ export function Login({ signedIn, signup = false }: SiteProps & { signup?: boole
           <button type="button" disabled={busy} onClick={() => { setBusy(true); void login(next).catch(() => setBusy(false)) }}
             className="mt-10 flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-white text-[17px] font-semibold text-ink ring-1 ring-grey-300 transition-[background-color,box-shadow] hover:bg-grey-50 hover:ring-grey-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:bg-grey-100 disabled:cursor-progress disabled:opacity-70">
             <GoogleG className="size-5" />
-            {busy ? (import.meta.env.DEV ? '로그인하는 중…' : 'Google로 이동하는 중…') : 'Google로 계속하기'}
+            {busy ? '로그인하는 중…' : 'Google로 계속하기'}
           </button>
           <p className="mt-3 text-[13px] leading-relaxed text-sub">계속하면 <Link to="/terms" className="underline underline-offset-2 hover:text-ink">이용약관</Link>과 <Link to="/privacy" className="underline underline-offset-2 hover:text-ink">개인정보처리방침</Link>에 동의하게 돼요.</p>
-          {import.meta.env.DEV && <p className="mt-3 text-[13px] leading-relaxed text-sub">개발 서버에서는 Google 대신 개발용 계정(dev@nexus.local)으로 바로 로그인돼요.</p>}
+          {import.meta.env.DEV && <p className="mt-3 text-[13px] leading-relaxed text-sub">개발 서버에 Google 키가 없으면 개발용 계정(dev@nexus.local)으로 바로 로그인돼요.</p>}
 
           <div className="mt-10 grid gap-3 border-t border-grey-200 pt-6 text-[14px] leading-[1.7] text-sub">
             {c.points.map((t) => <p key={t} className="flex gap-2"><Icon name="check" className="mt-1 size-4 shrink-0 text-primary" />{t}</p>)}

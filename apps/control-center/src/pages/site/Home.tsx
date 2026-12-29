@@ -32,7 +32,7 @@ export function Home(p: SiteProps) {
           </div>
           <p data-reveal style={i(3)} className="mt-5 text-[14px] font-medium text-sub">연결 {TOTAL}가지 · 공개 데이터 {OPEN_DATA.length}곳 · 카드 등록 없음</p>
         </div>
-        <figure id="hero-globe" className="relative z-0 mt-8 px-4 md:absolute md:inset-0 md:m-0 md:p-0">
+        <figure id="hero-globe" className="relative z-0 mt-8 px-4 md:absolute md:inset-0 md:m-0 md:p-0 md:[mask-image:radial-gradient(ellipse_24%_27%_at_50%_42%,transparent_55%,black_100%)]">
           <WorldMap />
         </figure>
       </section>

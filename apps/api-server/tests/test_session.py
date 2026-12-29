@@ -417,6 +417,12 @@ def test_dev_login_needs_csrf_and_loopback(monkeypatch):
     monkeypatch.setattr(session, "APP_ENV", "development")
     monkeypatch.setenv("CONSOLE_URL", "http://127.0.0.1:5173")
     c = TestClient(dev)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    with pytest.raises(UdcpError) as e:  # Google configured: the console falls through to the real sign-in
+        c.post("/api/v1/auth/dev-login", headers=W)
+    assert e.value.code == "VAL.NOT_FOUND"
+    monkeypatch.delenv("GOOGLE_CLIENT_ID")
     with pytest.raises(UdcpError) as e:
         c.post("/api/v1/auth/dev-login")
     assert e.value.code == "PERM.DENIED"

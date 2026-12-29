@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type AiKey } from '../../lib/api'
-import { BrandMark } from '../../lib/icons'
+import { BrandMark } from '../../lib/brandmark'
 import { AI_BRAND } from '../../lib/labels'
 import { Dialog } from '../../lib/dialog'
 import { btn, Chip, ErrorBox, input } from '../../lib/ui'

@@ -1,0 +1,3 @@
+#!/bin/sh
+# PGDG 17 client tools for backup.py (the GitHub runner installs postgresql-client-17; the host has 16, which refuses a 17 server)
+exec docker run --rm -i --network host -e PGPASSWORD postgres:17.12 "$(basename "$0")" "$@"

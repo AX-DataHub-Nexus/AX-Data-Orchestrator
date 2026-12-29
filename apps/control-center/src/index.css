@@ -226,8 +226,6 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
 }
 
 /* "애니메이션 멈춤" (site header): a choice that holds even without an OS reduced-motion setting (WCAG 2.2.2). */
-[data-motion="off"] .marquee-track, [data-motion="off"] .hub-dot::after { animation-play-state: paused; }
-[data-motion="off"] .flow-dot { display: none; }
 
 /* Pipeline canvas: connection points large enough to hit (WCAG 2.5.8). */
 .react-flow .react-flow__handle { width: 12px; height: 12px; }

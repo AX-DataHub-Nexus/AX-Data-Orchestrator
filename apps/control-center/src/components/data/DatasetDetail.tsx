@@ -4,6 +4,7 @@ import { Icon } from '../../lib/icons'
 import { ago, JOB } from '../../lib/labels'
 import { navigate } from '../../lib/nav'
 import { Select } from '../../lib/select'
+import { useConfirm } from '../../lib/dialog'
 import { btn, Chip, Empty, ErrorBox, input } from '../../lib/ui'
 import { DatasetChart } from '../../pages/Chart'
 import { ValueCell } from './ValueCell'
@@ -118,6 +119,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
   const [total, setTotal] = useState(0)
   const [allCols, setAllCols] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const [ask, confirmEl] = useConfirm()
   // only a finished run brings a new version: in-flight state changes (PENDING -> RUNNING ...) share one key
   const settled = jobState && !TERMINAL.has(jobState) ? 'busy' : jobState
   useEffect(() => {
@@ -136,7 +138,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
     } catch (err) { setError(err) }
   }
   const remove = async () => {
-    if (!d || !window.confirm(`'${d.name}' 데이터셋과 모든 버전을 지울까요? 연결과 원본은 그대로예요.`)) return
+    if (!d || !(await ask({ title: `'${d.name}' 데이터셋을 지울까요?`, body: '모든 버전이 함께 지워지고 되돌릴 수 없어요. 연결과 원본은 그대로예요.', ok: '삭제', tone: 'danger' }))) return
     try { await api(`/datasets/${id}`, { tenant, method: 'DELETE' }); onRefreshed() } catch (err) { setError(err) }
   }
   const csv = () => { setError(null); if (d) void download(`/datasets/${id}/export.csv`, tenant, `${d.name}.csv`).catch(setError) }
@@ -144,6 +146,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
   const cols = allCols ? fieldNames : fieldNames.slice(0, MAX_COLS)
   return (
     <div className="mt-3 grid gap-4 rounded-2xl bg-grey-50 p-4">
+      {confirmEl}
       <ErrorBox error={error} action={errorCode(error) === 'VAL.EXPORT_TOO_LARGE' && <button className={btn('grey', 'sm')} onClick={csv}>CSV로 받기</button>} />
       {d && !d.latest && <Empty icon="table" title="아직 가져온 데이터가 없어요" body="가져오기를 실행하면 최신 버전과 행 수가 여기에 보여요." />}
       {d?.latest && (
@@ -165,7 +168,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
               <div className="flex flex-wrap gap-2">
                 <button className={btn('primary', 'sm')} onClick={() => navigate(`/app/api-docs?dataset=${id}`)}>API 문서 열기</button>
                 <button className={btn('grey', 'sm')} onClick={() => void download(`/datasets/${id}/openapi.json`, tenant, `${d.name}.openapi.json`).catch(setError)}>OpenAPI 문서 받기</button>
-                <button className={btn('weak', 'sm')} onClick={() => navigate('/app/billing?tab=tokens')}>API 토큰 만들기</button>
+                <button className={btn('grey', 'sm')} onClick={() => navigate('/app/api-docs#tokens')}>API 토큰 만들기</button>
               </div>
             </div>
           </details>
