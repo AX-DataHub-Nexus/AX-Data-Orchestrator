@@ -17,7 +17,7 @@ Nexus(코드명 UDCP)는 AI가 함께 일하는 데이터 플랫폼입니다. HT
 | 콘솔 | React 19, Vite 8, TypeScript 7, Tailwind CSS 4, Three.js 0.188, React Flow(`@xyflow/react`), Playwright |
 | 오브젝트 스토리지 | S3 호환: 로컬은 SeaweedFS, 운영은 Cloudflare R2 |
 | 인증 | API가 직접 처리하는 Google OIDC(BFF), 봉인된 세션 쿠키. 로컬 개발용 로그인은 개발 환경에서만 동작 |
-| AI | Gemini, 선택형 자체 호스팅 freellmapi 라우터, 워크스페이스 BYOK 키(Anthropic, OpenAI, Gemini 등) |
+| AI | 무료 등급 공급자 자동 전환(Groq, Cerebras, OpenRouter, Mistral, Gemini, Cohere, NVIDIA), 워크스페이스 BYOK 키(Anthropic, OpenAI, Gemini 등) |
 | 비밀 관리 | 봉투 암호화(테넌트 DEK, KEK는 개발은 env 키링, 운영은 비밀 파일) |
 | 관측 | OpenTelemetry, Prometheus, Loki, Tempo, Grafana(로컬), OTLP로 Grafana Cloud(운영) |
 | CI | GitHub Actions, Dependabot |
@@ -31,7 +31,7 @@ flowchart LR
   A --> G[Google OIDC]
   A --> P[(Postgres 17<br/>RLS + 테넌트별 스키마)]
   A --> V[(Valkey<br/>세션, 요청 한도)]
-  A --> AI[AI 제공자<br/>Gemini / freellmapi / BYOK]
+  A --> AI[AI 제공자<br/>free:auto / BYOK]
   W[워커] --> P
   W --> S[(S3: SeaweedFS / R2)]
   W --> SRC[데이터 소스<br/>HTTP, DB, S3]
@@ -99,15 +99,11 @@ cd apps/control-center && npm install && npm run dev   # 콘솔: http://127.0.0.
 
 > 주의: `docker compose down -v`는 데이터 볼륨을 지웁니다. 함부로 실행하지 마세요.
 
-### 선택: 무료 AI 모델 라우터
+### 선택: 무료 AI 공급자
 
-[freellmapi](https://github.com/tashfeenahmed/freellmapi)(MIT)를 OpenAI 호환 로컬 라우터로 직접 띄울 수 있습니다(예: `http://localhost:3001/v1`). `.env`에 아래 변수를 넣으면 API가 이 라우터를 씁니다.
+`.env`에 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` 중 하나 이상(무료 등급 키)을 넣으면 기본 모델이 `free:auto`가 됩니다. API가 이 순서대로 공급자를 시도하고, 한도 초과나 장애면 다음 공급자로 넘어갑니다(`apps/api-server/udcp/freechain.py`). `UDCP_AI_FREE_MODEL`이 있으면 그것이 우선이며, 직접 띄운 OpenAI 호환 라우터는 `UDCP_AI_FREE_MODEL=openai:<모델>`과 `UDCP_AI_OPENAI_URL`, `OPENAI_API_KEY`로 쓸 수 있습니다.
 
-- `UDCP_AI_FREE_MODEL`
-- `UDCP_AI_FREELLMAPI_URL`
-- `FREELLMAPI_API_KEY`
-
-이 값들도 `GEMINI_API_KEY`도 없으면 AI 기능은 "설정되지 않음"으로 표시됩니다.
+키가 하나도 없으면 AI 기능은 "설정되지 않음"으로 표시됩니다.
 
 ## 설정
 
