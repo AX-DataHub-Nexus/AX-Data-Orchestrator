@@ -53,4 +53,6 @@ LEGAL_VERSION = os.environ.get("UDCP_LEGAL_VERSION", "2026-12-29")
 OPTIONAL_MAIL_PER_DAY = int(os.environ.get("UDCP_OPTIONAL_MAIL_PER_DAY", "20"))
 # Platform operators (ADR-0017): verified sign-in emails that see /admin. Empty: nobody.
 PLATFORM_ADMINS = frozenset(e.strip().lower() for e in os.environ.get("UDCP_PLATFORM_ADMINS", "").split(",") if e.strip())
+# More than one address is refused (nobody is operator) unless this is 1: production holds exactly the owner's email.
+PLATFORM_ADMINS_ALLOW_MANY = os.environ.get("UDCP_PLATFORM_ADMINS_ALLOW_MANY") == "1"
 WORKSPACE_EXPORT_MAX_BYTES = 5 * 1024 * 1024  # definitions only, never row data (M2)

@@ -31,7 +31,7 @@ from .audit import record
 from .auth import Principal, TenantCtx, memberships_of
 from .db import engine, tenant_session
 from .errors import UdcpError
-from .platform_admin import operator
+from .platform_admin import ReasonIn, audit_op, operator
 from .state_machine import transition
 
 log = logging.getLogger("udcp.moderation")
@@ -289,8 +289,9 @@ def list_blocks(request: Request, p: Principal = Depends(operator)):
 
 
 @router.post("/account-blocks/{bid}/lift")
-def lift_block(bid: int, request: Request, p: Principal = Depends(operator)):
-    """Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones."""
+def lift_block(bid: int, request: Request, body: ReasonIn | None = None, p: Principal = Depends(operator)):
+    """Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.
+    Recorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent."""
     from . import session
     with engine.begin() as c:
         sub = c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": p.email}).scalar()
@@ -299,4 +300,6 @@ def lift_block(bid: int, request: Request, p: Principal = Depends(operator)):
     session.unblock(sub)
     log.warning("operator %s lifted account block %d subject=%s trace_id=%s", _h(p.sub), bid, _h(sub),
                 request.state.trace_id)
+    audit_op(p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason if body else None},
+             request.state.trace_id)
     return {"id": bid, "lifted": True}
