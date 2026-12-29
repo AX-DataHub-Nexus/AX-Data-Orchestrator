@@ -174,7 +174,7 @@ function Footer({ cta, signedIn, onStart, onLogin }: NavProps) {
           <Link to={STATUS_HREF} className="hover:text-ink">서비스 상태</Link>
           <a href={CONTACT_HREF} className="hover:text-ink">문의</a>
         </nav>
-        <p className="break-words">{OPERATOR_DRAFT ? '운영자 정보는 준비 중이에요.' : `운영자 ${OPERATOR.name} · 문의 ${OPERATOR.email} · 현재 무료 베타(유료 결제 없음)`}</p>
+        {!OPERATOR_DRAFT && <p className="break-words">{`운영자 ${OPERATOR.name} · 문의 ${OPERATOR.email} · 현재 무료 베타(유료 결제 없음)`}</p>}
       </div>
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-6 py-6 text-[13px] text-sub">
         <span>© 2026 Nexus</span>

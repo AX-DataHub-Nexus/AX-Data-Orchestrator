@@ -73,7 +73,7 @@ ci:             ## everything CI checks, against the running local stack (make u
 	cd apps/control-center && npm run build && npx oxlint
 
 types:          ## OpenAPI -> packages/types/api.ts (no server needed)
-	$(API) python -c "import json; from udcp.main import app; print(json.dumps(app.openapi(), indent=1))" > ../../packages/types/openapi.json
+	$(API) env GOOGLE_CLIENT_ID= python -c "import json; from udcp.main import app; print(json.dumps(app.openapi(), indent=1))" > ../../packages/types/openapi.json  # no Google: the dev-login route stays in the schema, as in CI
 	npx -y openapi-typescript@7.13.0 packages/types/openapi.json -o packages/types/api.ts
 
 ui:             ## Control Center dev server (proxies /api to make api)
