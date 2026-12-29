@@ -45,7 +45,7 @@ This page indexes the docs folder. The detailed design documents stay in their o
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | Credit top-ups instead of subscriptions |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | Free split hosting on GCP e2-micro (superseded by ADR-0016; files deleted) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | No-card hosting: Cloudflare Pages, Render, Neon, R2 (in progress) |
-| [ADR-0019](adr/ADR-0019-ontology-manager.md) | Ontology manager (proposed) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | Ontology manager (accepted) |
 
 ## database/
 

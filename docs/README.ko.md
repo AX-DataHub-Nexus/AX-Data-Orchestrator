@@ -45,7 +45,7 @@ docs 폴더의 목차입니다. 상세 설계 문서는 원래 작성한 언어(
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | 구독 대신 크레딧 충전 |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro 무료 분산 호스팅(ADR-0016으로 대체, 파일 삭제) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | 카드 없는 호스팅: Cloudflare Pages, Render, Neon, R2(작성 중) |
-| [ADR-0019](adr/ADR-0019-ontology-manager.md) | 온톨로지 관리자(제안) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | 온톨로지 관리자(채택) |
 
 ## database/
 

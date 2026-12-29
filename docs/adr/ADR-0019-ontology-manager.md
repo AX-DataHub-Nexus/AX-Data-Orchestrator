@@ -1,7 +1,7 @@
-# ADR-0019 온톨로지 관리자: 데이터셋 위에 얹는 객체·관계·규칙·동작 — 상태: **제안 (2026-12-29, 사용자 미승인)**
+# ADR-0019 온톨로지 관리자: 데이터셋 위에 얹는 객체·관계·규칙·동작 — 상태: **채택 (2026-12-29, 사용자 승인: 권고안대로)**
 
 사용자 목표(2026-12-29): 다섯 모듈 중 둘째. 데이터에서 개체·관계·규칙을 뽑아 온톨로지를 만들고, 약 90%를 자동으로 만든 뒤 현장 엔지니어가 다듬는다. 다섯 모듈의 전체 범위와 순서는 [13-five-modules](../architecture/13-five-modules.md)에 있다.
-이 문서는 설계다. 코드, 마이그레이션, 상태 정의는 아직 없다. 채택되면 `definitions.json`, 04, 05, ERD를 이 문서에 맞춰 고친다.
+이 문서는 설계다. 코드, 마이그레이션, 상태 정의는 아직 없다. 구현할 때 `definitions.json`, 04, 05, ERD를 이 문서에 맞춰 고친다.
 
 ## 1. 배경: 지금 코드에서 확인한 것
 | 사실 | 근거 | 이 설계에 주는 뜻 |
@@ -180,7 +180,7 @@ erDiagram
 ```
 - 모두 `platform` 스키마, `tenant_id`, RLS ENABLE·FORCE, `udcp_app`은 DML만. 테넌트가 섞인 참조를 막으려고 FK는 `(id, tenant_id)` 복합으로 건다. 상태가 있는 세 표는 `created_at`, `updated_at`을 가진다(`transition()`이 `updated_at`을 쓴다). `state_machine.TABLES`에 세 표를 더한다.
 - `PUBLISHED`는 워크스페이스당 하나다: 부분 UNIQUE 인덱스 `(tenant_id) where state = 'PUBLISHED'`.
-- **ADR-0007과의 관계(결정 필요)**: `object_edits`와 `change_requests`에는 업무 데이터 값이 들어간다. ADR-0007은 데이터 계층을 테넌트별 스키마에 두라고 하지만, 그 이유는 사용자가 쓴 SQL이 RLS를 우회할 수 있어서다. 여기는 우리 코드의 질의만 닿으므로 RLS FORCE 표에 두자고 제안한다. `webhook_events`와 `conversation_messages`도 업무 값이 들어올 수 있는데 이미 `platform`에 있다.
+- **ADR-0007과의 관계(D2로 결정)**: `object_edits`와 `change_requests`에는 업무 데이터 값이 들어간다. ADR-0007은 데이터 계층을 테넌트별 스키마에 두라고 하지만, 그 이유는 사용자가 쓴 SQL이 RLS를 우회할 수 있어서다. 여기는 우리 코드의 질의만 닿으므로 RLS FORCE 표에 둔다. `webhook_events`와 `conversation_messages`도 업무 값이 들어올 수 있는데 이미 `platform`에 있다.
 - **ERD 초안을 대체한다**: 이 `change_requests`는 `docs/database/erd.md` 127~128행의 `change_requests`(`sql_text`, `target_connection_id`, `rollback_sql`)와 `approvals` 초안을 대신한다. 승인자는 한 명이므로 `approved_by`와 `state_transitions`로 충분하다. 채택되면 ERD를 고친다.
 - **`dataset_versions` 변경**: `unique (id, tenant_id)`가 없어 복합 FK를 걸 수 없다. 이 제약과 `truncated boolean`(기존 행은 null = 모름)을 더한다. 내용이 같아 새 버전을 만들지 않을 때도 잘림 여부는 달라질 수 있다. 그래서 `udcp_app`에 `truncated` 열만 UPDATE 권한을 준다. append·upsert는 이전 버전이 잘렸으면 새 버전도 잘린 것으로 본다.
 - **보존**: `change_requests`는 워크스페이스당 1만 행까지다. 끝난 요청은 180일 뒤 지우되 `object_edits`가 가리키는 것은 남긴다. 누가 언제 무엇을 했는지는 감사 로그와 `state_transitions`에 더 오래 남는다.
@@ -285,9 +285,9 @@ erDiagram
 - 감수하는 점: 배포나 재시작 뒤 첫 조회가 느리다. API 프로세스가 둘 이상이면 프로세스마다 색인을 만든다. 객체 종류당 저장 상한은 10만 행이고, 실제로는 수집 한도에서 먼저 잘릴 수 있다. 원본 시스템에는 아직 쓰지 못한다.
 - 다시 볼 조건: 행 수 상한에 걸리는 고객, API 프로세스 2개 이상, Render 조건 실측에서 색인 만들기 20초 초과 중 하나.
 
-## 14. 결정이 필요한 것
-- D1. 이 ADR의 채택.
-- D2. 업무 값이 든 `object_edits`를 RLS 표에 둘지(권고), 테넌트별 스키마를 지금 만들지.
-- D3. 1차 버전에서 원본 시스템에 쓰지 않는 것(권고).
-- D4. 90% 판정을 종류별로 할지(권고), 전체 평균으로 할지.
-- D5. 멤버가 한 명인 워크스페이스에서 `approval: required` 동작을 막을지(권고), 본인 승인을 허용할지.
+## 14. 결정한 것 (2026-12-29, 모두 권고안대로)
+- D1. 이 ADR을 채택한다.
+- D2. 업무 값이 든 `object_edits`는 RLS 표에 둔다. 테넌트별 스키마는 지금 만들지 않는다.
+- D3. 1차 버전은 원본 시스템에 쓰지 않는다.
+- D4. 90% 판정은 종류별로 한다.
+- D5. 멤버가 한 명인 워크스페이스에서는 `approval: required` 동작을 막는다.

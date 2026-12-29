@@ -45,7 +45,7 @@ docs フォルダの目次です。詳細な設計書は元の言語(主に韓�
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | サブスクリプションではなくクレジットチャージ |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro による無料分散ホスティング(ADR-0016 で置き換え、ファイル削除済み) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | カード不要のホスティング: Cloudflare Pages、Render、Neon、R2(作成中) |
-| [ADR-0019](adr/ADR-0019-ontology-manager.md) | オントロジー管理(提案) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | オントロジー管理(採択) |
 
 ## database/
 

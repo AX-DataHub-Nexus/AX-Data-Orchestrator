@@ -45,7 +45,7 @@
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | 以积分充值代替订阅 |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | 基于 GCP e2-micro 的免费分布式托管(已由 ADR-0016 取代,文件已删除) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | 无需绑卡的托管:Cloudflare Pages、Render、Neon、R2(编写中) |
-| [ADR-0019](adr/ADR-0019-ontology-manager.md) | 本体管理器(提案) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | 本体管理器(已采纳) |
 
 ## database/
 
