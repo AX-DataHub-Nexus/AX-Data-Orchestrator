@@ -1,5 +1,6 @@
 import logging
 
+import pytest
 from fastapi.testclient import TestClient
 
 from udcp.main import app
@@ -105,3 +106,13 @@ def test_public_status_names_components_only():
     assert set(body["components"].values()) <= {"UP", "DOWN"} and body["status"] in ("UP", "DEGRADED")
     assert body["components"]["database"] == "UP" and body["components"]["worker"] == "UP"
     assert "environment" not in body and "error" not in r.text.lower()
+
+
+@pytest.mark.parametrize("code,word", [(200, "UP"), (404, "UP"), (403, "DOWN"), (500, "DOWN")])
+def test_storage_is_up_only_when_the_bucket_answers_our_key(monkeypatch, code, word):
+    import httpx
+
+    from udcp import main
+    monkeypatch.setattr(main, "_STATUS", dict(main._STATUS))  # do not leave the fake verdict in the cache
+    monkeypatch.setattr(main.storage, "_call", lambda *a: httpx.Response(code))
+    assert main._status_now()["components"]["storage"] == word

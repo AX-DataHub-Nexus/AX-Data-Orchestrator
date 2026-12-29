@@ -25,9 +25,10 @@ from sqlalchemy import text
 
 from . import billing
 from .audit import record
-from .db import tenant_session
+from .db import engine, tenant_session
+from .auth import Principal
 from .errors import UdcpError
-from .platform_admin import set_tenant_state
+from .platform_admin import audit_in, set_tenant_state
 from .provisioning import system_engine
 
 
@@ -152,6 +153,23 @@ def waitlist() -> list[dict]:
                 .mappings()]
 
 
+def unblock(sub: str, by: str) -> None:
+    """Lift both blocks of one person: the account blacklist (Postgres) and the session block (Valkey). All or nothing."""
+    from . import session
+    with system_engine().connect() as c:
+        bid = c.execute(text("select id from platform.account_blocks where user_sub = :s and lifted_at is null"), {"s": sub}).scalar()
+        emails = list(c.execute(text("select distinct email from platform.memberships where user_sub = :s"), {"s": sub}).scalars())
+    with engine.begin() as c:
+        if bid is not None:
+            c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": f"cli:{by}"})
+            audit_in(c, Principal(f"cli:{by}", None), "member.unblocked", "user", sub, {"block_id": bid}, None)
+        for e in emails or [None]:
+            if c.execute(text("select platform.account_blocked(:s, :e)"), {"s": sub, "e": e}).scalar():
+                raise UdcpError("AUTH.ACCOUNT_BLOCKED", "still blocked: the same email is blocked under another account id")
+        if not session.unblock(sub) and bid is None:  # last: a Valkey failure rolls the lift back
+            raise UdcpError("VAL.NOT_FOUND", f"no live block for {sub}")
+
+
 def today() -> list[str]:
     """Counts only, never an address: safe to paste into a chat."""
     with system_engine().connect() as c:
@@ -239,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{a.slug}: balance {adjust_credits(a.slug, a.amount, a.reason, a.by)}")
         elif a.cmd in ("block", "unblock"):
             from . import session
-            session.block(a.sub) if a.cmd == "block" else session.unblock(a.sub)
+            session.block(a.sub) if a.cmd == "block" else unblock(a.sub, a.by)
             logging.getLogger("udcp.admin").warning("operator %s: %s %s", a.by, a.cmd, a.sub)
             print(f"{a.sub}: {'blocked, every session ended' if a.cmd == 'block' else 'unblocked'}")
         else:

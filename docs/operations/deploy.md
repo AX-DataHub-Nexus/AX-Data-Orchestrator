@@ -87,6 +87,27 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
 ### R7-6. 내부 오류 메일
 `UDCP_PLATFORM_ADMINS`가 있으면 켜진다(`udcp/alerts.py`, 새 서비스 없음). API가 500으로 답하거나 작업이 내부 오류로 끝내 실패하면 운영자에게 메일을 보낸다: 같은 오류(코드 + 경로 템플릿 또는 작업 종류)는 첫 건을 바로, 그다음은 한 시간에 한 번 모아서. 전체 하루(UTC) 20통(`UDCP_ALERT_MAILS_PER_DAY`), 받는 사람이 여럿이면 Brevo 300통에는 통마다 사람 수 + 1로 센다. 운영은 스윕이 최대 1시간 간격이라 모음 메일이 그만큼 더 늦을 수 있다. **DB가 멈추면** 무료 한도 계량이 발송을 막아 메일은 DB가 돌아온 뒤에 온다. 502~504(외부 시스템·한도)는 대상이 아니다.
 
+### R7-7. 차단된 사람의 삭제 요청
+차단된 사람은 로그인할 수 없어 탈퇴(`DELETE /api/v1/me`)를 직접 못 한다. 요청은 고객 지원 메일로 받는다. 처리 기한과 보관할 수 있는 항목은 법률 검토로 확인한다(확인 필요).
+1. 요청 메일이 그 계정의 Google 이메일에서 왔는지 본다. 다르면 그 주소로 답장해 본인인지 확인한다. 신분증 사본은 받지 않는다.
+2. `/admin/members`에서 회원을 열어 혼자 소유한 워크스페이스가 있는지 본다. 있으면 본인이 먼저 삭제하거나 다른 소유자에게 넘겨야 탈퇴가 된다. 정지된 워크스페이스는 재개해야 본인이 삭제할 수 있다.
+3. `/admin/blocks`에서 사유("삭제 요청 처리")를 적고 차단을 해제한 뒤, 본인에게 로그인해서 워크스페이스 삭제와 탈퇴를 하도록 안내한다. 그동안은 다른 기능도 쓸 수 있으므로 시간을 정해 두고 지켜본다.
+4. 탈퇴를 확인하면(회원 상세에 워크스페이스가 없음) 필요한 경우 같은 회원을 다시 차단한다. 이때는 이메일 없이 계정 식별자로만 막힌다.
+5. 이용 제한 기록과 약관 동의 기록은 처리방침 3항대로 남는다. 답장에 남는 항목과 백업 사본이 최대 14일 뒤 없어진다는 점을 적는다.
+
+### R7-8. 운영자 본인이 잠겼을 때
+화면과 대화에서는 운영자 계정(`UDCP_PLATFORM_ADMINS`)을 차단하지 않는다. 그래도 로그인이 안 되면 아래 순서로 본다.
+1. `/admin`만 404면 차단이 아니다. Render의 `UDCP_PLATFORM_ADMINS`에 주소가 정확히 하나인지 보고(둘 이상이면 아무도 운영자가 아니다) 다시 로그인한다.
+2. 로그인 화면에 이용 제한 안내가 나오면 Neon 콘솔의 SQL Editor(DB `udcp`)에서 해제한다. 운영 DB를 바꾸는 일이므로 운영자가 직접 한다. (로컬 Postgres에서만 확인, Neon에서는 미검증)
+```sql
+set role udcp_owner;
+select id, user_sub, email, reason, created_at from platform.account_blocks_list() where lifted_at is null;
+select platform.account_unblock(<위에서 찾은 id>, 'operator recovery');
+reset role;
+```
+3. 그래도 거절되면(`PERM.DENIED`) 세션 저장소에 차단 키가 남은 것이다. 로컬이나 두 저장소에 닿는 환경에서는 `python -m udcp.admin unblock google:<계정 식별자>`가 DB와 세션 저장소를 함께 푼다(하나라도 실패하면 "unblocked"를 출력하지 않는다). 운영 Render Key Value는 사설망 전용이라 운영자 PC에서 이 명령이 닿지 않는다. 대신 이 저장소는 영구 저장이 없어서 다시 시작되면 키가 사라진다(모든 사람이 로그아웃된다).
+4. Google 계정 자체를 잃었으면 Google 계정 복구가 먼저다. 다른 주소로 바꾸려면 Render의 `UDCP_PLATFORM_ADMINS`를 새 주소 하나로 바꾸고 다시 배포한다.
+
 ### R8. 점검(주 1회)
 Render Metrics의 Outbound Bandwidth(5GB), Neon 사용량(CU-시간 100, 송신 5GB), Pages Functions 요청 수(하루 10만), Actions backup 실행 기록.
 

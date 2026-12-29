@@ -13,6 +13,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from functools import cache
+from urllib.parse import quote
 
 import redis
 
@@ -93,10 +94,12 @@ def _mail(fp: str, n: int, first: float, last: float, trace_id: str) -> bool:
 
     def at(t: float) -> str:
         return f"{datetime.fromtimestamp(t, timezone.utc):%Y-%m-%d %H:%M:%S} (UTC)"
+    link = (f"{config.CONSOLE_URL}/admin/jobs?group=failed&kind={quote(where[4:], safe='')}\n\n"
+            if where.startswith("job ") else "")
     try:
         mail.send(sorted(config.operators()), f"[Nexus] 서버 내부 오류 {n}건: {code}",
                   f"서버에서 내부 오류가 발생했어요.\n\n오류 코드: {code}\n설명: {CATALOG[code]['ko']}\n위치: {where}\n"
-                  f"횟수: {n}건 (지난 알림 이후)\n처음: {at(first)}\n마지막: {at(last)}\n마지막 추적 ID: {trace_id}\n\n"
+                  f"횟수: {n}건 (지난 알림 이후)\n처음: {at(first)}\n마지막: {at(last)}\n마지막 추적 ID: {trace_id}\n\n{link}"
                   "추적 ID로 서버 로그를 찾아 주세요. 같은 오류는 한 시간에 한 번만 모아서 알려 드려요.\n")
         return True
     except Exception as e:  # noqa: BLE001  mail.py already maps failures; whatever it is, only log it

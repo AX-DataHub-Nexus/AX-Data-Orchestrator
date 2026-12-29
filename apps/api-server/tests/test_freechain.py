@@ -123,6 +123,18 @@ def test_streaming_fails_over_before_any_text_and_strips_gemini_fields(monkeypat
     assert "extra_content" not in sent[1][2][0]["tool_calls"][0] and "extra_content" in msgs[0]["tool_calls"][0]
 
 
+def test_status_shows_rest_and_last_error_without_calling_or_leaking(monkeypatch):
+    monkeypatch.setattr(freechain, "_last_error", {})
+    fake_post(monkeypatch, {"api.groq.com": resp(429, headers={"retry-after": "30"}), "api.cerebras.ai": resp(200, OK)})
+    assistant._call(None, "free", {"model": "auto", "messages": []})
+    monkeypatch.setattr(assistant.httpx, "post", lambda *a, **k: pytest.fail("status must not call a provider"))
+    st = {s["id"]: s for s in freechain.status()}
+    assert list(st) == [n for n, *_ in freechain.CHAIN]
+    assert 25 < st["groq"]["resting_s"] <= 30 and st["groq"]["last_error"]["code"] == "AI.RATE_LIMITED" and st["groq"]["last_error"]["at"]
+    assert st["cerebras"] == {"id": "cerebras", "configured": True, "resting_s": 0, "last_error": None}
+    assert st["cohere"]["configured"] is False and "SECRET" not in json.dumps(freechain.status())
+
+
 def test_model_ids_are_overridable(monkeypatch):
     monkeypatch.setenv("UDCP_AI_FREE_GROQ_MODEL", "llama-x")
     assert freechain.configured()[0] == ("groq", "https://api.groq.com/openai/v1", KEYS["GROQ_API_KEY"], "llama-x")
