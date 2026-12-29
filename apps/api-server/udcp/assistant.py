@@ -56,7 +56,9 @@ router = APIRouter(prefix="/api/v1", dependencies=[Depends(_people_only)])
 log = logging.getLogger("udcp.assistant")
 # Every workspace gets billing.FREE_MESSAGES calls a month on this model, on the operator's key; after that, and for the
 # other models in billing.PRICES, calls spend credits. A workspace's own key reaches any model at no credit cost.
-FREE_MODEL = os.environ.get("UDCP_AI_FREE_MODEL", "gemini:gemini-3.5-flash-lite")
+# With the operator's free-model router configured (deploy/freellm-space) it is the default; UDCP_AI_FREE_MODEL still wins.
+FREE_MODEL = os.environ.get("UDCP_AI_FREE_MODEL") or (
+    "freellmapi:auto" if os.environ.get("UDCP_AI_FREELLMAPI_URL") else "gemini:gemini-3.5-flash-lite")
 # Product decision (2026-12-23): chat and pipelines run on FREE_MODEL only and the UI hides the picker. The
 # multi-provider path below stays tested (tests turn this on) so it can come back without a rewrite.
 MODEL_CHOICE = False

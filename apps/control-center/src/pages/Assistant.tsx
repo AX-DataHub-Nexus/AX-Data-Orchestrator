@@ -21,7 +21,7 @@ const AiKeys = page(() => import('../components/assistant/AiKeys').then((m) => m
 // a pasted string that looks like a key: the only time the composer repeats the key warning
 const KEYISH = /\b(sk-|sk_live_|AIza|github_pat_|ghp_|hf_|xox[abp]-)|[A-Za-z0-9_-]{32,}/
 
-// Gemini only (the server enforces it): a monthly free allowance, then credits; a workspace's own Gemini key costs no credits.
+// The server's free model only (the FreeLLMAPI router when configured, else Gemini; the server enforces it): a monthly free allowance, then credits; a workspace's own Gemini key costs no credits.
 // The AI proposes; a person approves through the normal endpoints.
 type Msg = ChatTurn & { proposals?: Proposal[] }
 
@@ -72,7 +72,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
     document.addEventListener('visibilitychange', onShow)
     return () => { document.removeEventListener('visibilitychange', onShow); modelsReq.current?.abort() }
   }, [ws, loadModels])
-  // the server answers on its default (Gemini) only, so there is nothing to pick
+  // the server answers on its default (free model) only, so there is nothing to pick
   const fp = models?.providers.find((p) => models.default.startsWith(`${p.id}:`))
   const ready = !!fp?.configured && !fp.failed
 
