@@ -25,6 +25,7 @@ USER udcp
 EXPOSE 8000
 # $PORT: Render sets it (default 8000 elsewhere). --no-proxy-headers: X-Forwarded-For from Render's proxy can be forged;
 # the real client IP comes from X-Client-IP, trusted only behind the origin lock in udcp/main.py (ADR-0016 §1).
-# 40 open connections at most (512 MB, one process; health checks and the uptime probe fit in the headroom); on
-# SIGTERM drain requests for up to 10 s, then main.SHUTDOWN_JOIN 15 s for the worker: inside Render's 30 s grace.
-CMD ["sh", "-c", "exec uvicorn udcp.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-proxy-headers --limit-concurrency 40 --timeout-graceful-shutdown 10"]
+# No --limit-concurrency: it counts idle keep-alive connections, so slow clients made livez answer 503. The limits live in
+# udcp/main.py (BodyLimit READING, InFlight IN_FLIGHT; livez exempt). On SIGTERM drain
+# requests for up to 10 s, then main.SHUTDOWN_JOIN 15 s for the worker: inside Render's 30 s grace.
+CMD ["sh", "-c", "exec uvicorn udcp.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-proxy-headers --timeout-graceful-shutdown 10"]

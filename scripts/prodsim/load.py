@@ -308,8 +308,8 @@ def poll() -> None:
 
 def slowloris() -> None:
     """N connections each send a POST with Content-Length 4096 and then 1 byte every 2 s. While they hang, livez and an
-    authenticated GET are timed. BodyLimit should end each after BODY_SECONDS (30 s); --limit-concurrency 40 should
-    answer the rest 503 at once."""
+    authenticated GET are timed. BodyLimit should end each after BODY_SECONDS (20 s); past READING slow
+    bodies the rest get 503 at once, while livez and the GET stay 200."""
     n, hold = int(os.environ.get("CONNS", "150")), float(os.environ.get("HOLD", "45"))
     host, port = BASE.split("//")[1].split(":")
     results, lock = {}, threading.Lock()
