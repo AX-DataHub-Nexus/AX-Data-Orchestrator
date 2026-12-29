@@ -917,3 +917,4 @@
 - 비밀 값은 운영자 PC `~/.udcp/`(0600)에만 있다. GitHub `backup` 환경에 BACKUP_DSN 설정. R2 `cdp-product-002` 잠금 규칙 7일.
 - Neon이 18이라 backup.yml을 postgresql-client-18로 바꿨다. 로컬 복원 리허설(postgres:17)은 18 덤프로 아직 안 해봤다.
 - 남음: Render 서비스·비밀 파일, Pages 배포, R2 토큰, Brevo, Google 운영 리디렉션 URI, UptimeRobot.
+- 2026-12-29 라이브(사용자 승인 "실제 라이브까지"): Render `srv-dcpgk3ui0phs73ct35ng`(free, singapore, 브랜치 feat/p1-p2-connectors-webhooks-e2e@53386dd, 자동 배포 끔), KV `red-dcpgd7mk1f9s73encarg`(free, noeviction), Pages `ax-cdp-product`(RENDER_ORIGIN·ORIGIN_SECRET 비밀). 확인: livez 200(직접·Pages), 직접 /me 404(OriginLock), Pages /status api·database·cache·worker UP, storage DOWN(R2 토큰 전), /auth/login → Google 302(PKCE, 운영 리디렉션). 실제 Google 로그인·메일·업로드는 아직 안 해봤다.
