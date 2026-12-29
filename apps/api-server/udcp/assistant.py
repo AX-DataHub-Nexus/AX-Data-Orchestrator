@@ -1093,7 +1093,7 @@ def _safe_proposals(proposals: list) -> list:
 
 
 def _answer(body: ChatIn, request: Request, ctx: TenantCtx, emit=None) -> dict:
-    trace = request.state.trace_id
+    trace = request.state.trace_id if request else None
     if body.conversation_id:
         body = body.model_copy(update={"history": _turns(ctx, body.conversation_id)})
     # moderation (ADR-0018) before any model sees the message: profanity is never sent, abuse may block the account
