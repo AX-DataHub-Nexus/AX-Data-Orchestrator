@@ -17,7 +17,7 @@ Nexus(代号 UDCP)是一个由 AI 辅助的数据平台。你可以接入 HTTP A
 | 控制台 | React 19、Vite 8、TypeScript 7、Tailwind CSS 4、Three.js 0.188、React Flow(`@xyflow/react`)、Playwright |
 | 对象存储 | 兼容 S3:本地使用 SeaweedFS,生产使用 Cloudflare R2 |
 | 认证 | 由 API 直接处理的 Google OIDC(BFF),密封会话 Cookie;本地开发登录仅在开发环境可用 |
-| AI | Gemini;可选的自托管 freellmapi 路由;工作区 BYOK 密钥(Anthropic、OpenAI、Gemini 等) |
+| AI | 免费额度提供商自动切换(Groq、Cerebras、OpenRouter、Mistral、Gemini、Cohere、NVIDIA);工作区 BYOK 密钥(Anthropic、OpenAI、Gemini 等) |
 | 密钥管理 | 信封加密(租户 DEK,KEK 开发时来自 env 密钥环,生产时来自密钥文件) |
 | 可观测性 | OpenTelemetry、Prometheus、Loki、Tempo、Grafana(本地);通过 OTLP 接入 Grafana Cloud(生产) |
 | CI | GitHub Actions、Dependabot |
@@ -31,7 +31,7 @@ flowchart LR
   A --> G[Google OIDC]
   A --> P[(Postgres 17<br/>RLS + 按租户 schema)]
   A --> V[(Valkey<br/>会话、限流)]
-  A --> AI[AI 提供商<br/>Gemini / freellmapi / BYOK]
+  A --> AI[AI 提供商<br/>free:auto / BYOK]
   W[Worker] --> P
   W --> S[(S3: SeaweedFS / R2)]
   W --> SRC[数据源<br/>HTTP, DB, S3]
@@ -101,13 +101,9 @@ cd apps/control-center && npm install && npm run dev   # 控制台:http://127.0.
 
 ### 可选:免费 AI 模型路由
 
-你可以自行部署 [freellmapi](https://github.com/tashfeenahmed/freellmapi)(MIT),作为本地 OpenAI 兼容路由,例如 `http://localhost:3001/v1`。在 `.env` 中设置以下变量,API 就会使用它:
+在 `.env` 中设置 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` 中任意一个(免费额度密钥),默认模型即为 `free:auto`:API 按此顺序尝试各提供商,遇到限流或故障时切换到下一个(`apps/api-server/udcp/freechain.py`)。设置 `UDCP_AI_FREE_MODEL` 时以它为准。
 
-- `UDCP_AI_FREE_MODEL`
-- `UDCP_AI_FREELLMAPI_URL`
-- `FREELLMAPI_API_KEY`
-
-如果这些变量和 `GEMINI_API_KEY` 都未设置,AI 功能会显示为"未配置"。
+一个都没有时,AI 功能显示为“未配置”。
 
 ## 配置
 

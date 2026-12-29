@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .config import APP_ENV, EGRESS_IPS
-from . import freellm, freetier, metrics, ratelimit, storage, tracing
+from . import freetier, metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
 from .redact import install as install_redaction
@@ -159,8 +159,7 @@ class BodyLimit:
 
 class OriginLock:
     """ADR-0016 §1, outermost: with UDCP_ORIGIN_SECRET set, only the Pages Function (which adds X-Origin-Auth) gets in;
-    everything else is a 404, except the uptime probe on LIVEZ and the FreeLLMAPI router's backup target (freellm.PATH,
-    called by the router itself and guarded by its own bearer token; the client IP is not trusted there). Only then is X-Client-IP (CF-Connecting-IP, set by the
+    everything else is a 404, except the uptime probe on LIVEZ. Only then is X-Client-IP (CF-Connecting-IP, set by the
     Function after dropping the incoming one) trusted as the client address for rate limits, free-tier and audit."""
 
     def __init__(self, app):
@@ -169,7 +168,7 @@ class OriginLock:
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "lifespan"):  # no websockets here: refuse them before anything else runs
             return await send({"type": "websocket.close", "code": 1008})
-        if scope["type"] != "http" or not ORIGIN_SECRET or scope["path"] in (LIVEZ, freellm.PATH):
+        if scope["type"] != "http" or not ORIGIN_SECRET or scope["path"] == LIVEZ:
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
         if not hmac.compare_digest(headers.get(b"x-origin-auth", b""), ORIGIN_SECRET):
@@ -261,7 +260,6 @@ app.include_router(pipelines_router)
 app.include_router(apitokens_router)
 app.include_router(webhooks_router)
 app.include_router(platform_admin_router)
-app.include_router(freellm.router)
 
 
 @app.get(LIVEZ)

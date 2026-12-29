@@ -60,15 +60,6 @@ def put(key: str, body: bytes) -> str:
     return key
 
 
-def overwrite(key: str, body: bytes) -> None:
-    """Replace in place. Only for platform keys outside RAW (system/...), never for tenant data."""
-    if not key.startswith("system/"):
-        raise ValueError("overwrite is for system/ keys only")
-    r = _call("PUT", key, body)
-    if r.status_code != 200:
-        raise UdcpError("STORAGE.UNAVAILABLE", f"put {r.status_code}")
-
-
 def delete(key: str) -> None:
     """Idempotent: a missing object counts as deleted (purges are retried)."""
     r = _call("DELETE", key)

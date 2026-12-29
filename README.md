@@ -17,7 +17,7 @@ Nexus (codename UDCP) is an AI-assisted data platform. You connect data sources 
 | Console | React 19, Vite 8, TypeScript 7, Tailwind CSS 4, Three.js 0.188, React Flow (`@xyflow/react`), Playwright |
 | Object storage | S3-compatible: SeaweedFS locally, Cloudflare R2 in production |
 | Auth | Google OIDC handled by the API (BFF), sealed session cookies; a local dev login exists in development only |
-| AI | Gemini; optional self-hosted freellmapi router; BYOK workspace keys (Anthropic, OpenAI, Gemini, ...) |
+| AI | Free-tier providers with failover (Groq, Cerebras, OpenRouter, Mistral, Gemini, Cohere, NVIDIA); BYOK workspace keys (Anthropic, OpenAI, Gemini, ...) |
 | Secrets | Envelope encryption (tenant DEK, KEK from an env keyring in development, a secret file in production) |
 | Observability | OpenTelemetry, Prometheus, Loki, Tempo, Grafana (local); Grafana Cloud via OTLP (production) |
 | CI | GitHub Actions, Dependabot |
@@ -31,7 +31,7 @@ flowchart LR
   A --> G[Google OIDC]
   A --> P[(Postgres 17<br/>RLS + schema per tenant)]
   A --> V[(Valkey<br/>sessions, rate limits)]
-  A --> AI[AI providers<br/>Gemini / freellmapi / BYOK]
+  A --> AI[AI providers<br/>free:auto / BYOK]
   W[Worker] --> P
   W --> S[(S3: SeaweedFS / R2)]
   W --> SRC[Data sources<br/>HTTP, DB, S3]
@@ -99,15 +99,11 @@ Other commands:
 
 > Warning: never run `docker compose down -v` casually. It deletes the data volumes.
 
-### Optional: free AI model router
+### Optional: free AI providers
 
-You can run [freellmapi](https://github.com/tashfeenahmed/freellmapi) (MIT) yourself as a local OpenAI-compatible router, for example at `http://localhost:3001/v1`. Point the API at it with these variables in `.env`:
+Set any of `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` in `.env` (free-tier keys). The default model becomes `free:auto`: the API tries those providers in that order and moves on when one is rate-limited or down (`apps/api-server/udcp/freechain.py`). `UDCP_AI_FREE_MODEL` overrides it; an OpenAI-compatible router of your own works as `UDCP_AI_FREE_MODEL=openai:<model>` with `UDCP_AI_OPENAI_URL` and `OPENAI_API_KEY`.
 
-- `UDCP_AI_FREE_MODEL`
-- `UDCP_AI_FREELLMAPI_URL`
-- `FREELLMAPI_API_KEY`
-
-Without them (and without `GEMINI_API_KEY`), AI features report "not configured".
+Without any of them, AI features report "not configured".
 
 ## Configuration
 
