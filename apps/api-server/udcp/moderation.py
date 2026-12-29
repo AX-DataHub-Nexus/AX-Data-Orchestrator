@@ -28,9 +28,9 @@ import unicodedata
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
+from . import config
 from .audit import record
 from .auth import Principal, TenantCtx, memberships_of
-from .config import operators
 from .db import engine, tenant_session
 from .errors import UdcpError
 from .platform_admin import ReasonIn, audit_in, audit_op, operator
@@ -233,8 +233,9 @@ def _h(sub: str) -> str:
 
 
 def _is_operator(sub: str, email: str | None) -> bool:
-    """By the email given, or the one on this id's memberships (as the member list shows it)."""
-    ops = operators()
+    """By the email given, or the one on this id's memberships (as the member list shows it). The configured list, not
+    operators(): a stray second address closes the console, and must not also expose the operator to an automatic block."""
+    ops = config.PLATFORM_ADMINS
     if not ops:
         return False
     with engine.connect() as c:
@@ -267,8 +268,19 @@ def block_account(sub: str, email: str | None, reason: str, tenant_id, actor: st
     log.warning("account blocked subject=%s reason=%s", _h(sub), reason)
     by = {"actor_type": "user", "actor_id": actor} if actor.startswith("operator:") else \
         {"actor_type": "system", "actor_id": actor.removeprefix("system:")}
-    failed = 0
-    for m in memberships_of(sub):
+    try:  # before the workspace cleanup: nothing that fails there may leave a session open
+        session.block(sub)  # every session ends now; also refuses sign-in while Valkey keeps the key
+        ended = True
+    except UdcpError:
+        ended = False
+        log.error("account block: sessions not ended (session store unreachable) subject=%s", _h(sub))
+    failed, workspaces = 0, []
+    try:
+        workspaces = memberships_of(sub)
+    except Exception:  # noqa: BLE001 -- the block stands: report the cleanup as unfinished, never a 500 that hides it
+        failed = 1
+        log.exception("account block: workspaces unreadable subject=%s", _h(sub))
+    for m in workspaces:
         tid = m["tenant_id"]
         try:
             with tenant_session(tid, sub) as s:
@@ -296,12 +308,6 @@ def block_account(sub: str, email: str | None, reason: str, tenant_id, actor: st
         except Exception:  # noqa: BLE001 -- the rest still close; the record already refuses sign-in
             failed += 1
             log.exception("account block: workspace cleanup failed subject=%s", _h(sub))
-    try:
-        session.block(sub)  # every session ends now; also refuses sign-in while Valkey keeps the key
-        ended = True
-    except UdcpError:
-        ended = False
-        log.error("account block: sessions not ended (session store unreachable) subject=%s", _h(sub))
     return {"blocked": bool(new), "cleanup_failed": failed, "sessions_ended": ended}
 
 
@@ -343,15 +349,18 @@ def block_member(sub: str, body: ReasonIn, request: Request, p: Principal = Depe
 @router.post("/account-blocks/{bid}/lift")
 def lift_block(bid: int, request: Request, body: ReasonIn | None = None, p: Principal = Depends(operator)):
     """Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.
-    Recorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent."""
+    Recorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.
+    still_blocked: another account with the same address is blocked too, so sign-in stays refused."""
     from . import session
     with engine.begin() as c:
+        email = c.execute(text("select email from platform.account_blocks_list() where id = :i"), {"i": bid}).scalar()
         sub = c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": p.email}).scalar()
         if sub is None:
             raise UdcpError("VAL.NOT_FOUND", "no live block with that id")
         audit_in(c, p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason if body else None},
                  request.state.trace_id)
+        still = bool(c.execute(text("select platform.account_blocked(:s, :e)"), {"s": sub, "e": email}).scalar())
         session.unblock(sub)  # last, inside the transaction: Valkey down rolls the lift back, so it can be retried
     log.warning("operator %s lifted account block %d subject=%s trace_id=%s", _h(p.sub), bid, _h(sub),
                 request.state.trace_id)
-    return {"id": bid, "lifted": True}
+    return {"id": bid, "lifted": True, "still_blocked": still}

@@ -399,7 +399,8 @@ def jobs(group: Literal["failed", "running", "done"] | None = None, kind: str | 
 
 
 @router.get("/jobs/{jid}")
-def job(jid: uuid.UUID, p: Principal = Depends(operator)):
+def job(jid: uuid.UUID, request: Request, p: Principal = Depends(operator)):
+    audit_op(p, "job.viewed", "job", str(jid), None, request.state.trace_id)
     with engine.connect() as c:
         found = _rows(c, "select * from platform.admin_job(:j)", j=jid)
         if not found:

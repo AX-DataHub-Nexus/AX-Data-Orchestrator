@@ -359,11 +359,70 @@ def test_cli_unblock_lifts_the_database_block_too(ws, lift, op, monkeypatch, cap
     assert live_block(u.id)
     moderation.block_account(twin, u.email, "operator.manual", None, "system:moderation", None)
     assert admin.main(["--by", "ops", "unblock", u.id]) == 1  # the same email stays blocked under another id
-    assert live_block(u.id) and "unblocked" not in capsys.readouterr().out
+    out = capsys.readouterr()
+    assert live_block(u.id) is None and "unblocked" not in out.out and twin in out.err
     assert admin.main(["--by", "ops", "unblock", twin]) == 0
-    assert admin.main(["--by", "ops", "unblock", u.id]) == 0
-    assert "unblocked" in capsys.readouterr().out and live_block(u.id) is None
+    assert "unblocked" in capsys.readouterr().out and live_block(twin) is None
     assert trail(u.id, "member.unblocked")[0][0] == "cli:ops"
     assert session.start({"sub": u.id, "email": u.email})
     assert admin.main(["--by", "ops", "unblock", u.id]) == 1  # nothing left to lift: not a success
     assert "unblocked" not in capsys.readouterr().out
+
+
+def test_a_session_the_block_missed_ends_at_the_next_refresh(ws, lift, op, monkeypatch):
+    """The store was down during the block, or the block sits on another account with the same address."""
+    u, tid = ws
+    lift(u.id)
+    twin = f"google:zz-test-{uuid.uuid4().hex}"
+    lift(twin)
+    mine = h(u)  # taken before the block; asking the helper again would try to sign in
+    moderation.block_account(twin, u.email, "operator.manual", None, "system:moderation", None)
+    assert client.get("/api/v1/me", headers=mine).status_code == 200  # not checked on every request
+    with monkeypatch.context() as m:
+        m.setattr(session, "TOUCH_EVERY", 0)
+        assert client.get("/api/v1/me", headers=mine | {"X-Poll": "1"}).status_code == 401
+    assert client.get("/api/v1/me", headers=mine).status_code == 401  # gone, not only refused
+
+
+def test_sessions_end_even_if_the_workspaces_cannot_be_read(ws, lift, op, monkeypatch):
+    u, tid = ws
+    lift(u.id)
+    mine = h(u)
+    with monkeypatch.context() as m:
+        m.setattr(moderation, "memberships_of", lambda sub: (_ for _ in ()).throw(RuntimeError("x")))
+        out = moderation.block_account(u.id, u.email, "operator.manual", None, "system:moderation", None)
+    assert out == {"blocked": True, "cleanup_failed": 1, "sessions_ended": True}
+    assert client.get("/api/v1/me", headers=mine).status_code == 401
+
+
+def test_a_lift_says_when_the_address_is_still_blocked(ws, lift, op):
+    u, _ = ws
+    twin = f"google:zz-test-{uuid.uuid4().hex}"
+    lift(u.id)
+    lift(twin)
+    for sub in (u.id, twin):
+        moderation.block_account(sub, u.email, "operator.manual", None, "system:moderation", None)
+
+    def up(sub):
+        return client.post(f"/api/v1/admin/account-blocks/{live_block(sub).id}/lift", headers=h(op), json={"reason": "x"}).json()
+    assert up(u.id)["still_blocked"] is True and up(twin)["still_blocked"] is False
+
+
+def test_cli_block_reaches_the_tokens_and_the_record(ws, lift, capsys):
+    from udcp import admin
+    u, tid = ws
+    lift(u.id)
+    token = client.post("/api/v1/api-tokens", headers=h(u, tid), json={"name": "mine"}).json()["token"]
+    assert admin.main(["--by", "ops", "block", u.id]) == 0 and live_block(u.id)
+    assert client.get("/api/v1/datasets", headers=bearer(token)).status_code == 401
+    assert trail(u.id, "member.blocked")[0][0] == "cli:ops"
+    assert admin.main(["--by", "ops", "block", u.id]) == 0  # repeating finishes what a failure left
+
+
+def test_a_stray_second_operator_address_never_exposes_the_operator(ws, monkeypatch):
+    u, tid = ws
+    monkeypatch.setattr(config, "PLATFORM_ADMINS", frozenset({u.email, "stray@example.com"}))
+    monkeypatch.setattr(config, "PLATFORM_ADMINS_ALLOW_MANY", False)
+    with pytest.raises(UdcpError):
+        moderation.block_account(u.id, u.email, "security.exploit_extraction", tid, "system:moderation", None)
+    assert live_block(u.id) is None

@@ -35,7 +35,9 @@ def install() -> None:
     def factory(*args, **kwargs):
         rec = base(*args, **kwargs)
         if rec.name == "uvicorn.access" and isinstance(rec.args, tuple):  # its formatter unpacks args: keep the tuple
-            rec.args = tuple(redact(a) if isinstance(a, str) else a for a in rec.args)
+            # the operator console searches by address: its query strings never reach the log
+            rec.args = tuple(redact(a.split("?")[0] if a.startswith("/api/v1/admin/") else a) if isinstance(a, str) else a
+                             for a in rec.args)
         else:
             rec.msg, rec.args = redact(rec.getMessage()), None
         if rec.exc_info:

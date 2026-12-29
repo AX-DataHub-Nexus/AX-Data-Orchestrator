@@ -21,7 +21,9 @@ const memberUrl = (sub: string) => `/admin/members/${encodeURIComponent(sub)}`
 
 const liftAction = (name: string, id: number): Action => ({
   title: `${name} 이용 제한 해제`, body: '다시 로그인할 수 있어요. 폐기된 API 토큰, 닫힌 대화, 취소된 작업은 돌아오지 않아요.',
-  ok: '제한 해제', tone: 'primary', done: '이용 제한을 해제했어요', run: (reason) => post(`/admin/account-blocks/${id}/lift`, { reason }),
+  ok: '제한 해제', tone: 'primary',
+  done: (r) => (r as { still_blocked: boolean }).still_blocked ? '이 제한은 해제했지만, 같은 이메일의 다른 계정이 제한돼 있어 아직 로그인할 수 없어요' : '이용 제한을 해제했어요',
+  run: (reason) => post(`/admin/account-blocks/${id}/lift`, { reason }),
 })
 
 export function Members() {
@@ -57,14 +59,14 @@ export function MemberDetail({ sub }: { sub: string }) {
   const get = useGet<Detail>(`/admin/members/${encodeURIComponent(sub)}`)
   const [action, setAction] = useState<Action | null>(null)
   const [left, setLeft] = useState<BlockResult | null>(null)
-  const blockAction = (name: string, own: Detail['sole_owner_of']): Action => ({
+  const blockAction = (name: string, email: string | null, own: Detail['sole_owner_of']): Action => ({
     title: `${name} 이용 제한`, ok: '이용 제한', tone: 'danger', done: '이용을 제한했어요',
     run: async (reason) => { setLeft(null); setLeft(await post<BlockResult>(`/admin/members/${encodeURIComponent(sub)}/block`, { reason })) },
     body: (
       <>
         <p>모든 기기에서 로그아웃되고 다시 로그인할 수 없어요.</p>
         <ul className="mt-2 grid list-disc gap-1 pl-5">
-          <li>같은 이메일로 만든 다른 계정도 함께 막혀요.</li>
+          <li>{email ? '같은 이메일로 만든 다른 계정도 함께 막혀요.' : '이메일을 알 수 없어 이 계정만 막혀요. 같은 사람이 다른 계정으로 가입하는 것은 막지 못해요.'}</li>
           <li>API 토큰, 열린 대화, 기다리던 작업은 제한을 풀어도 돌아오지 않아요.</li>
           {own.length > 0 && (
             <li>혼자 소유한 워크스페이스 {own.length}곳은 그대로 남고 예약 작업도 계속 돌아요. 멈추려면 따로 정지해 주세요:{' '}
@@ -86,7 +88,7 @@ export function MemberDetail({ sub }: { sub: string }) {
                   title: `${name} 세션 강제 종료`, body: `로그인된 기기 ${data.sessions ? `${data.sessions.count}곳` : '모두'}에서 바로 로그아웃돼요. 다시 로그인하는 것은 막지 않고, 이 사람이 만든 API 토큰도 그대로예요.`,
                   ok: '세션 종료', tone: 'danger', done: '세션을 모두 종료했어요', run: (reason) => post(`/admin/members/${encodeURIComponent(sub)}/revoke-sessions`, { reason }),
                 })}>세션 강제 종료</button>
-                <button className={btn(b ? 'primary' : 'danger', 'sm')} onClick={() => setAction(b ? liftAction(name, b.id) : blockAction(name, data.sole_owner_of))}>{b ? '이용 제한 해제' : '이용 제한'}</button>
+                <button className={btn(b ? 'primary' : 'danger', 'sm')} onClick={() => setAction(b ? liftAction(name, b.id) : blockAction(name, p.email, data.sole_owner_of))}>{b ? '이용 제한 해제' : '이용 제한'}</button>
               </>} />
             {b && <p role="status" className="rounded-xl border border-err/20 bg-err-weak px-4 py-3 text-[14px] text-err">이용 제한 중 · {REASON_KO[b.reason] ?? b.reason} · {when(b.created_at)}{b.by_email && ` · 같은 이메일(${b.by_email})을 쓰는 다른 계정이 제한돼서 함께 막혔어요`}</p>}
             {b && left && (left.cleanup_failed > 0 || !left.sessions_ended) && (

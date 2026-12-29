@@ -489,12 +489,16 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "keygen" and len(sys.argv) == 3:
         sys.exit(keygen(sys.argv[2]))
-    if cmd == "usage-check":
-        sys.exit(usage_check())
-    if cmd not in ("backup", "restore-check"):
+    if cmd not in ("backup", "restore-check", "usage-check"):
         sys.exit(__doc__)
     try:
-        sys.exit(backup() if cmd == "backup" else restore_check())
+        sys.exit({"backup": backup, "restore-check": restore_check, "usage-check": usage_check}[cmd]())
     except UdcpError as e:  # a free-plan cap: stop here instead of paying (no last_ok mark, so the backup alert fires)
         print(f"{cmd}: SKIPPED (무료 한도: {e.entry['ko']} {e.detail})")
         sys.exit(2)
+    except Exception as e:  # noqa: BLE001 -- the Actions log is public and driver errors carry the database host
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            raise
+        print(f"{cmd}: FAILED ({type(e).__name__}, line {e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else '?'}). "
+              "Run it on your own machine for the details.")
+        sys.exit(1)

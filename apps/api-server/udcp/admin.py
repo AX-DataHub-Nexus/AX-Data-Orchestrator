@@ -153,21 +153,40 @@ def waitlist() -> list[dict]:
                 .mappings()]
 
 
+def block(sub: str, by: str) -> dict:
+    """The console's block from the command line: record, API tokens, sessions, workspace cleanup. Safe to repeat."""
+    from . import moderation
+    with system_engine().connect() as c:
+        email = c.execute(text("select email from platform.memberships where user_sub = :s and email is not null limit 1"), {"s": sub}).scalar()
+
+    def trail(c, new):
+        audit_in(c, Principal(f"cli:{by}", None), "member.blocked", "user", sub, {"new": bool(new)}, None)
+    return moderation.block_account(sub, email, "operator.manual", None, f"operator:cli:{by}", None, trail)
+
+
 def unblock(sub: str, by: str) -> None:
-    """Lift both blocks of one person: the account blacklist (Postgres) and the session block (Valkey). All or nothing."""
+    """Lift both blocks of one person: the account blacklist (Postgres) and the session block (Valkey), both or neither.
+    Raises after the lift if the same address is still blocked under another id: refusing the lift instead would leave two
+    such accounts holding each other blocked."""
     from . import session
     with system_engine().connect() as c:
-        bid = c.execute(text("select id from platform.account_blocks where user_sub = :s and lifted_at is null"), {"s": sub}).scalar()
+        live = c.execute(text("select id, email from platform.account_blocks where user_sub = :s and lifted_at is null"), {"s": sub}).one_or_none()
+        bid = live and live.id
         emails = list(c.execute(text("select distinct email from platform.memberships where user_sub = :s"), {"s": sub}).scalars())
+        if live and live.email:  # someone who left every workspace: only the block still knows the address
+            emails.append(live.email)
     with engine.begin() as c:
         if bid is not None:
             c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": f"cli:{by}"})
             audit_in(c, Principal(f"cli:{by}", None), "member.unblocked", "user", sub, {"block_id": bid}, None)
-        for e in emails or [None]:
-            if c.execute(text("select platform.account_blocked(:s, :e)"), {"s": sub, "e": e}).scalar():
-                raise UdcpError("AUTH.ACCOUNT_BLOCKED", "still blocked: the same email is blocked under another account id")
+        others = c.execute(text("select user_sub from platform.account_blocks_list() where lifted_at is null and user_sub <> :s "
+                                "and lower(email) = any(select lower(x) from unnest(cast(:e as text[])) x)"),
+                           {"s": sub, "e": emails}).scalars().all()
         if not session.unblock(sub) and bid is None:  # last: a Valkey failure rolls the lift back
             raise UdcpError("VAL.NOT_FOUND", f"no live block for {sub}")
+    if others:
+        raise UdcpError("AUTH.ACCOUNT_BLOCKED", f"this block is lifted, but sign-in stays refused: the same address is "
+                                                f"blocked under {', '.join(others)}")
 
 
 def today() -> list[str]:
@@ -256,10 +275,13 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "credit":
             print(f"{a.slug}: balance {adjust_credits(a.slug, a.amount, a.reason, a.by)}")
         elif a.cmd in ("block", "unblock"):
-            from . import session
-            session.block(a.sub) if a.cmd == "block" else unblock(a.sub, a.by)
+            r = block(a.sub, a.by) if a.cmd == "block" else unblock(a.sub, a.by)
             logging.getLogger("udcp.admin").warning("operator %s: %s %s", a.by, a.cmd, a.sub)
-            print(f"{a.sub}: {'blocked, every session ended' if a.cmd == 'block' else 'unblocked'}")
+            if r and not (r["sessions_ended"] and r["cleanup_failed"] == 0):
+                print(f"{a.sub}: blocked, but not finished (sessions ended: {r['sessions_ended']}, workspaces not cleaned "
+                      f"up: {r['cleanup_failed']}). Run it again.", file=sys.stderr)
+                return 1
+            print(f"{a.sub}: {'blocked, every session ended' if r else 'unblocked'}")
         else:
             out = refund(a.order_id, a.amount, a.reason, a.by)
             print(f"{a.order_id}: {out}")

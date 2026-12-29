@@ -228,7 +228,7 @@ export const JobError = ({ j }: { j: { error_code: string | null; error_ko: stri
   ? <span className="block min-w-0">{j.error_ko && <span className="block text-[13px]">{j.error_ko}</span>}<code className="text-[12px] text-err">{j.error_code}</code></span> : <>—</>
 export const JobChip = ({ state }: { state: string }) => <Chip tone={jobTone(state)}>{JOB_KO[state] ?? state}</Chip>
 
-export type Action = { title: string; body: ReactNode; ok: string; tone: 'danger' | 'primary'; run: (reason: string) => Promise<unknown>; done: string }
+export type Action = { title: string; body: ReactNode; ok: string; tone: 'danger' | 'primary'; run: (reason: string) => Promise<unknown>; done: string | ((result: unknown) => string) }
 
 /** Confirm with a required reason (kept in the audit trail). Native dialog: focus trap and Esc. Success is a toast, a failure stays in the dialog. */
 export function ReasonDialog({ action, onClose }: { action: Action | null; onClose: (changed: boolean) => void }) {
@@ -245,7 +245,7 @@ export function ReasonDialog({ action, onClose }: { action: Action | null; onClo
   const go = async () => {
     if (!action) return
     setBusy(true); setError(null)
-    try { await action.run(reason.trim()); toast(action.done); changed.current = true; onClose(true) }
+    try { const r = await action.run(reason.trim()); toast(typeof action.done === 'string' ? action.done : action.done(r)); changed.current = true; onClose(true) }
     catch (e) { if (shown.current === action) setError(e); else toast(`${action.title}: 하지 못했어요`, 'err') }
     finally { setBusy(false) }
   }

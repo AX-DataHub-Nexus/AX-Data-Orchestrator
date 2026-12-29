@@ -36,3 +36,11 @@ def test_uvicorn_access_keeps_its_args_tuple_and_redacts_them():
         ("127.0.0.1:1", "GET", f"/x?token={CANARIES[0]}", "1.1", 200), None)
     line = AccessFormatter('%(client_addr)s "%(request_line)s" %(status_code)s').format(rec)  # raised TypeError before
     assert "GET /x" in line and CANARIES[0] not in line
+
+
+def test_operator_searches_stay_out_of_the_access_log():
+    install()
+    rec = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access", logging.INFO, "f", 1, '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1", "GET", "/api/v1/admin/members?q=hong%40example.com", "1.1", 200), None)
+    assert rec.getMessage() == '127.0.0.1:1 - "GET /api/v1/admin/members HTTP/1.1" 200'

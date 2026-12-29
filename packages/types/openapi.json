@@ -6543,7 +6543,7 @@
   "/api/v1/admin/account-blocks/{bid}/lift": {
    "post": {
     "summary": "Lift Block",
-    "description": "Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.\nRecorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.",
+    "description": "Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.\nRecorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.\nstill_blocked: another account with the same address is blocked too, so sign-in stays refused.",
     "operationId": "lift_block_api_v1_admin_account_blocks__bid__lift_post",
     "parameters": [
      {

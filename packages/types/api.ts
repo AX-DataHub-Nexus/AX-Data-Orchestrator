@@ -1459,6 +1459,7 @@ export interface paths {
          * Lift Block
          * @description Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.
          *     Recorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.
+         *     still_blocked: another account with the same address is blocked too, so sign-in stays refused.
          */
         post: operations["lift_block_api_v1_admin_account_blocks__bid__lift_post"];
         delete?: never;
