@@ -284,6 +284,58 @@ def test_inprocess_worker_sleeps_until_an_app_commit_wakes_it_and_stops_cleanly(
     assert not any(t.is_alive() for t in threads)
 
 
+def test_a_retry_is_not_held_until_the_next_sweep_and_an_idle_worker_leaves_the_db_alone(tenant, kind, monkeypatch):
+    """Hourly sweeps (production): a 5 s backoff must not wait an hour. The end of a job wakes the sweeper, nothing else."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from udcp.db import tenant_session
+    monkeypatch.setattr(worker, "SWEEP_EVERY", 3600)
+    sweeps, queries, real = [], [], worker.sweep
+    monkeypatch.setattr(worker, "sweep", lambda: (real(), sweeps.append(1)))
+
+    def flaky(j):
+        if j.attempt == 1:
+            raise UdcpError("NET.CONNECT_REFUSED")
+    worker.HANDLERS[kind] = flaky
+
+    def count(*_):
+        queries.append(1)
+    with system_engine().begin() as s:  # leftovers of other tests would be real work for the sweeper: not due today
+        mine = "in (select id from platform.tenants where slug like 'zz_test_%')"
+        s.execute(text(f"""update platform.jobs set next_attempt_at = now() + interval '1 day', lease_until = lease_until + interval '1 day',
+            deadline_at = deadline_at + interval '1 day' where state in ('RETRYING', 'INITIALIZING', 'RUNNING') and tenant_id {mine}"""))
+        s.execute(text(f"update platform.datasets set next_sync_at = now() + interval '1 day' where next_sync_at is not null and tenant_id {mine}"))
+    event.listen(system_engine(), "before_cursor_execute", count)
+    stop = threading.Event()
+    threads = worker.start_inprocess(stop)
+
+    def quiet() -> bool:
+        time.sleep(1.5)
+        before = len(queries)
+        time.sleep(worker.MIN_WAIT + 1.5)  # longer than the shortest wait: a poll would show
+        return len(queries) == before
+    try:
+        assert quiet() and len(sweeps) == 1
+        with tenant_session(tenant) as s:
+            jid = s.execute(text("insert into platform.jobs (tenant_id, kind) values (:t, :k) returning id"),
+                            {"t": tenant, "k": kind}).scalar_one()
+        start = time.monotonic()
+        while row(jid)["state"] != "COMPLETED" and time.monotonic() - start < 15:
+            time.sleep(0.2)
+        assert row(jid)["state"] == "COMPLETED" and time.monotonic() - start < 11
+        assert quiet() and len(sweeps) == 4  # start, first run ended, retry due, second run ended
+        start = time.monotonic()
+    finally:
+        stop.set()
+        worker.wake.set()  # what main.lifespan does
+        for t in threads:
+            t.join(5)
+        event.remove(system_engine(), "before_cursor_execute", count)
+        event.remove(Session, "after_commit", worker._on_commit)
+    assert not any(t.is_alive() for t in threads) and time.monotonic() - start < 2
+
+
 def test_wake_fires_after_the_commit_not_before(tenant):
     """Review M3: a slot woken before COMMIT could miss the new job and sleep for SWEEP_EVERY."""
     from sqlalchemy import event
