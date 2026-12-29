@@ -15,6 +15,7 @@ type Overview = {
 }
 const COUNTER_KO: Record<string, string> = {
   egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량',
+  firecrawl_credits: 'Firecrawl 크레딧',
 }
 const STATE_KO: Record<string, string> = { ACTIVE: '사용 중', SUSPENDED: '정지', DELETION_SCHEDULED: '삭제 예정' }
 const bytes = (n: number) => n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`

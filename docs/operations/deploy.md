@@ -33,7 +33,7 @@ psql "postgresql://neondb_owner@<직접 호스트>/udcp?sslmode=require" -v ON_E
 
 ### R4. Render
 1. 저장소를 연결하고 **Blueprint**로 `render.yaml`을 적용한다. 웹 `ax-cdp-product`와 Key Value `ax-cdp-product-kv`가 생긴다. 자동 배포는 끔(`autoDeployTrigger: off`).
-2. Blueprint가 묻는 `sync: false` 값을 넣는다: `DATABASE_URL_APP`, `DATABASE_URL_SYSTEM`, `VALKEY_HOST`(KV 내부 URL `redis://red-xxxx:6379`의 `red-xxxx`), `UDCP_ORIGIN_SECRET`(32자 이상 난수), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `UDCP_SIGNUP_ALLOW`, `GEMINI_API_KEY`, 무료 AI 키 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY`(9항). 이미 만든 Blueprint에 새 `sync: false` 값은 Dashboard에서 직접 넣는다.
+2. Blueprint가 묻는 `sync: false` 값을 넣는다: `DATABASE_URL_APP`, `DATABASE_URL_SYSTEM`, `VALKEY_HOST`(KV 내부 URL `redis://red-xxxx:6379`의 `red-xxxx`), `UDCP_ORIGIN_SECRET`(32자 이상 난수), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `UDCP_SIGNUP_ALLOW`, `GEMINI_API_KEY`, 무료 AI 키 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY`(9항), 선택 `FIRECRAWL_API_KEY`(9항). 이미 만든 Blueprint에 새 `sync: false` 값은 Dashboard에서 직접 넣는다.
 3. 고정 값은 `render.yaml`에 있다: `APP_ENV=production`, `UDCP_INPROCESS_WORKER=1`, `UDCP_WORKER_SLOTS=1`, `WEB_CONCURRENCY=1`, `UDCP_SWEEP_EVERY=3600`, `UDCP_DB_NULLPOOL=1`, `UDCP_MAX_RAW_MB=10`, `UDCP_XLSX_MAX_ROWS=15000`, `UDCP_JSONL_CACHE_MB=16`, `UDCP_SECRET_SOURCE=render`, `UDCP_KEK_FILE=/etc/secrets/udcp_kek`, `UDCP_SESSION_SECRET_FILE=/etc/secrets/udcp_session_secret`, `MAIL_TRANSPORT=brevo`, `UDCP_FREE_TIER_GUARD=on`, `UDCP_FREE_EGRESS_SOFT_MB=3000`, `UDCP_FREE_EGRESS_MB=3500`, `UDCP_FREE_EGRESS_RESERVE_MB=4000`, `CONSOLE_URL`, `S3_REGION=auto`, `S3_BUCKET_RAW=cdp-product-001`, `VALKEY_PORT=6379`. `UDCP_OTLP_URL`은 넣지 않는다(내보내기 끔).
 4. **비밀 파일**(Environment → Secret Files, Blueprint로는 못 만든다):
    - `udcp_kek`: KEK 키링 `kid:base64,…`. 환경 변수로 넣지 않는다(시작 거부).
@@ -117,6 +117,7 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 - [ ] 기본 채팅 모델은 API가 무료 등급 공급자를 직접 부르는 `free:auto`다(사용자 결정 2026-12-29: 호스팅 라우터는 Hugging Face Docker Space 유료화로 폐기). Render에 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` 중 하나라도 있으면 기본 모델이 `free:auto`이고, 이 순서로 시도해 429·5xx·시간 초과면 다음 공급자로 넘어간다(`apps/api-server/udcp/freechain.py`, 모델 id는 `UDCP_AI_FREE_<NAME>_MODEL`로 바꿈). 하나도 없으면 예전처럼 `gemini:gemini-3.5-flash-lite`.
 - [ ] 에이전트와 데이터 가공의 내용은 키를 넣은 무료 등급 공급자(Groq, Cerebras, OpenRouter, NVIDIA, Google: 미국 / Mistral: 프랑스 / Cohere: 캐나다)로 간다. 무료 등급은 학습에 쓰일 수 있다. 처리방침 4항(`Legal.tsx`)의 공급자 목록이 Render에 넣은 키와 같은지 본다. 공급자를 더하면 처리방침부터 고친다.
 - [ ] `UDCP_AI_FREE_MODEL`은 비워 둔다. 넣으면 그 값이 `free:auto`보다 먼저다(옛 값 `freellmapi:auto`는 무시된다). 옛 `UDCP_AI_FREELLMAPI_URL`, `FREELLMAPI_API_KEY`, `UDCP_FREELLM_BACKUP_TOKEN`은 Render에서 지운다.
+- [ ] `FIRECRAWL_API_KEY`(선택, firecrawl.dev/app/api-keys)를 넣으면 에이전트가 읽는 공개 페이지 주소가 Firecrawl(미국)로 간다(ADR-0005 갱신 2026-12-29). 넣기 전에 ① 처리방침 4항에 아래 Firecrawl 행을 먼저 넣고 ② 약관 5.d.1(허락 없는 상업적 이용 금지)이 우리 용도를 허용하는지 Firecrawl에 확인하고 ③ 카드·자동 충전·Smart Upgrade를 켜지 않고 ④ 키의 Set limit(per month)을 900 이하로 둔다.
 - [ ] 워크스페이스가 자기 AI 키를 등록하면 그 공급자와의 관계는 고객 책임이다. 처리방침에 그렇게 적혀 있는지 본다.
 - [ ] 처리방침 '4. 처리 위탁과 국외 이전' 표가 아래와 맞는지 본다. 바꿀 때는 `apps/control-center/src/pages/site/Legal.tsx`의 표에 붙여 넣는다(프런트엔드 담당이 반영).
 
@@ -124,6 +125,7 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 ```
 ['Google LLC', '에이전트와 데이터 가공의 AI 처리(Gemini API 유료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 이용자가 요청할 때만 보내며, Google은 이 내용을 모델 학습에 쓰지 않습니다', '미국'],
 ['Groq, Cerebras, NVIDIA, OpenRouter, Google, Mistral AI, Cohere', '에이전트와 데이터 가공의 AI 처리(무료 등급, 정해진 순서로 한 곳에 보내고 실패하면 다음 곳). 무료 등급은 입력과 출력을 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere)'],
+['SideGuide Technologies Inc.(Firecrawl)', '에이전트가 공개 웹 페이지를 읽을 때 그 페이지의 주소와, 뽑을 열 이름(기본 읽기로 내용을 얻지 못한 페이지만). 이용자의 계정 정보와 데이터셋은 보내지 않습니다', '미국'],
 ['Render Services, Inc.', '서비스 서버와 세션 캐시 운영(Render, 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Neon', '데이터베이스 운영(Neon, AWS 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Cloudflare, Inc.', '데이터셋 파일과 암호화한 백업 사본 보관(R2)', '미국 등 Cloudflare 데이터센터 소재국'],
