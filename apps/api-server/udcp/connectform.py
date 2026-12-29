@@ -188,6 +188,7 @@ def prefill(spec: dict, values) -> tuple[dict, list[str]]:
     return spec | {"fields": [f | ({"value": got[f["name"]], "filled": True} if f["name"] in got else {}) for f in spec["fields"]]}, dropped
 
 
-def blank(spec: dict) -> dict:
-    """The same form with nothing filled (a search hit names the service but not its request)."""
-    return spec | {"fields": [f | {"value": ""} for f in spec["fields"]]}
+def preset_values(key: str, **values: str) -> dict:
+    """A curated form with these values in place of its examples (read from the source's own page or directory entry)."""
+    spec = OVERRIDES[key]
+    return spec | {"fields": [f | {"value": values.get(f["name"], f["value"])} for f in spec["fields"]]}

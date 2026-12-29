@@ -54,6 +54,12 @@ def records(doc, path: str | None) -> list:
                 return v
         if doc and (err := _error_reply(doc)):
             raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}")
+        body = doc["response"].get("body") if isinstance(doc.get("response"), dict) else None
+        if isinstance(body, dict) and "items" in body:  # data.go.kr's envelope: items is the list, or holds it as item
+            node = body["items"].get("item") if isinstance(body["items"], dict) else body["items"]
+            if node:
+                return node if isinstance(node, list) else [node]
+            raise UdcpError("DATA.NO_RECORDS", "the source answered with no rows")
         if doc:
             return [doc]  # a single object becomes one row
     raise UdcpError("DATA.NO_RECORDS", "no list of records found")

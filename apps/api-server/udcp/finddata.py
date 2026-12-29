@@ -1,0 +1,476 @@
+"""Deep research behind the assistant's find_data tool (docs/architecture/12 §3b): the model settles the need once, this
+module does the rest without a model. Order: the workspace's own datasets, the directory (sources.py), then the web
+(data.go.kr catalog, Gemini grounding, the free providers), whose best pages and OpenAPI documents are read here.
+
+- A source is shown only if text that was really fetched (or the hand-checked directory) names every must-have of the
+  need and its region does not contradict it; at most SHOWN, best first, each with why it fits and what is missing.
+- Addresses written by a model are only ever opened to be read. A key is asked for at a directory source or at an
+  endpoint from a document of the same site (research.same_site), never at an address a model or a page proposed.
+- Budget per chat message: BUDGET_S seconds and MAX_ROUNDS calls together, MAX_PAGES pages a call, WORKERS at a time.
+"""
+import logging
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from urllib.parse import quote, urljoin, urlsplit
+
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import text
+
+from . import connectform, connections, egress, profile, research, sources, webtable, websearch
+from .auth import TenantCtx
+from .db import tenant_session
+from .errors import UdcpError
+from .websearch import https
+
+log = logging.getLogger("udcp.finddata")
+# 45 s: search (20 s at most) plus two waves of page reads on Render free's 0.1 CPU, and still short enough to watch.
+BUDGET_S, SEARCH_S = 45.0, 20.0
+MAX_ROUNDS, MAX_QUERIES, MAX_PAGES, WORKERS, SHOWN = 2, 4, 6, 3, 3
+PAGE_BYTES = 1024 * 1024  # a parsed page is several times its size in memory; 512 MB is shared with everything else
+_SLOTS = threading.BoundedSemaphore(2)  # web research running at once in this process; the rest answers without the web
+
+# Words that fit any source: they never decide that one is related.
+GENERIC = {"데이터", "자료", "정보", "통계", "현황", "목록", "조회", "서비스", "공공데이터", "공개", "최근", "최신", "실시간", "전국", "국내",
+           "한국", "가격", "표", "분석", "api", "openapi", "data", "dataset", "information", "statistics", "list", "price", "korea"}
+
+
+class Need(BaseModel):
+    """What the person needs, as settled from the whole conversation. Word lists are [label, synonyms...]."""
+    subject: str = Field(min_length=1, max_length=100)
+    must: list[list[str]] = Field(default_factory=list)  # a source has to name one word of every group
+    region: str = Field("", max_length=60)
+    period: str = Field("", max_length=60)
+    columns: list[list[str]] = Field(default_factory=list)
+    purpose: str = Field("", max_length=200)
+    queries: list[str] = Field(default_factory=list)
+
+    @field_validator("must", "columns", mode="before")
+    @classmethod
+    def _groups(cls, v):
+        groups = [[g] if isinstance(g, str) else g for g in v or [] if isinstance(g, (str, list))]
+        out = [[" ".join(str(w).split())[:40] for w in g[:8] if len(str(w).strip()) > 1] for g in groups]
+        return [g for g in out if g][:12]
+
+    @field_validator("queries", mode="before")
+    @classmethod
+    def _queries(cls, v):
+        return list(dict.fromkeys(q for q in (" ".join(str(x).split())[:100] for x in v or []) if q))[:MAX_QUERIES]
+
+    def groups(self) -> list[list[str]]:
+        """The must-have groups without generic words; from the subject when the model gave none that says anything."""
+        kept = [k for g in self.must[:3] if (k := [w for w in g if w.lower() not in GENERIC])]
+        return kept or [[w] for w in self.subject.split() if len(w) > 1 and w.lower() not in GENERIC][:3]
+
+    def line(self) -> str:
+        """How the need was understood, in one line the person can correct."""
+        return " · ".join(x for x in (self.subject, self.region, self.period, ", ".join(c[0] for c in self.columns[:6]),
+                                      self.purpose) if x)
+
+
+# ---- does a text name this ------------------------------------------------------------------------------------------
+
+def _prep(s: str) -> tuple[str, str]:
+    raw = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s).lower()  # pm10Value -> pm10 value
+    return raw, re.sub(r"[\s·ㆍ/_-]+", "", raw)
+
+
+def _has(t: tuple[str, str], word: str) -> bool:
+    w = word.lower()
+    if re.search(r"[가-힣]", w):  # Korean compounds are written with and without spaces
+        return re.sub(r"[\s·ㆍ/_-]+", "", w) in t[1]
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(w)}s?(?![a-z0-9])", t[0]))
+
+
+def _any(t: tuple[str, str], words: list[str]) -> bool:
+    return any(_has(t, w) for w in words)
+
+
+# ---- region ---------------------------------------------------------------------------------------------------------
+
+_LONG = {"충북": "충청북도", "충남": "충청남도", "전북": "전라북도", "전남": "전라남도", "경북": "경상북도", "경남": "경상남도"}
+_SIDO = ("서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주")
+_NATIONWIDE = re.compile(r"전국|대한민국|한국|국내|우리나라|korea", re.I)
+_FOREIGN = re.compile(r"미국|일본|중국|유럽|독일|영국|프랑스|인도|베트남|대만|해외|세계|글로벌|usa?\b|japan|china|europe|world|global", re.I)
+
+
+def _sido(s: str) -> str | None:
+    return next((k for k in _SIDO if k in s or _LONG.get(k, "\0") in s), None)
+
+
+def title_region(title: str) -> str | None:
+    """The one place a Korean public dataset covers when its title, or the part after the agency's name, opens with it
+    ('부산광역시_…', '수원시_…', '…정보원_서울특별시 어린이집')."""
+    for head in (p.lstrip("[( ") for p in title.split("_")):
+        for k in _SIDO:
+            if head.startswith((k if k != "경기" else "경기도", _LONG.get(k, "\0"))):  # 경기 alone also means the economy
+                return k
+    m = re.match(r"([가-힣]{1,4}[시군구])[_ ]", title.lstrip("[( "))
+    return m.group(1) if m else None
+
+
+def _holds(summary: str) -> str:
+    """A catalog summary without its sentences on what the data could be used for: those name subjects it does not hold."""
+    return " ".join(x for x in re.split(r"(?<=[.다요])\s+", summary) if not re.search(r"활용|기대|연구", x))
+
+
+def _region(need: Need, c: dict) -> tuple[bool, str, str]:
+    """(may be shown, what it covers, what is missing)."""
+    want, area, only = need.region.strip(), c.get("area"), c.get("region")
+    foreign = bool(_FOREIGN.search(want))
+    local = bool(want) and not foreign and not _NATIONWIDE.fullmatch(want)
+    if foreign and (area == "KR" or (area == "US" and not re.search(r"미국|usa?\b|세계|해외|글로벌", want, re.I))):
+        return False, "", ""
+    if (want and not foreign and area == "US") or (local and area == "nations"):
+        return False, "", ""
+    if only:
+        if c.get("region_param") and _sido(want):
+            return True, f"{_sido(want)} 자료", ""
+        if local and ((_sido(only) and _sido(only) == _sido(want)) or only in want):
+            return True, f"{only} 자료", "" if _sido(only) else f"{only} 자료만 있어요"
+        if want and c.get("fixed_region"):  # the title says it is another place's data
+            return False, "", ""
+        if want:  # the source covers more, its ready-made request does not
+            return True, "", f"바로 가져오면 {only} 자료예요. {want} 자료는 값을 바꿔야 해요"
+        return True, "", f"{only} 자료만 있어요" if c.get("fixed_region") else f"바로 가져오면 {only} 자료예요"
+    if not want:
+        return True, "", ""
+    if area == "KR":
+        return True, "전국 자료", ""
+    if area or _any(c["_t"], [want, *want.split()]):
+        return True, f"{want} 포함", ""
+    return True, "", f"{want} 자료인지는 확인하지 못했어요"
+
+
+_RANGE = re.compile(r"[?&](from|date|start\w*|bgn_de|observation_start|newEstPrdCnt)=|/\d{6}/\d{6}|/20\d\d/20\d\d")
+_NOW = re.compile(r"오늘|지금|현재|실시간|최신|매일|어제|최근")
+
+
+def _period(need: Need, c: dict) -> tuple[str, str]:
+    if not need.period:
+        return "", ""
+    if _RANGE.search(c.get("path") or ""):
+        return "기간을 지정할 수 있어요", ""
+    if _has(c["_t"], need.period):
+        return need.period, ""
+    if _NOW.search(need.period) and re.search(r"실시간|일별|매일|현재|yesterday|today", c["_t"][0] + (c.get("path") or "")):
+        return "최근 자료", ""
+    return "", f"{need.period} 자료가 있는지는 확인하지 못했어요"
+
+
+_PROOF = {"live": "실제로 불러서 확인", "page": "원문 페이지에서 확인", "directory": "기관 안내 기준", "workspace": "저장된 열 이름 기준",
+          "guess": "추정: 제목과 소개만 확인"}
+
+
+def judge(need: Need, c: dict) -> dict | None:
+    """The candidate with score, why and missing, or None when it is not about the need. c: name, text (everything known
+    about it), proof, and optionally head (the part that must name the subject), area, region, path."""
+    c = c | {"_t": _prep(c["text"])}
+    head = _prep(c["head"]) if "head" in c else c["_t"]
+    groups = need.groups()
+    if not groups or not all(_any(head, g) for g in groups):
+        return None
+    ok, covers, region_gap = _region(need, c)
+    if not ok:
+        return None
+    when, period_gap = _period(need, c)
+    found = [g[0] for g in need.columns if _any(c["_t"], g)]
+    gone = [g[0] for g in need.columns if g[0] not in found]
+    if need.columns and not found and c["proof"] in ("page", "live"):  # its columns were read and none is wanted
+        return None
+    why = [f"{', '.join(found)} 항목이 있어요" if found else f"{need.subject} 관련 자료예요", covers, when]
+    missing = [f"{', '.join(gone)} 항목은 확인하지 못했어요" if gone else "", region_gap, period_gap, *c.get("gaps", [])]
+    missing = [m for m in missing if m]
+    score = 10 * len(found) / max(1, len(need.columns)) + 3 * bool(covers) + 2 * bool(when) - 2 * len(missing) \
+        + {"workspace": 6, "live": 5, "directory": 3, "page": 2, "guess": -4}[c["proof"]] \
+        + (4 if c.get("connection_id") else 2 if c.get("form") and not c.get("needs_key") else 1 if c.get("form") else 0)
+    return c | {"score": score, "missing": missing, "why": f"{' · '.join(x for x in why if x)} ({_PROOF[c['proof']]})"}
+
+
+# ---- candidates -----------------------------------------------------------------------------------------------------
+
+def _workspace(ctx: TenantCtx) -> tuple[list[dict], dict[str, str]]:
+    """The workspace's datasets as candidates, and its CONNECTED connections by preset or custom endpoint."""
+    with tenant_session(ctx.tenant_id) as s:
+        ds = s.execute(text("""select d.id, d.name, v.row_count, v.fields from platform.datasets d
+            join lateral (select row_count, fields from platform.dataset_versions where dataset_id = d.id
+                          order by created_at desc limit 1) v on true order by d.created_at desc limit 200""")).all()
+        conns = s.execute(text("select id, preset, config->>'endpoint' as endpoint from platform.connections "
+                               "where state = 'CONNECTED' order by created_at desc")).all()
+    out = [{"kind": "dataset", "name": d.name, "dataset_id": str(d.id), "proof": "workspace", "needs_key": False,
+            "description": f"이미 가져온 데이터 {d.row_count:,}행", "text": " ".join([d.name, *(f["name"] for f in d.fields or [])])}
+           for d in ds]
+    # the oldest connection wins; custom ones are the same source only at the same address
+    return out, {(c.endpoint if c.preset in ("custom_rest", "web_page") else c.preset): str(c.id) for c in conns}
+
+
+def _sample_form(key: str, src: dict, sample: dict, path: str) -> dict:
+    if key == "data_go_kr":  # its own two fields, so a corrected value stays editable
+        service, _, query = path.partition("?")
+        return connectform.preset_values(key, service_path=service, query=query, records_path=sample["records_path"])
+    return connectform.form(src["name"], "{path}", [connectform.path_field(path), connectform.records(sample["records_path"])],
+                            page_param=sample.get("page_param") or "")
+
+
+def _directory(need: Need, have: dict[str, str]) -> list[dict]:
+    out = []
+    for key, src in (sources.SOURCES | sources.GUIDES).items():
+        area = src.get("area") or ("KR" if src["category"] == sources.KR else "world")
+        base = {"preset": key, "area": area, "proof": "directory", "docs_url": src.get("docs_url"), "signup_url": src.get("signup_url"),
+                "approval": src.get("approval"), "needs_key": src["auth"] != ["none"], "connection_id": have.get(key),
+                "description": src["description"]}
+        fits = []
+        for s in src["samples"]:
+            if all(_any(_prep(f"{src['name']} {s['title']} {s['notes']} {s['path']}"), g) for g in need.groups()):
+                path, sido = s["path"], _sido(need.region)
+                if s.get("region_param") and sido:
+                    path = re.sub(rf"({s['region_param']}=)[^&]*", lambda m, v=quote(sido): m.group(1) + v, path)
+                gaps = [f"처음에는 예시({s['example']})로 가져와요"] if s.get("example") else []
+                apply = {"signup_url": f"https://www.data.go.kr/data/{s['apply']}/openapi.do"} if s.get("apply") else {}
+                fits.append(base | {"kind": "api", "name": f"{src['name']} · {s['title']}", "path": path, "gaps": gaps, "sample": s,
+                                    "text": f"{src['name']} {src['description']} {s['title']} {s['notes']} {s['path']}",
+                                    "region": s.get("region"), "region_param": s.get("region_param"),
+                                    "form": _sample_form(key, src, s, path)} | apply)
+        if key == "data_go_kr":  # the portal holds everything: only a named API of it is an answer
+            out += fits
+        elif judged := [j for f in fits if (j := judge(need, f))]:
+            out.append(max(judged, key=lambda j: j["score"]))
+        else:
+            guide = key in sources.GUIDES
+            out.append(base | {"kind": "guide" if guide else "api", "name": src["name"], "form": None, "fixed_region": True,
+                               "region": title_region(src["name"]),
+                               "text": " ".join([src["name"], src["description"], *src["topics"],
+                                                 *(f"{s['title']} {s['notes']}" for s in src["samples"])]),
+                               "gaps": [] if guide else ["어느 표인지는 연결한 뒤 이어서 찾아야 해요"]})
+    return out
+
+
+def _live(c: dict) -> dict:
+    """A keyless source's ready-made request, really made: its true columns, or why it cannot be promised now."""
+    url, headers = connections._request({"preset": c["preset"], "config": {}, "auth_type": "none"}, None, c["path"])
+    try:
+        r = egress.get(url, headers, max_body=PAGE_BYTES)
+        rows, _ = profile.rows_from(r.body, c["sample"]["records_path"] or None) if r.status == 200 else ([], None)
+    except Exception as e:  # noqa: BLE001 - outside service: shown as not answering, never as working
+        log.info("sample request failed: %s", type(e).__name__)
+        rows = []
+    if not rows:
+        return c | {"gaps": [*c.get("gaps", []), "지금은 응답이 없어요. 잠시 뒤 다시 시도해야 할 수 있어요"]}
+    return c | {"proof": "live", "text": f"{c['text']} {' '.join(rows[0])}"}
+
+
+def _catalog(hit: dict, have: dict[str, str]) -> dict:
+    """One data.go.kr API, read on its own page: request address, answer columns, approval and cost."""
+    base = {"kind": "link", "name": hit["title"], "description": hit.get("summary") or "", "page": hit["page"], "area": "KR",
+            "region": title_region(hit["title"]), "fixed_region": True, "needs_key": True, "signup_url": hit["page"], "proof": "guess",
+            "text": f"{hit['title']} {_holds(hit.get('summary') or '')}", "gaps": []}
+    try:
+        d = research.data_go_kr_detail(hit["page"])
+    except UdcpError:
+        return base | {"gaps": ["원문 페이지를 읽지 못해 필요한 값을 확인하지 못했어요"]}
+    facts = base | {"text": f"{base['text']} {_holds(d['summary'])} {d['keywords']} {d['cycle']} {' '.join(d['columns'])}",
+                    "head": f"{base['text']} {d['keywords']}", "approval": d["approval"] or None, "cost": d["cost"] or None,
+                    "proof": "page" if d["columns"] else "guess"}
+    if not d["path"]:
+        why = "XML로만 제공해서 아직 여기서 바로 가져올 수 없어요" if d["format"] and "JSON" not in d["format"] else \
+            "요청에 필요한 값을 원문 페이지에서 다 확인하지 못했어요. 공식 페이지의 명세를 봐 주세요"
+        return facts | {"gaps": [why]}
+    service, _, query = d["path"].partition("?")
+    return facts | {"kind": "api", "preset": "data_go_kr", "path": d["path"], "connection_id": have.get("data_go_kr"),
+                    "form": connectform.preset_values("data_go_kr", service_path=service, query=query, records_path="")}
+
+
+_SPEC_URL = re.compile(r"(openapi|swagger|api-docs)[^/]*(\.(json|ya?ml))?$", re.I)
+_DATA_PAGE = re.compile(r"open ?api|오픈 ?api|\bapi\b|내려받기|다운로드|download|csv|엑셀|xlsx|데이터셋|dataset|통계표", re.I)
+_KEY_WORD = re.compile(r"인증키|서비스 ?키|api ?key|access ?token|appkey|발급", re.I)
+
+
+def api_connect(result: dict, spec_url: str) -> tuple[dict | None, str]:
+    """An OpenAPI document as what the connection card needs, or (None, why no form is shown). The endpoint has to be
+    on the document's own site, and the document has to say how the key is sent."""
+    draft, auth = result.get("connection_draft"), result.get("auth") or {}
+    if not draft:
+        return None, "이 문서만으로는 바로 부를 수 있는 요청을 정하지 못했어요"
+    endpoint = draft["config"]["endpoint"]
+    if not research.same_site(endpoint, spec_url):
+        return None, f"문서가 가리키는 주소({urlsplit(endpoint).hostname})가 문서와 다른 사이트라 키나 요청을 보내지 않아요"
+    if auth.get("schemes") and not auth.get("preferred"):
+        return None, auth["schemes"][0].get("note") or "이 서비스의 인증 방식은 아직 지원하지 않아요"
+    kind = draft["auth_type"]
+    label = {"api_key": f"API 키 ({draft['config'].get('header_name')})", "bearer": "액세스 토큰 (Bearer)", "basic": "비밀번호"}.get(kind)
+    return {"preset": "custom_rest", "name": draft["name"], "source_name": draft["name"], "why": "", "needs_key": kind != "none",
+            "auth_type": kind, "draft": draft, "signup_url": None, "approval": None, "key_label": label,
+            "user_label": "아이디" if kind == "basic" else None, "key_placeholder": None, "note": None, "docs_url": https(spec_url),
+            "steps": ["공식 문서에서 키를 받는 방법을 확인해요. 발급 페이지 주소는 문서에서 찾지 못했어요.",
+                      f"받은 {label}을(를) 아래 칸에 붙여 넣어요."] if kind != "none" else [],
+            "form": connectform.for_openapi(result)}, ""
+
+
+def _best_op(need: Need, result: dict) -> dict:
+    """The document with its best operation for the need first (forms and drafts start from it)."""
+    def fit(o):
+        t = _prep(" ".join([o["path"], o["summary"], *(f"{f['name']} {f['description']}" for f in o["fields"])]))
+        return (-sum(_any(t, g) for g in need.groups()), -sum(_any(t, g) for g in need.columns), o["records_path"] is None, not o["ready"])
+    ops = sorted(result["operations"], key=fit)
+    draft = result["connection_draft"]
+    if draft and ops[0]["ready"]:
+        draft = draft | {"config": draft["config"] | {"test_path": ops[0]["path"]}}
+    return result | {"operations": ops, "connection_draft": draft}
+
+
+def _spec(need: Need, url: str, page: str | None = None) -> dict:
+    result = _best_op(need, research.fetch(url))
+    op = next(iter(result["operations"]), {"path": "", "summary": "", "fields": []})
+    connect, reason = api_connect(result, url)
+    about = " ".join([result["title"], result["description"], op["path"], op["summary"],
+                      *(f"{f['name']} {f['description']}" for f in op["fields"])])
+    return {"kind": "api" if connect else "link", "name": result["title"] or str(urlsplit(url).hostname), "description": result["description"][:300],
+            "text": about, "proof": "page", "page": page or url, "docs_url": url, "connect": connect, "form": (connect or {}).get("form"),
+            "needs_key": connect["needs_key"] if connect else None, "gaps": [reason] if reason else []}
+
+
+def crawl_connect(crawl: dict, url: str) -> dict:
+    """A page with tables as a one-click connection: no key, the page's own site."""
+    name = crawl["source"][:100]
+    return {"preset": "web_page", "name": name, "source_name": name, "why": "", "needs_key": False, "auth_type": "none", "signup_url": None,
+            "approval": None, "key_label": None, "note": None, "docs_url": url, "steps": [], "form": crawl,
+            "draft": {"preset": "web_page", "name": name, "auth_type": "none", "config": {"endpoint": f"https://{urlsplit(url).netloc}"}}}
+
+
+def table_form(got: dict, columns: list[list[str]]) -> tuple[dict | None, list[str]]:
+    """The page's form with the table that holds most of the wanted columns chosen, and that table's columns. None when
+    columns are wanted and no table has any."""
+    def hits(t):
+        return sum(_any(_prep(" ".join(str(c) for c in t.get("columns", []))), g) for g in columns)
+    tables = sorted((t for t in got.get("tables", []) if t.get("rows", 0) > 0), key=lambda t: -hits(t))
+    if not tables or (columns and not hits(tables[0])):
+        return None, []
+    return connectform.for_page(got | {"tables": tables}), [str(c) for c in tables[0].get("columns", [])]
+
+
+def _page(need: Need, hit: dict) -> dict | None:
+    """One web page a search named, read here. What it is comes from the page, never from the model that named it."""
+    url = hit["url"]
+    if urlsplit(url).hostname == "vertexaisearch.cloud.google.com":  # Gemini's redirect: one hop, then judged like any page
+        r = egress.get(url, {"User-Agent": webtable.UA}, max_body=1024)
+        url = https(urljoin(url, r.headers.get("location", "")))
+        if not url:
+            return None
+    if _SPEC_URL.search(urlsplit(url).path):
+        return _spec(need, url)
+    got = webtable.page(url, max_body=PAGE_BYTES, js=False)
+    md = got["markdown"]
+    spec = next((x["url"] for x in got["links"] if https(x["url"]) and _SPEC_URL.search(urlsplit(x["url"]).path)), None)
+    if spec:
+        try:
+            return _spec(need, spec, page=url)
+        except UdcpError:  # a link that only looked like a document
+            pass
+    c = {"name": got["title"] or str(urlsplit(url).hostname), "description": "", "page": url, "text": f"{got['title']} {md}", "proof": "page",
+         "head": " ".join([got["title"], *(x for x in md.splitlines() if x.startswith("#")), md[:1500]])}
+    crawl, cols = table_form(got, need.columns)
+    if crawl:
+        return c | {"kind": "table", "needs_key": False, "form": crawl, "text": f"{got['title']} {' '.join(cols)}",
+                    "connect": crawl_connect(crawl, url)}
+    if not _DATA_PAGE.search(md):  # an article about the subject is not a source
+        return None
+    signup = next((x["url"] for x in got["links"] if https(x["url"]) and re.search(r"인증키|키 ?발급|api ?key", x["text"], re.I)), None)
+    key = bool(_KEY_WORD.search(md))
+    return c | {"kind": "link", "needs_key": True if key else None, "signup_url": signup, "docs_url": url,
+                "gaps": ["키가 필요해 보이지만(추정) 정확히 어떤 값인지는 이 페이지에서 확인하지 못했어요" if key
+                         else "바로 가져오는 방법은 이 페이지에서 확인하지 못했어요"]}
+
+
+# ---- the run --------------------------------------------------------------------------------------------------------
+
+def _gather(jobs: list, until: float) -> tuple[list, bool]:
+    """Results of what finished by `until` (failures are None) and whether anything was cut off. A late job ends on its
+    own network timeout; nobody waits for it."""
+    ex = ThreadPoolExecutor(WORKERS)
+    futs = [ex.submit(j) for j in jobs]
+    _, late = wait(futs, timeout=max(0.0, until - time.monotonic()))
+    ex.shutdown(wait=False, cancel_futures=True)
+    out = []
+    for f in futs:
+        done = f.done() and not f.cancelled()
+        if done and (e := f.exception()):
+            log.info("research step failed: %s", getattr(e, "code", type(e).__name__))
+        out.append(f.result() if done and not f.exception() else None)
+    return out, bool(late)
+
+
+def _whole(c: dict) -> bool:
+    """Ready to use with nothing the person asked for missing (an example value to change is no gap in the source)."""
+    return all(m in c.get("gaps", []) for m in c["missing"]) and bool(c.get("form") or c["kind"] == "dataset")
+
+
+def run(ctx: TenantCtx, need: Need, until: float, emit=lambda text: None, web: bool = True, gemini_model: str = "") -> dict:
+    """{"items": at most SHOWN judged candidates, "searched": what was looked at}. web=False: nothing leaves the server."""
+    emit("이 워크스페이스에 이미 있는 데이터를 확인하고 있어요")
+    mine, have = _workspace(ctx)
+    emit("공개 데이터 목록에서 찾고 있어요")
+    found = [j for c in mine + _directory(need, have) if (j := judge(need, c))]
+    searched = {"queries": [], "places": ["이 워크스페이스의 데이터", "공개 데이터 목록"], "pages": 0, "partial": False}
+    if web:
+        found.sort(key=lambda c: -c["score"])
+        open_ = [c for c in found if c.get("sample") and not c["needs_key"]][:SHOWN]
+        if open_:
+            emit(f"{open_[0]['name']} 자료를 실제로 불러 보고 있어요")
+            tried, _ = _gather([lambda c=c: _live(c) for c in open_], min(until, time.monotonic() + SEARCH_S))
+            for c, t in zip(open_, tried, strict=True):
+                found.remove(c)
+                if j := judge(need, t or c):
+                    found.append(j)
+        enough = sum(map(_whole, found)) >= 2 or any(c["kind"] == "dataset" and not c["missing"] for c in found)
+        if not enough and _SLOTS.acquire(timeout=min(5.0, max(0.0, until - time.monotonic()))):
+            try:
+                found += _web(need, have, found, until, emit, gemini_model, searched)
+            finally:
+                _SLOTS.release()
+        elif not enough:
+            searched["partial"] = True
+    items: dict[str, dict] = {}
+    for c in sorted(found, key=lambda c: -c["score"]):
+        items.setdefault(_prep(c["name"])[1], c)
+    return {"items": list(items.values())[:SHOWN], "searched": searched}
+
+
+def _service(path: str) -> str:
+    return "/".join(path.split("/")[:3])  # one data.go.kr service, whatever its operation
+
+
+def _web(need: Need, have: dict, found: list[dict], until: float, emit, gemini_model: str, searched: dict) -> list[dict]:
+    queries = need.queries or [" ".join(x for x in (need.region, need.subject) if x)]
+    ask = f"{need.line()} (검색어: {', '.join(queries)})"
+    emit(f"인터넷에서 찾고 있어요: {', '.join(queries)}"[:200])
+    korean = [q for q in queries if re.search(r"[가-힣]", q)]
+    # the engines that cost a model call get the whole need once; only the catalog, a plain page, takes every query
+    hits, late = _gather([lambda: websearch.router(ask), lambda: websearch.gemini(ask, gemini_model),
+                          *(lambda q=q: websearch.data_go_kr(q) for q in korean)], min(until, time.monotonic() + SEARCH_S))
+    searched.update(queries=queries, partial=late, places=[*searched["places"], *(["공공데이터포털"] if korean else []),
+                                                           *(["웹 검색"] if hits[0] or hits[1] else [])])
+    known = {_service(c["path"]) for c in found if c.get("preset") == "data_go_kr"}
+    applied = {c.get("signup_url") for c in found}
+    listed = {h["page"]: h for q in hits[2:] for h in q or [] if https(h.get("page")) and h["page"] not in applied}
+    catalog = [h for h in listed.values() if judge(need, {
+        "name": h["title"], "text": f"{h['title']} {_holds(h.get('summary') or '')}", "proof": "guess", "kind": "link", "area": "KR",
+        "region": title_region(h["title"]), "fixed_region": True})][:MAX_PAGES // 2]
+    named = {h["url"]: h for h in [*(hits[0] or []), *(hits[1] or [])]
+             if https(h.get("url")) and urlsplit(h["url"]).hostname not in ("www.data.go.kr", "data.go.kr")}
+    pages = list(named.values())[:MAX_PAGES - len(catalog)]
+    if not catalog and not pages:
+        return []
+    emit(f"찾은 페이지 {len(catalog) + len(pages)}곳을 읽고 조건과 맞는지 확인하고 있어요")
+    read, late = _gather([*(lambda h=h: _catalog(h, have) for h in catalog), *(lambda h=h: _page(need, h) for h in pages)], until)
+    searched["hosts"] = sorted({str(urlsplit(u).hostname) for u in [*(h["page"] for h in catalog), *(h["url"] for h in pages)]})
+    searched.update(pages=sum(r is not None for r in read), partial=searched["partial"] or late)
+    out = []
+    for r in read:
+        if not r or (r.get("preset") == "data_go_kr" and _service(r["path"]) in known):
+            continue
+        if r.get("connect"):
+            r["connection_id"] = have.get(r["connect"]["draft"]["config"]["endpoint"])
+        if j := judge(need, r):
+            out.append(j)
+    return out

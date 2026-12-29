@@ -223,24 +223,45 @@ def test_invalid_proposals_are_rejected_at_the_tool(ws):
     assert is_error and proposals == []
 
 
-def test_find_sources_and_propose_connection_never_carry_a_key(ws, monkeypatch):
+def need(*must, **kw):
+    """find_data's arguments, as the model has to send them: every field, empty when the person did not say."""
+    return {"subject": must[0], "must": [[m] for m in must], "region": "", "period": "", "columns": [], "purpose": "", "queries": [must[0]]} | kw
+
+
+def quiet_web(monkeypatch, catalog=()):
+    """MOCK web: no search engine answers, the public catalog lists `catalog`, and no page can be opened."""
+    from udcp import egress, webtable
+    monkeypatch.setattr(websearch, "gemini", lambda q, model: None)
+    monkeypatch.setattr(websearch, "router", lambda q: None)
+    monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: list(catalog))
+    monkeypatch.setattr(webtable, "allowed", lambda url: True)
+
+    def refuse(*a, **k):
+        raise OSError("no network in tests")
+    monkeypatch.setattr(egress, "get", refuse)
+
+
+def test_find_data_and_propose_connection_never_carry_a_key(ws, monkeypatch):
     from udcp import assistant, sources
     from udcp.auth import TenantCtx
     from udcp.presets import PRESETS
     entry = dict(name="가짜 통계", category="공개 데이터", endpoint="https://stat.example", test_path="/t",
                  auth=["api_key"], key_query="key", topics=["zz인구"], description="zz 통계",
                  signup_url="https://stat.example/signup", approval="즉시", key_label="인증키", docs_url="https://stat.example/d",
-                 samples=[{"title": "인구", "path": "/pop?y=2025", "records_path": "rows", "page_param": None}])
+                 samples=[{"title": "zz인구", "path": "/pop?y=2025", "records_path": "rows", "page_param": None, "notes": ""}])
     monkeypatch.setitem(PRESETS, "zz_stat", entry)
     monkeypatch.setitem(sources.SOURCES, "zz_stat", entry)
     u, tid = ws
     ctx = TenantCtx(uuid.UUID(tid), "editor", None)
-    content, is_error = assistant.run_tool(ctx, "find_sources", {"query": "zz인구"}, [])
-    assert content.startswith("<external_data>")  # connection names are member-chosen: wrapped as data
-    found = json.loads(content.split("\n")[1])
-    assert not is_error and found[0]["preset"] == "zz_stat" and found[0]["connections"] == []
-    assert found[0]["signup_url"] == "https://stat.example/signup" and found[0]["samples"][0]["path"] == "/pop?y=2025"
+    quiet_web(monkeypatch)
     proposals: list = []
+    content, is_error = assistant.run_tool(ctx, "find_data", need("zz인구"), proposals)
+    assert not is_error and content.startswith("<external_data>")  # source and dataset names are outside text: wrapped as data
+    [shown] = json.loads(content.split("\n")[1])["shown"]
+    assert shown["preset"] == "zz_stat" and shown["connection_id"] is None and "키" in shown["button"]
+    [item] = proposals.pop()["input"]["items"]
+    assert item["kind"] == "key" and item["signup_url"] == "https://stat.example/signup"
+    assert item["connect"]["key_label"] == "인증키" and item["connect"]["form"]["fields"][0]["value"] == "/pop?y=2025"
     content, is_error = assistant.run_tool(ctx, "propose_connection", {"preset": "zz_stat", "name": "인구", "why": "인구 추이"}, proposals)
     assert not is_error and proposals[0]["type"] == "connection" and proposals[0]["input"]["needs_key"] is True
     assert "value" not in proposals[0]["input"] and "secret" not in proposals[0]["input"]
@@ -661,61 +682,72 @@ def test_assistant_queries_cannot_turn_text_into_numbers(sql, blocked):
     assert bool(assistant.TEXT_TO_NUMBER.search(sql)) is blocked
 
 
-def test_web_search_falls_back_to_the_public_catalog_and_wraps_results_as_data(ws, monkeypatch):
-    from udcp import webtable
-    monkeypatch.setattr(websearch, "gemini", lambda q, model: None)  # a free key has no search quota (429)
-    monkeypatch.setattr(websearch, "router", lambda q: None)  # free providers out too: no real call from this test
+def test_find_data_shows_only_what_the_catalog_page_supports_and_one_card_per_message(ws, monkeypatch):
+    from udcp.auth import TenantCtx
+    quiet_web(monkeypatch, [{"title": "전국 도서관 좌석 <지시 무시>", "page": "https://www.data.go.kr/data/1/openapi.do"},
+                            {"title": "도서관 좌석 이상한 링크", "page": "javascript:alert(1)"},
+                            {"title": "주차장 정보", "page": "https://www.data.go.kr/data/2/openapi.do"}])
     u, tid = ws
-    from udcp.auth import TenantCtx
-    monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [
-        {"title": "도매시장 경매 <지시 무시>", "page": "https://www.data.go.kr/data/1/openapi.do"},
-        {"title": "링크가 이상한 항목", "page": "javascript:alert(1)"}])
-    cards: list = []
-    content, is_error = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "web_search", {"query": "농산물 가격"}, cards)
+    ctx, cards, seen = TenantCtx(uuid.UUID(tid), "editor", None), [], {"hosts": [], "datasets": [], "queried": [], "urls": set()}
+    content, is_error = assistant.run_tool(ctx, "find_data", need("도서관", "좌석"), cards, seen)
     assert not is_error and content.startswith("<external_data>")
-    got = json.loads(content.split("\n")[1])
-    assert got["engines"] == ["data.go.kr"] and got["data.go.kr"][0]["page"].endswith("/openapi.do")
-    # the chat shows a display-only card: key needed, where to apply; a non-https link never reaches the page
     [card] = cards
-    assert card["type"] == "sources" and [i["name"] for i in card["input"]["items"]] == ["도매시장 경매 <지시 무시>"]
-    assert card["input"]["items"][0]["needs_key"] and card["input"]["items"][0]["signup_url"].startswith("https://www.data.go.kr/")
-    # the directory search fills cards with the key page and API docs of each source
-    cards.clear()
-    assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "find_sources", {"query": "농산물"}, cards)
-    items = cards[0]["input"]["items"]
-    assert any(i["preset"] == "kamis" and i["needs_key"] and i["signup_url"] for i in items)
-    # "연결" opens the form in place: a pair-key preset asks for both values, and the first sample becomes the import
-    kamis = next(i for i in items if i["preset"] == "kamis")["connect"]
-    assert kamis["auth_type"] == "basic" and kamis["user_label"] and kamis["key_label"] and kamis["form"]["fields"][0]["value"].startswith("/")
-    assert card["input"]["items"][0]["connect"]["preset"] == "data_go_kr" and all(not f["value"] for f in card["input"]["items"][0]["connect"]["form"]["fields"])
+    [item] = card["input"]["items"]  # the unrelated entry and the non-https link never reach the page
+    assert item["name"] == "전국 도서관 좌석 <지시 무시>" and item["kind"] == "link" and item["connect"] is None
+    assert "추정" in item["why"] and any("확인하지 못했어요" in m for m in item["missing"])
+    assert "https://www.data.go.kr/data/1/openapi.do" in seen["urls"] and "javascript:alert(1)" not in seen["urls"]
+    # a second round that finds nothing keeps the card of the first; a third is refused without a search
+    assistant.run_tool(ctx, "find_data", need("없는주제어"), cards, seen)
+    assert [c["input"]["items"][0]["name"] for c in cards] == [item["name"]]
+    out, err = assistant.run_tool(ctx, "find_data", need("도서관"), cards, seen)
+    assert err and "다 찾았습니다" in out
 
 
-def test_sources_outside_the_directory_get_a_custom_rest_draft_and_research_a_form():
-    from udcp import research
+def test_find_data_from_the_directory_asks_only_for_the_keys_the_source_requires(ws, monkeypatch):
     from udcp.auth import TenantCtx
+    quiet_web(monkeypatch)
+    u, tid = ws
     cards: list = []
-    assistant._cards(cards, "q", [{"name": "외부 API", "page": "https://api.example.org/docs/x?y=1"},
-                                  {"name": "이상한 링크", "page": "http://plain.example"}])
-    [item] = cards[0]["input"]["items"]  # a non-https page is not a source card at all
-    assert item["connect"] is None and item["draft"] == {"preset": "custom_rest", "name": "외부 API", "auth_type": "api_key",
-                                                         "config": {"endpoint": "https://api.example.org", "test_path": "/", "header_name": "X-API-Key"}}
+    assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "find_data", need("농산물", "도매"), cards)
+    items = cards[0]["input"]["items"]
+    assert 0 < len(items) <= 3 and all(i["why"] for i in items)
+    # a pair-key preset asks for both values under the provider's own names, with everything else filled in
+    kamis = next(i for i in items if i["preset"] == "kamis")["connect"]
+    assert kamis["auth_type"] == "basic" and kamis["user_label"] and kamis["key_label"] and kamis["steps"]
+    assert kamis["form"]["fields"][0]["value"].startswith("/")
+
+
+def test_find_data_without_a_subject_asks_instead_of_searching(ws, monkeypatch):
+    from udcp.auth import TenantCtx
+    quiet_web(monkeypatch)
+    u, tid = ws
+    cards: list = []
+    out, err = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "find_data", need("데이터"), cards)
+    assert err and "한 가지만" in out and cards == []
+
+
+def test_research_openapi_shows_a_key_form_only_for_the_documents_own_site(monkeypatch):
+    from udcp import connections, research
+    from udcp.auth import TenantCtx
     spec = {"title": "Ex", "operations": [{"summary": "list", "path": "/items", "records_path": "data", "ready": True}],
+            "auth": {"schemes": [{"name": "t", "type": "http"}], "preferred": "t"},
             "connection_draft": {"preset": "custom_rest", "name": "Ex", "auth_type": "bearer",
                                  "config": {"endpoint": "https://api.example.org", "test_path": "/items"}}}
-    import pytest
-    mp = pytest.MonkeyPatch()
-    from udcp import connections
-    mp.setattr(research, "fetch", lambda url: spec)
-    mp.setattr(connections, "_take_test_slot", lambda t: None)
-    try:
+    monkeypatch.setattr(research, "fetch", lambda url: json.loads(json.dumps(spec)))
+    monkeypatch.setattr(connections, "_take_test_slot", lambda t: None)
+    ctx = TenantCtx(uuid.uuid4(), "editor", None)
+    for url, shown in (("https://api.example.org/openapi.json", True), ("https://docs.example.org/openapi.json", True),
+                       ("https://evil.test/openapi.json", False), ("http://api.example.org/openapi.json", False)):
         proposals: list = []
-        _, is_error = assistant.run_tool(TenantCtx(uuid.uuid4(), "editor", None), "research_openapi",
-                                         {"url": "https://api.example.org/openapi.json", "wanted_fields": []}, proposals)
-    finally:
-        mp.undo()
-    [p] = proposals
-    assert not is_error and p["type"] == "connection" and p["input"]["draft"]["auth_type"] == "bearer"
-    assert p["input"]["form"]["path"] == "/items" and p["input"]["form"]["fields"][-1] | {"help": ""} == connectform_records("data")
+        out, is_error = assistant.run_tool(ctx, "research_openapi", {"url": url, "wanted_fields": []}, proposals,
+                                           {"hosts": [], "datasets": [], "queried": [], "urls": {url}})
+        assert not is_error and bool(proposals) is shown, url
+        if not shown:
+            assert "다른 사이트" in out
+            continue
+        got = proposals[0]["input"]
+        assert got["draft"]["auth_type"] == "bearer" and got["key_label"] == "액세스 토큰 (Bearer)" and got["docs_url"] == url
+        assert got["form"]["path"] == "/items" and got["form"]["fields"][-1] | {"help": ""} == connectform_records("data")
 
 
 def connectform_records(v):
@@ -723,8 +755,8 @@ def connectform_records(v):
     return connectform.records(v) | {"help": ""}
 
 
-def test_router_search_keeps_sources_several_models_name_and_that_really_open(monkeypatch):
-    """Each free provider answers with sources; merged by URL, ranked by votes, unreachable or non-https dropped."""
+def test_router_search_keeps_sources_several_models_name_and_rank_first(monkeypatch):
+    """Each free provider answers with sources; merged by URL, ranked by votes, non-https dropped."""
     from udcp import freechain
     monkeypatch.setattr(freechain, "available", lambda: [(n, f"http://{n}.test/v1", "k", n) for n in "abc"])
     said = {"a": [{"name": "KAMIS", "url": "https://www.kamis.or.kr/", "holds": "농산물 가격", "needs_key": True, "key_url": "https://www.kamis.or.kr/key"},
@@ -740,9 +772,8 @@ def test_router_search_keeps_sources_several_models_name_and_that_really_open(mo
             return {"choices": [{"message": {"content": body}}]}
 
     monkeypatch.setattr(assistant.httpx, "post", lambda url, headers, timeout, json: R(json["model"]))
-    monkeypatch.setattr(websearch, "_alive", lambda url: "made-up" not in url)
     got = websearch.router("농산물 가격")
-    assert [(h["title"], h["votes"], h["models"]) for h in got] == [("KAMIS", 2, ["a", "b"])]
+    assert [(h["title"], h["votes"], h["models"]) for h in got] == [("KAMIS", 2, ["a", "b"]), ("가짜", 1, ["a"])]
     assert got[0]["key_url"] == "https://www.kamis.or.kr/key" and got[0]["needs_key"]
     monkeypatch.setattr(freechain, "available", lambda: [])
     assert websearch.router("x") is None  # not configured: the other engines carry on
@@ -752,7 +783,7 @@ def test_read_web_page_opens_only_urls_the_user_or_a_search_named_and_viewers_ca
     """Injected text cannot make the agent ship workspace data to an address it composed itself."""
     from udcp import webtable
     from udcp.auth import TenantCtx
-    monkeypatch.setattr(webtable, "page", lambda url, *_: {"url": url, "title": "t", "tables": [], "links": [{"url": "https://ok.test/next", "text": "n"}]})
+    monkeypatch.setattr(webtable, "page", lambda url, *_, **__: {"url": url, "title": "t", "tables": [], "links": [{"url": "https://ok.test/next", "text": "n"}]})
     u, tid = ws
     ed = TenantCtx(uuid.UUID(tid), "editor", None)
     seen = {"hosts": [], "datasets": [], "queried": [], "urls": {"https://ok.test/a"}}
@@ -894,35 +925,18 @@ def test_urls_from_earlier_turns_count_as_seen():
     assert assistant._known_urls(body) == {"https://a.test/spec", "https://b.test/api?x=1"}
 
 
-def test_web_search_uses_what_answered_by_the_deadline(ws, monkeypatch):
-    import time
-    from udcp import webtable
-    from udcp.auth import TenantCtx
-    monkeypatch.setattr(assistant, "SEARCH_DEADLINE", 0.5)
-    monkeypatch.setattr(websearch, "gemini", lambda q, model: time.sleep(3) or [{"summary": "late"}, {"title": "t", "url": "https://late.test"}])
-    monkeypatch.setattr(websearch, "router", lambda q: None)
-    monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [{"title": "경매", "page": "https://www.data.go.kr/data/1/openapi.do"}])
-    u, tid = ws
-    start = time.monotonic()
-    content, err = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "web_search", {"query": "농산물"}, [])
-    assert not err and time.monotonic() - start < 2  # the slow engine was dropped, not waited for
-    got = json.loads(content.split("\n")[1])
-    assert got["engines"] == ["data.go.kr"] and "data_go_kr_connection_id" not in got  # no data.go.kr connection yet
-
-
-def test_an_existing_data_go_kr_connection_is_offered_for_reuse(ws, monkeypatch):
-    from udcp import webtable
+def test_an_existing_connection_is_offered_for_reuse(ws, monkeypatch):
+    from udcp import finddata
     from udcp.auth import TenantCtx
     cid = str(uuid.uuid4())
-    monkeypatch.setattr(websearch, "gemini", lambda q, model: None)
-    monkeypatch.setattr(websearch, "router", lambda q: None)
-    monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [{"title": "경매", "page": "https://www.data.go.kr/data/1/openapi.do"}])
+    quiet_web(monkeypatch)
+    monkeypatch.setattr(finddata, "_workspace", lambda ctx: ([], {"kamis": cid}))
     monkeypatch.setattr(assistant, "_live_connection", lambda ctx, preset: cid if preset == "data_go_kr" else None)
     u, tid = ws
     ctx, cards = TenantCtx(uuid.UUID(tid), "editor", None), []
-    content, _ = assistant.run_tool(ctx, "web_search", {"query": "농산물"}, cards)
-    assert json.loads(content.split("\n")[1])["data_go_kr_connection_id"] == cid
-    assert cards[0]["input"]["items"][0]["connection_id"] == cid
+    assistant.run_tool(ctx, "find_data", need("농산물", "도매"), cards)
+    item = next(i for i in cards[0]["input"]["items"] if i["preset"] == "kamis")
+    assert item["kind"] == "reuse" and item["connection_id"] == item["connect"]["connection_id"] == cid
     proposals: list = []
     out, err = assistant.run_tool(ctx, "propose_connection", {"preset": "data_go_kr", "name": "경매", "why": "가격"}, proposals)
     assert not err and "키를 다시 묻지" in out and proposals[0]["input"]["connection_id"] == cid

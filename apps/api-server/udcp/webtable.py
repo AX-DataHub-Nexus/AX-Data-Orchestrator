@@ -72,12 +72,12 @@ def allowed(url: str) -> bool:
     return hit[1] is None or hit[1].can_fetch(UA, url)
 
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, max_body: int = MAX_PAGE) -> bytes:
     if not url.startswith(("https://", "http://")) or len(url) > 2000:
         raise UdcpError("VAL.INVALID_INPUT", "an http(s) URL is required")
     try:
         ok = allowed(url)
-        r = egress.get(url, HEADERS, max_body=MAX_PAGE) if ok else None
+        r = egress.get(url, HEADERS, max_body=max_body) if ok else None
     except Exception as e:  # noqa: BLE001 - blocked address, DNS, TLS, timeout: one catalog code, not a 500
         raise UdcpError(egress.classify_exc(e)[1], type(e).__name__) from None
     if r is None:
@@ -340,15 +340,16 @@ def tables(html: bytes) -> list[list[dict]]:
 TABLE_PATH = re.compile(r"^table(?:\.(\d{1,2}))?$")  # records_path for an HTML page: table, table.0, table.3
 
 
-def page(url: str, fields: list[str] | None = None, tenant=None) -> dict:
+def page(url: str, fields: list[str] | None = None, tenant=None, *, max_body: int = MAX_PAGE, js: bool = True) -> dict:
     """What a page holds, for the assistant: title, Markdown text, tables (columns, row count, 5 sample rows),
-    same-site links. `fields`: columns wanted as rows; only a page without tables needs the AI extraction for them."""
-    html = fetch(url)  # always first: robots.txt, the address policy and the page's own refusal are settled here
+    same-site links. `fields`: columns wanted as rows; only a page without tables needs the AI extraction for them.
+    js=False: the built-in reader only (no Firecrawl credit, no 40 second wait)."""
+    html = fetch(url, max_body)  # always first: robots.txt, the address policy and the page's own refusal are settled here
     md, p = markdown(html, url)
     ts = [_rows(t) for t in p.tables]
     empty = len(md) < NEAR_EMPTY and not any(ts) and b"<script" in html.lower()
     extra = {}
-    if empty or (fields and not any(ts)):
+    if js and (empty or (fields and not any(ts))):
         got = firecrawl.scrape(url, text=empty, fields=fields, tenant=tenant) or {}
         if len(got.get("markdown", "")) > len(md):
             md, extra["read_by"] = got["markdown"], "firecrawl"
