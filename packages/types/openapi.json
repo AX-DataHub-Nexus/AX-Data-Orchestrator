@@ -6476,6 +6476,70 @@
     }
    }
   },
+  "/api/v1/admin/members/{sub}/block": {
+   "post": {
+    "summary": "Block Member",
+    "description": "Block one person by hand, with or without a workspace. 409 if they already are. The reason stays in the operator\ntrail; the person's workspaces only see the code operator.manual.",
+    "operationId": "block_member_api_v1_admin_members__sub__block_post",
+    "parameters": [
+     {
+      "name": "sub",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Sub"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReasonIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/admin/account-blocks/{bid}/lift": {
    "post": {
     "summary": "Lift Block",
