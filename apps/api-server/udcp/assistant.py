@@ -37,6 +37,7 @@ from .datasets import BriefIn, DatasetIn, _latest_rows, brief_fields, get_datase
 from .db import tenant_session
 from .errors import UdcpError
 from .presets import PRESETS
+from .profile import pii_column
 from .redact import redact
 from .websearch import https
 
@@ -199,7 +200,7 @@ def _safe_columns(fields: list[dict], row_count: int, categories: bool = True) -
     Everything else (names, addresses, free text, ids, anything the PII heuristic misses) is masked by default."""
     safe = set()
     for f in fields:
-        if f.get("pii"):
+        if f.get("pii") or pii_column(f["name"]):  # the name too: versions profiled under older rules
             continue
         category = categories and not f.get("distinct_capped") and f.get("distinct", 10**9) <= min(20, max(1, row_count // 2))
         if f.get("type") in ("integer", "number", "boolean") or f.get("format") == "date" or category:
@@ -229,9 +230,10 @@ def _for_ai(d: dict) -> dict:
     if not latest:
         return d
     keep = ("name", "type", "null_rate", "distinct", "format", "pii")
-    fields = [{k: f[k] for k in keep if k in f} | ({"min": f["min"], "max": f["max"]} if "min" in f and f.get("type") in ("integer", "number") else {})
+    fields = [{k: f[k] for k in keep if k in f} | ({"min": f["min"], "max": f["max"]} if "min" in f and f.get("type") in ("integer", "number") and not pii_column(f["name"]) else {})
               for f in latest.get("fields") or []]
-    return d | {"latest": latest | {"fields": fields}}
+    hints = [s for s in latest.get("suggestions") or [] if s.get("code") != "DATE" or not pii_column(s["field"])]  # old ones quote dates
+    return d | {"latest": latest | {"fields": fields, "suggestions": hints}}
 
 
 _APP_PATH = re.compile(r"^/app/(sources|data|pipelines)(\?connection=[0-9a-f-]{36})?$|^/app/pipelines\?id=[0-9a-f-]{36}$|^/app/api-docs\?dataset=[0-9a-f-]{36}$")

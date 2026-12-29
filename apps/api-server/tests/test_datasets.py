@@ -65,6 +65,44 @@ def test_suggestions_come_from_the_data():
     assert cov["level"] == "warn" and "order_id" in cov["message"]  # total and email are there, order_id is not
 
 
+@pytest.mark.parametrize("col", [
+    "이름", "성명", "고객명", "고객 이름", "담당자", "담당자명", "이름 (필수)", "전화번호", "휴대폰", "휴대폰번호2", "연락처", "이메일", "이메일주소",
+    "주소", "도로명주소", "생년월일", "직원.생년월일", "생일", "주민등록번호", "카드번호", "계좌번호",
+    "birthDate", "phoneNumber", "customerName", "customer.birth", "email", "mail", "CUSTOMER_NAME", "homeAddress"])
+def test_personal_column_names(col):
+    assert profile.pii_column(col)
+
+
+@pytest.mark.parametrize("col", [
+    "상품명", "회사명", "품목명", "파일이름", "상품이름", "속성명", "법인명", "사업자명", "도메인명", "고객사명", "병원명", "IP주소", "ip 주소",
+    "웹주소", "홈페이지 주소", "webAddress", "site_address", "발생일", "발생년월일", "평생일자리", "회원수", "이메일수신여부",
+    "출생률", "birth_rate", "customer_count", "productName", "fileName", "사업자등록번호", "휴대폰기종"])
+def test_columns_that_only_look_personal(col):
+    assert not profile.pii_column(col)
+
+
+def test_resident_and_card_numbers_are_not_called_phone_numbers():
+    kind = profile.pii_kind
+    assert kind("a", ["900101-1234567", "010203-3******"]) == "rrn" and kind("a", [9001011234568]) == "rrn"
+    assert kind("a", ["4111-1111-1111-1111", "5500 0000 0000 0004"]) == "card" and kind("a", ["4111111111111111"]) == "card"
+    assert kind("a", ["010-1234-5678"]) == "phone" and kind("a", ["2026-01-01"]) is None and kind("a", [True, None]) is None
+    assert kind("바코드", [8801062123456, 8801062123457, 8801062123458]) is None  # shaped like a resident number, no check digit
+
+
+def test_personal_hints_name_the_kind_and_never_quote_values():
+    rows = [{"주민등록번호": "900101-1234567", "카드": "4111-1111-1111-1111", "생년월일": "1990-01-01", "이름": "김하나", "전화번호": "010-1234-5678"},
+            {"주민등록번호": "910202-2234567", "카드": "5500-0000-0000-0004", "생년월일": "1991-02-02", "이름": "이두리", "전화번호": "010-9876-5432"}]
+    fields, _, sug = profile.analyze(rows)
+    hints = {s["field"]: s["message"] for s in sug if s["code"] == "PII"}
+    assert set(hints) == set(rows[0])
+    for col, label in {"주민등록번호": "주민등록번호", "카드": "카드번호", "생년월일": "생년월일", "이름": "이름", "전화번호": "전화번호"}.items():
+        assert label in hints[col].split("(")[1]
+    out = json.dumps([fields, sug], ensure_ascii=False)
+    assert not any(v in out for r in rows for v in r.values())
+    numeric, _, _ = profile.analyze([{"생년월일": 19900101}, {"생년월일": 19910202}])
+    assert numeric[0]["pii"] == "personal" and "min" not in numeric[0]
+
+
 def test_research_ranks_operations_by_brief_coverage():
     result = {"operations": [
         {"path": "/users", "fields": [{"name": "name"}], "records_path": "", "ready": True},

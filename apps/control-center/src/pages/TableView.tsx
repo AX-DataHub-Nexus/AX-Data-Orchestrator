@@ -182,7 +182,7 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
                     {pk.has(sel.name) && <Chip tone="blue">기본키</Chip>}
                     {fkTo.has(sel.name) && <Chip tone="ok">연결 열</Chip>}
                     {indexed.has(sel.name) && !pk.has(sel.name) && <Chip>빠른 검색</Chip>}
-                    {/^(e_?mail|phone|mobile|name|address|birth|ssn|rrn)|email|phone/i.test(sel.name) && <Chip tone="warn">개인정보 가능</Chip>}
+                    {/^(e_?mail|phone|mobile|name|address|birth|ssn|rrn)|email|phone|이메일|전화번호|휴대폰|연락처|^성명|^이름$|(고객|회원|직원)명|생년월일|주민등록번호|^주소$/i.test(sel.name) && <Chip tone="warn">개인정보 가능</Chip>}
                   </p>
                 </div>
                 <p className="text-[15px] leading-relaxed text-body">{meaning(sel.name, sel.type, pk.has(sel.name), fkTo.get(sel.name)) || '이름만으로는 용도를 짐작하기 어려운 열이에요.'}</p>
