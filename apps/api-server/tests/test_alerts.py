@@ -133,3 +133,12 @@ def test_valkey_outage_still_mails_the_first_error(sent, monkeypatch):
             alerts.report("INTERNAL.UNEXPECTED", where, None)
         alerts._events.join()
     assert len(sent) == 1
+
+
+def test_a_job_error_links_to_the_failed_jobs_of_that_kind(sent):
+    kind = f"_test_{uuid.uuid4().hex[:8]}"
+    alerts.report("INTERNAL.UNEXPECTED", f"job {kind}", None)
+    alerts._events.join()
+    hit()
+    assert f"\n{config.CONSOLE_URL}/admin/jobs?group=failed&kind={kind}\n" in sent[0][2]
+    assert "/admin/jobs" not in sent[1][2]  # an API route has no job list

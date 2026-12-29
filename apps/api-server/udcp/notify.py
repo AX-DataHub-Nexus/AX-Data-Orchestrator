@@ -145,14 +145,14 @@ def _deletion_mail(s, r) -> dict | None:
 
 
 def _blocked_mail(r, p: dict) -> dict | None:
-    """moderation.block queued this (capped a day there): the platform operators learn of a new account block."""
+    """moderation.block_account queued this (capped a day there): the platform operators learn of a new account block."""
     if not operators():
         return None
     return {"key": f"udcp:notify:outbox:{r.id}", "to": sorted(operators()),
             "subject": "[Nexus] 보안 위반으로 계정 이용을 제한했어요",
-            "body": f"에이전트 대화에서 높은 확신도의 보안 위반 신호가 감지되어 계정을 바로 제한했어요.\n\n"
-                    f"계정: {p.get('who')}\n신호: {p.get('reason')}\n\n세션과 API 토큰은 해지했고 데이터는 그대로예요. "
-                    "잘못된 제한이면 운영자 API(POST /api/v1/admin/account-blocks/{id}/lift)로 해제해 주세요.\n"}
+            "body": f"에이전트 대화에서 보안 위반 신호가 감지되어 이 계정의 로그인을 막았어요. 데이터는 지우지 않았어요.\n\n"
+                    f"계정: {p.get('who')}\n신호: {p.get('reason')}\n\n잘못된 제한이면 차단 목록에서 해제해 주세요.\n"
+                    f"{CONSOLE_URL}/admin/blocks\n"}
 
 
 def _ingest_event(s, r) -> dict | None:
@@ -168,14 +168,15 @@ def _ingest_event(s, r) -> dict | None:
 
 def _deliver(tid, event: dict) -> bool:
     """POST the event to each CONNECTED webhook_out connection of the workspace. False if any failed: the outbox row
-    is reopened and every receiver gets it again (they dedupe by id)."""
+    is reopened and every receiver gets it again (they dedupe by id). A workspace that is not ACTIVE sends nothing."""
     from .auth import Principal, TenantCtx
     from .connections import post_event, unsealed
     from .db import tenant_session
     ctx = TenantCtx(tid, "system", Principal("notify", None))
     with tenant_session(tid) as s:
         cids = s.execute(text("select id from platform.connections where preset = 'webhook_out' and state = 'CONNECTED' "
-                              "order by created_at limit 5")).scalars().all()  # shortcut: 5 receivers per workspace
+                              "and exists (select 1 from platform.tenants where id = :t and state = 'ACTIVE') "
+                              "order by created_at limit 5"), {"t": tid}).scalars().all()  # shortcut: 5 receivers per workspace
     ok = True
     for cid in cids:
         try:

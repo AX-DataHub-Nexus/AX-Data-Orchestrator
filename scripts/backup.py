@@ -21,7 +21,7 @@ holds a key that opens a backup. The private key stays offline:
   backup.py keygen <private key file>   new key pair: the private key goes to the file (0600), the public key is printed
   restore-check reads it from BACKUP_PRIVKEY_FILE (operator PC, local compose stack for the scratch DB).
 Old UDCPBK1 objects (BACKUP_KEY, symmetric) still open with BACKUP_KEY. Without BACKUP_PUBKEY, BACKUP_KEY seals (local development).
-  backup.py usage-check   free-plan counters vs caps (platform.free_*); exit 1 if any is at 80% or more
+  backup.py usage-check   free-plan counters (platform.free_*) and the database size vs caps; exit 1 if any is at 80% or more
 Free plans (UDCP_FREE_TIER_GUARD=on, ADR-0015 §8): every request is charged before it is sent (R2 class A/B on
 *.r2.cloudflarestorage.com targets, egress bytes on all), each upload to R2 is size-checked against the storage cap,
 and the R2 backup level is measured each run. At a cap the run stops with "SKIPPED (무료 한도)", exit 2, no last_ok.
@@ -286,7 +286,12 @@ def dump(db: str) -> bytes:
     return r.stdout
 
 
-def mark(key: str) -> None:
+def mark(key: str, kind: str) -> None:
+    """Record a success for alerting: platform.ops_mark (the operator console) and Valkey (Grafana). Never fails the run."""
+    try:
+        sql(DBS[0], f"select platform.ops_mark('{kind}')")
+    except (RuntimeError, OSError) as e:
+        print(f"backup: WARNING could not record {kind} in the database ({type(e).__name__}; is migration 0041 applied?)")
     try:
         redis.Redis(host=os.environ.get("VALKEY_HOST", "127.0.0.1"), port=int(os.environ.get("VALKEY_PORT", "6379")),
                     password=os.environ.get("VALKEY_PASSWORD") or None, socket_timeout=2).set(key, int(time.time()))
@@ -400,7 +405,7 @@ def backup() -> int:
     failed += objects()
     measure_r2()
     if not failed:
-        mark("udcp:backup:last_ok")
+        mark("udcp:backup:last_ok", "backup")
     return 1 if failed else 0
 
 
@@ -463,15 +468,17 @@ def restore_check() -> int:
               f"{'too few rows ' if short else ''}{'' if opened else 'a restored secret could not be opened '}{'' if files_ok else 'a dataset file could not be opened'}")
         return 1
     print("restore-check: PASS")
-    mark("udcp:backup:restore_ok")
+    mark("udcp:backup:restore_ok", "restore_check")
     return 0
 
 
 def usage_check() -> int:
     """Free-plan counters this month (the alert that replaces Grafana: a failed scheduled job mails the repo owner)."""
     from udcp import freetier
+    from udcp.platform_admin import NEON_CAPS
+    size = freetier._db("select pg_database_size(current_database()) as v").v
     bad = []
-    for name, (used, cap) in freetier.usage().items():
+    for name, (used, cap) in (freetier.usage() | {"neon_storage_bytes": (size, NEON_CAPS["neon_storage_bytes"])}).items():
         print(f"usage: {name:<18} {used:>15,} / {cap:>15,}  {100 * used / cap:5.1f}%")
         bad += [name] if cap and used >= 0.8 * cap else []
     print(f"usage: {'FAILED at 80% or more: ' + ' '.join(bad) if bad else 'OK'}")

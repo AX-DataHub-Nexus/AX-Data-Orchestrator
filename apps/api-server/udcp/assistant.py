@@ -958,6 +958,7 @@ def _free_call(body: dict, emit=None) -> dict:
         except UdcpError as e:
             if sent or e.code not in FAILOVER:  # text already reached the member: a second answer would repeat it
                 raise
+            freechain.failed(name, e.code)
             if e.code in _REST:
                 # a key without free quota or a rejected key: 10 minutes, not one retry a minute
                 freechain.rest(name, getattr(e, "retry_after", None) or (None if e.code == "AI.RATE_LIMITED" else "600"))
