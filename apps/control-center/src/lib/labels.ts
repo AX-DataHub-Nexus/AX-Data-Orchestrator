@@ -26,7 +26,17 @@ export const ACTION_KO: Record<string, string> = {
   'dataset.created': '데이터셋을 만들었어요', 'dataset.ingest_queued': '데이터 가져오기를 시작했어요', 'dataset.ingested': '데이터를 가져왔어요', 'dataset.schedule_changed': '자동 새로고침 주기를 바꿨어요',
   'dataset.exported': '데이터를 내보냈어요', 'pipeline.created': '가공 파이프라인을 만들었어요', 'pipeline.updated': '가공 파이프라인을 고쳤어요', 'pipeline.deleted': '가공 파이프라인을 지웠어요', 'pipeline.exported': '가공 결과를 내보냈어요', 'credits.topup_started': '크레딧 충전을 시작했어요', 'credits.topped_up': '크레딧을 충전했어요', 'credits.topup_failed': '크레딧 충전이 실패했어요',
   // kept for audit rows written before credits replaced subscriptions (ADR-0014)
+  'tenant.suspended': '운영자가 워크스페이스를 정지했어요', 'tenant.resumed': '운영자가 워크스페이스를 다시 열었어요', 'job.cancelled': '운영자가 작업을 취소했어요',
   'billing.confirmed': '구독 결제를 마쳤어요', 'billing.renewed': '구독이 갱신됐어요', 'billing.canceled': '구독 해지를 예약했어요',
+}
+
+// the public status page's parts (GET /api/v1/status), also shown in the operator console
+export const STATUS_PARTS: Record<string, [string, string]> = {
+  api: ['API', '콘솔과 연동 요청을 받아요'],
+  database: ['데이터베이스', '연결 설정, 데이터셋, 기록을 보관해요'],
+  cache: ['캐시', '요청 한도와 알림 중복을 관리해요'],
+  storage: ['파일 저장소', '가져온 데이터 원본을 보관해요'],
+  worker: ['백그라운드 작업', '수집, 예약 실행, 키 만료 처리를 해요'],
 }
 
 export function ago(iso: string) {

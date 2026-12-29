@@ -401,16 +401,5 @@
     "DELETED"
    ]
   }
- },
- "conversation": {
-  "initial": "OPEN",
-  "terminal": [
-   "CLOSED"
-  ],
-  "transitions": {
-   "OPEN": [
-    "CLOSED"
-   ]
-  }
  }
 }

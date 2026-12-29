@@ -1,5 +1,4 @@
 import { CSRF, SIGNED_OUT } from './auth'
-import { BLOCKED_MESSAGE } from './operator'
 
 // Common error model (docs/architecture/05): operators see error_message (Korean) and the trace id.
 export type Problem = { error_code: string; error_message: string; recovery_action: string; trace_id: string }
@@ -59,7 +58,6 @@ export const lastTrace = () => traceSeen
 function fail(r: Response, body: { error_code?: string; trace_id?: string } | null): never {
   traceSeen = body?.trace_id || r.headers.get('x-trace-id') || traceSeen
   if (body?.error_code === 'AUTH.UNAUTHENTICATED') window.dispatchEvent(new Event(SIGNED_OUT))
-  if (body?.error_code === 'AUTH.ACCOUNT_BLOCKED') (body as Problem).error_message = BLOCKED_MESSAGE
   throw new ApiError(body?.error_code ? body as never : {
     error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.',
     recovery_action: 'RETRY_BACKOFF', trace_id: r.headers.get('x-trace-id') ?? '',

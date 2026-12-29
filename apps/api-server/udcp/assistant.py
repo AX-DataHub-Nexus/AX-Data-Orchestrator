@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import text
 
-from . import billing, connectform, egress, moderation, ratelimit, research, vault, websearch
+from . import billing, connectform, ratelimit, research, vault, websearch
 from .audit import MANAGERS, record, require_role
 from .config import APP_ENV
 from .auth import Principal, TenantCtx, caller, tenant
@@ -325,22 +325,8 @@ def _web_search(ctx: TenantCtx, q: str, proposals: list, seen: dict) -> str:
 
 def run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict | None = None) -> tuple[str, bool]:
     """(tool_result content, is_error). Read tools run as the caller; write tools only become proposals.
-    `seen` collects what left the workspace (research hosts, dataset ids) for the audit event. In a chat it also
-    holds the user's own text: what the egress guard refused and the arguments carried are judged against it
-    (moderation.after_tool, which blocks the account on a high-confidence signal)."""
+    `seen` collects what left the workspace (research hosts, dataset ids) for the audit event."""
     seen = seen if seen is not None else {"hosts": [], "datasets": [], "queried": []}
-    token = egress.REFUSED.set([])
-    try:
-        out = _run_tool(ctx, name, args, proposals, seen)
-        refused = egress.REFUSED.get()
-    finally:
-        egress.REFUSED.reset(token)
-    if "user_text" in seen and (w := moderation.after_tool(ctx, args, refused, seen["user_text"], seen.get("trace"))):
-        seen.setdefault("warnings", []).append(w)
-    return out
-
-
-def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict) -> tuple[str, bool]:
     urls: set = seen.setdefault("urls", set())  # pages read_web_page may open: named by the user or by a search result
     try:
         if name in SQL_TOOLS and not AI_SQL:
@@ -792,11 +778,11 @@ def _complete(pid: str, model: str, owner, ctx: TenantCtx, system: str, user: st
     return (data["choices"][0].get("message") or {}).get("content") or "", f"{pid}:{model}"
 
 
-def chat(ctx: TenantCtx, body: ChatIn, emit=None, trace: str | None = None) -> dict:
+def chat(ctx: TenantCtx, body: ChatIn, emit=None) -> dict:
     """emit(event, data), when given, receives "status" (a tool is running) and "delta" (answer text as it comes)."""
     pid, model, owner, paid = _gate(ctx, body.model)
     with _refund(ctx, paid):
-        return _next_steps(_chat(ctx, body, emit, pid, model, owner, trace))
+        return _next_steps(_chat(ctx, body, emit, pid, model, owner))
 
 
 _ASKS_NEXT = re.compile(r"(하시겠습니까|할까요|원하시나요|진행할까요|고르세요|선택해\S*)\?*\s*$")
@@ -821,7 +807,7 @@ def _known_urls(body: ChatIn) -> set[str]:
             for u in re.findall(r"https://[^\s<>()\[\]\"']+", t)}
 
 
-def _chat(ctx: TenantCtx, body: ChatIn, emit, pid: str, model: str, owner, trace: str | None = None) -> dict:
+def _chat(ctx: TenantCtx, body: ChatIn, emit, pid: str, model: str, owner) -> dict:
     context = ""
     if body.brief_id:
         with tenant_session(ctx.tenant_id) as s:
@@ -836,8 +822,7 @@ def _chat(ctx: TenantCtx, body: ChatIn, emit, pid: str, model: str, owner, trace
     proposals: list = []
     used: list[str] = []
     seen: dict = {"hosts": [], "datasets": [], "queried": [], "model": f"{pid}:{model}",
-                  "urls": _known_urls(body), "trace": trace,
-                  "user_text": "\n".join([t.text for t in body.history if t.role == "user"] + [body.message])}
+                  "urls": _known_urls(body)}
     if pid != "anthropic":
         return _chat_openai(ctx, pid, model, messages, proposals, used, seen, owner, emit)
     client = _client(owner)
@@ -1045,15 +1030,11 @@ def delete_key(provider: str, request: Request, ctx: TenantCtx = Depends(tenant)
 
 
 def _turns(ctx: TenantCtx, cid) -> list[Turn]:
-    """The last turns of the caller's own conversation (someone else's id reads as not found). A closed one
-    (moderation) takes no more messages."""
+    """The last turns of the caller's own conversation (someone else's id reads as not found)."""
     with tenant_session(ctx.tenant_id, ctx.principal.sub) as s:
-        state = s.execute(text("select state from platform.conversations where id = :c and user_sub = :u"),
-                          {"c": cid, "u": ctx.principal.sub}).scalar()
-        if state is None:
+        if s.execute(text("select 1 from platform.conversations where id = :c and user_sub = :u"),
+                     {"c": cid, "u": ctx.principal.sub}).first() is None:
             raise UdcpError("VAL.NOT_FOUND", "conversation")
-        if state == "CLOSED":
-            raise UdcpError("AI.CONVERSATION_CLOSED", "conversation closed")
         rows = s.execute(text("""select role, text from (select id, role, text from platform.conversation_messages
             where conversation_id = :c order by id desc limit 40) t order by id"""), {"c": cid}).all()
     return [Turn(role=r.role, text=r.text[:8000]) for r in rows]
@@ -1093,24 +1074,14 @@ def _safe_proposals(proposals: list) -> list:
 
 
 def _answer(body: ChatIn, request: Request, ctx: TenantCtx, emit=None) -> dict:
-    trace = request.state.trace_id if request else None
     if body.conversation_id:
         body = body.model_copy(update={"history": _turns(ctx, body.conversation_id)})
-    # moderation (ADR-0018) before any model sees the message: profanity is never sent, abuse may block the account
-    if category := moderation.profanity(body.message):
-        cid = moderation.on_profanity(ctx, body.conversation_id, category, trace)  # the second hit raises
-        return {"reply": moderation.PROFANITY_WARN, "proposals": [], "tools_used": [], "model": None,
-                "conversation_id": str(cid), "moderation": "profanity_warning"}
-    warned = moderation.screen(ctx, body.message, trace)
     try:
-        out = chat(ctx, body, emit, trace)
+        out = chat(ctx, body, emit)
     except _Gone:  # the browser left mid-answer (page change, new chat): keep the question in 지난 대화
         _save(ctx, body.conversation_id, body.message, {"reply": "(답이 끝나기 전에 화면을 떠났어요. 다시 물어봐 주세요.)", "proposals": []})
         raise
     seen = out.pop("_seen")
-    if warned or seen.get("warnings"):  # low-confidence security signals: audited, answered with a warning
-        out["reply"] = f"{moderation.WARN}\n\n{out['reply']}"
-        out["moderation"] = "security_warning"
     out["proposals"] = _safe_proposals(out["proposals"])
     out["conversation_id"] = str(_save(ctx, body.conversation_id, body.message, out))
     with tenant_session(ctx.tenant_id, ctx.principal.sub) as s:  # no conversation text: what ran and what was sent to the provider
@@ -1185,7 +1156,7 @@ def stream_message(body: ChatIn, request: Request, ctx: TenantCtx = Depends(tena
 @router.get("/assistant/conversations")
 def list_conversations(ctx: TenantCtx = Depends(tenant)):
     with tenant_session(ctx.tenant_id, ctx.principal.sub) as s:
-        rows = s.execute(text("select id, title, updated_at, state from platform.conversations where user_sub = :u "
+        rows = s.execute(text("select id, title, updated_at from platform.conversations where user_sub = :u "
                               "order by updated_at desc limit 50"), {"u": ctx.principal.sub}).mappings().all()
     return [dict(r) for r in rows]
 
@@ -1193,7 +1164,7 @@ def list_conversations(ctx: TenantCtx = Depends(tenant)):
 @router.get("/assistant/conversations/{cid}")
 def get_conversation(cid: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
     with tenant_session(ctx.tenant_id, ctx.principal.sub) as s:
-        c = s.execute(text("select id, title, updated_at, state from platform.conversations where id = :c and user_sub = :u"),
+        c = s.execute(text("select id, title, updated_at from platform.conversations where id = :c and user_sub = :u"),
                       {"c": cid, "u": ctx.principal.sub}).mappings().one_or_none()
         if c is None:
             raise UdcpError("VAL.NOT_FOUND", "conversation")

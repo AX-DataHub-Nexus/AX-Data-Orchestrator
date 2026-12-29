@@ -211,14 +211,6 @@ def _prune(kv, sub: str) -> list[str]:
 def start(identity: dict, request: Request | None = None) -> str:
     """A new session for a verified identity {sub, email, name?, hd?}. Called only by the verified callback and the
     development router (and test helpers in-process)."""
-    from sqlalchemy import text
-
-    from .db import engine
-    with engine.connect() as c:  # the account blacklist (ADR-0018): by id and by verified email, kept in Postgres
-        if c.execute(text("select platform.account_blocked(:s, :e)"),
-                     {"s": identity["sub"], "e": identity.get("email")}).scalar():
-            log.warning("login refused: blacklisted subject %s", _h(identity["sub"])[:16])
-            raise UdcpError("AUTH.ACCOUNT_BLOCKED", "account blocked for a security policy violation")
     kv, now = _kv(), time.time()
     if kv.exists(_block(identity["sub"])):
         log.warning("login refused: blocked subject %s", _h(identity["sub"])[:16])
@@ -228,7 +220,7 @@ def start(identity: dict, request: Request | None = None) -> str:
     ua = (request.headers.get("user-agent", "") if request else "")[:300]
     ip = request.client.host if request and request.client else None
     s = {"sub": identity["sub"], "email": identity.get("email"), "name": identity.get("name"), "hd": identity.get("hd"),
-         "created": now, "seen": now, "ua": ua, "ip": ip}
+         "email_verified": identity.get("email_verified") is True, "created": now, "seen": now, "ua": ua, "ip": ip}
     sid = secrets.token_urlsafe(32)
     try:
         _write(kv, sid, s, new=True)
@@ -363,7 +355,7 @@ def verify_id_token(p: dict, idt: str, nonce: str) -> dict:
         raise UdcpError("PERM.DENIED", "email not verified")
     hd = c.get("hd")
     return {"sub": f"{p['name']}:{c['sub']}", "email": c.get("email"), "name": c.get("name"),
-            "hd": hd if isinstance(hd, str) else None}
+            "hd": hd if isinstance(hd, str) else None, "email_verified": True}
 
 
 def _client_net(request: Request) -> str:
@@ -419,12 +411,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
             raise
         resp = RedirectResponse(f"{CONSOLE_URL}{safe_next(pending['next'])}", 302, headers=NO_STORE)
         _drop(request, resp)
-        try:
-            _set_sid(resp, start(identity, request))
-        except UdcpError as e:
-            if e.code != "AUTH.ACCOUNT_BLOCKED":
-                raise
-            resp = RedirectResponse(f"{CONSOLE_URL}/login?blocked=1", 302, headers=NO_STORE)  # the page says why
+        _set_sid(resp, start(identity, request))
     resp.delete_cookie(LOGIN_COOKIE, path="/", secure=SECURE, httponly=True, samesite="lax")
     return resp
 
@@ -468,5 +455,5 @@ def dev_login(request: Request):
         raise UdcpError("VAL.NOT_FOUND", "dev login is local only")
     resp = Response(status_code=204, headers=NO_STORE)
     _drop(request, resp)
-    _set_sid(resp, start({"sub": DEV_SUB, "email": DEV_EMAIL, "name": "Dev"}, request))
+    _set_sid(resp, start({"sub": DEV_SUB, "email": DEV_EMAIL, "name": "Dev", "email_verified": True}, request))
     return resp

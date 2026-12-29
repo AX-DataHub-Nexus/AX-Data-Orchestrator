@@ -32,7 +32,8 @@ class User:
     def token(self) -> str:
         """The session id of this user's one test session (sent as the session cookie)."""
         if self._sid is None or session._load(session._kv(), self._sid) is None:
-            self._sid = session.start({"sub": self.id, "email": self.email, "name": "Test User"})
+            self._sid = session.start({"sub": self.id, "email": self.email, "name": "Test User",
+                                       "email_verified": self.verified})
         return self._sid
 
     def delete(self) -> None:

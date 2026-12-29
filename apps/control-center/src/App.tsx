@@ -44,7 +44,7 @@ export default function App() {
     return () => window.removeEventListener(SIGNED_OUT, onGone)
   }, [])
 
-  const admin = path === '/admin'
+  const admin = path === '/admin' || path.startsWith('/admin/')
   const inApp = path.startsWith('/app') || admin
   // Signed out in the console: our own Google-only login page, which comes back here afterwards.
   useEffect(() => { if (inApp && user === null) navigate(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`, true) }, [inApp, user])
