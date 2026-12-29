@@ -11,7 +11,7 @@ type Overview = {
   alerts: ({ kind: 'meter'; counter: string; pct: number } | { kind: 'failed_spike'; n: number; avg: number } | { kind: 'valkey_down' })[]
 }
 export const COUNTER_KO: Record<string, string> = {
-  egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량', mail: '오늘 보낸 메일 (Brevo)',
+  egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량', firecrawl_credits: 'Firecrawl 크레딧', mail: '오늘 보낸 메일 (Brevo)',
   neon_compute_seconds: 'Neon 컴퓨트 (CU-시간)', neon_transfer_bytes: 'Neon 송신량', neon_storage_bytes: 'Neon DB 크기',
 }
 

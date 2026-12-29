@@ -100,6 +100,7 @@ const PRIVACY = (
       ['Google', 'Google 계정 로그인', '미국'],
       ['Google', '에이전트와 데이터 가공의 AI 처리(Gemini: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과)', '미국'],
       ['Groq LLC, Cerebras Systems Inc., NVIDIA Corporation, OpenRouter, Inc., Google LLC, Mistral AI, Cohere Inc.', '에이전트와 데이터 가공의 AI 처리(무료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 서비스가 정해진 순서로 한 곳에 보내고, 그곳이 한도 초과나 장애면 다음 곳으로 보냅니다. Groq와 Cerebras는 약관에서 입력과 출력을 모델 학습에 쓰지 않는다고 밝힙니다. Google, NVIDIA, Mistral, Cohere는 서비스 개선이나 모델 학습에 쓸 수 있고, Google은 사람이 내용을 검토할 수 있습니다. OpenRouter는 다른 모델 제공사로 다시 보내며, 그 제공사가 저장하거나 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere). 공급자에 따라 그 밖의 나라에서도 처리할 수 있습니다'],
+      ['SideGuide Technologies Inc.(Firecrawl)', '에이전트가 공개 웹 페이지를 읽을 때 그 페이지의 주소와, 뽑을 열 이름(기본 읽기로 내용을 얻지 못했거나, 표가 없는 페이지에서 행을 뽑을 때만). 이용자의 계정 정보와 데이터셋은 보내지 않습니다', '미국'],
       ['Render Services, Inc.', '서비스 서버와 세션 캐시 운영(Render, 싱가포르 리전)', '싱가포르(미국 법인)'],
       ['Neon', '데이터베이스 운영(Neon, AWS 싱가포르 리전)', '싱가포르(미국 법인)'],
       ['Cloudflare, Inc.', '웹 화면 전송과 API 요청 중계(Cloudflare Pages), 데이터셋 파일과 암호화한 백업 사본 보관(Cloudflare R2)', '미국 등 Cloudflare 데이터센터 소재국'],

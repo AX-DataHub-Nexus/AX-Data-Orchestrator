@@ -752,7 +752,7 @@ def test_read_web_page_opens_only_urls_the_user_or_a_search_named_and_viewers_ca
     """Injected text cannot make the agent ship workspace data to an address it composed itself."""
     from udcp import webtable
     from udcp.auth import TenantCtx
-    monkeypatch.setattr(webtable, "page", lambda url: {"url": url, "title": "t", "tables": [], "links": [{"url": "https://ok.test/next", "text": "n"}]})
+    monkeypatch.setattr(webtable, "page", lambda url, *_: {"url": url, "title": "t", "tables": [], "links": [{"url": "https://ok.test/next", "text": "n"}]})
     u, tid = ws
     ed = TenantCtx(uuid.UUID(tid), "editor", None)
     seen = {"hosts": [], "datasets": [], "queried": [], "urls": {"https://ok.test/a"}}
