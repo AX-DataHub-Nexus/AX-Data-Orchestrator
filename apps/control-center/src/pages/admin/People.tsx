@@ -87,7 +87,7 @@ export function MemberDetail({ sub }: { sub: string }) {
               ok: '해제', tone: 'primary', done: '이용 제한을 해제했어요', run: (reason) => post(`/admin/account-blocks/${live.id}/lift`, { reason }),
             })}>이용 제한 해제</button>
           ) : (
-            <span className="inline-flex items-center gap-2">
+            <span className="inline-flex flex-wrap items-center gap-2">
               <button className={btn('grey', 'sm')} disabled aria-describedby="block-soon">이용 제한</button>
               <span id="block-soon" className="text-[12px] text-sub">준비 중 · 지금은 에이전트 보안 위반 때 자동으로만 차단돼요</span>
             </span>
@@ -148,7 +148,7 @@ export function Blocks() {
       {blocks === 'off' && <Empty icon="lock" title="차단 기능이 아직 배포되지 않았어요" body="계정 차단(ADR-0018, feat/chat-moderation)이 반영되면 이 화면에서 목록을 보고 해제할 수 있어요." />}
       {Array.isArray(blocks) && (blocks.length === 0 ? <Empty icon="shield" title="차단된 계정이 없어요" /> : (
         <Card className="p-0 md:p-0">
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[720px]">
               <thead><tr className="border-b border-grey-100">{['계정', '사유', '차단', '상태', ''].map((h) => <th key={h} scope="col" className="px-4 py-2.5 text-left text-[13px] font-semibold text-sub">{h || <span className="sr-only">동작</span>}</th>)}</tr></thead>
               <tbody className="divide-y divide-grey-100">

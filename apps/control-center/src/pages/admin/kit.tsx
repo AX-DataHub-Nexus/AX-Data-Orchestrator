@@ -75,7 +75,7 @@ export function Table<T>({ cols, data, error, reload, rowKey, empty, search, set
   const pages = Math.max(1, Math.ceil(data.total / data.size))
   return (
     <Card className="p-0 md:p-0">
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full" style={{ minWidth }}>
           <thead><tr className="border-b border-grey-100">
             {cols.map((c) => (
