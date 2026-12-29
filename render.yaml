@@ -61,6 +61,7 @@ services:
       - {key: UDCP_FREE_EGRESS_RESERVE_MB, value: "4000"}
       - {key: UDCP_SIGNUP, value: open}  # anyone signs in and makes a workspace (user decision 2026-12-29); free-tier guard still caps usage
       - {key: UDCP_SIGNUP_ALLOW, sync: false}
+      - {key: UDCP_PLATFORM_ADMINS, sync: false}  # operator console /admin (ADR-0017): the operator's sign-in email
       - {key: UDCP_BILLING, value: "off"}
       - {key: GEMINI_API_KEY, sync: false}
 

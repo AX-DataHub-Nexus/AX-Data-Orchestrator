@@ -231,6 +231,12 @@ export function Console({ path }: { path: string }) {
               <Icon name={n.icon} className={`size-[18px] ${here === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
             </a>
           ))}
+          {me?.platform_admin && (
+            <a href="/admin" onClick={(e) => { e.preventDefault(); navigate('/admin') }}
+              className="flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink">
+              <Icon name="shield" className="size-[18px] text-sub" />운영자 콘솔
+            </a>
+          )}
           <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
             <Icon name="logout" className="size-[18px] text-sub" />로그아웃
           </button>

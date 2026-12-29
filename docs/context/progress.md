@@ -922,3 +922,4 @@
 - 2026-12-29 PR #1 머지(9803e6d), Render 배포 브랜치 main. 첫 백업 성공: R2 cdp-product-002 `pg/udcp/20261229T015804Z.dump.enc`(166,985 B), 사용량 OK. 가입 open(사용자 결정). Brevo 발송 확인(messageId 수신, 도착은 사용자 확인 대기). 메일 HTML을 콘솔 토큰으로 재디자인, 알림 끝 콘솔 링크는 버튼.
 - prodsim(흉내, 실계정 아님): OOM 0, 업로드 최대 RSS ~327 MiB, 백업·복원 행 수 일치. 고칠 것: `--limit-concurrency 40`이 keep-alive 연결을 세서 혼잡 시 livez 503, 없는 `/assets/*`가 index.html + immutable 1년 캐시.
 - 2026-12-29: MIT LICENSE added; uptime workflow pings live livez every 5 min (GitHub Actions, public repo, free; keeps Render warm, Neon still suspends); repo topics/homepage set, release v0.1.0 tagged.
+- 2026-12-29 운영자 콘솔 /admin(ADR-0017, 마이그레이션 0038, 브랜치 feat/platform-admin): UDCP_PLATFORM_ADMINS 이메일만, 나머지 404. udcp_app + SECURITY DEFINER 읽기 함수 3개(워크스페이스·가입자·작업 수), 무료 플랜 미터, 오늘 메일 수(Valkey 카운터 새로 추가), 정지/재개(상태 머신·감사). 0038 Neon 적용과 Render 환경 변수는 승인 대기.
