@@ -115,7 +115,7 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 ## 9. AI 데이터 처리: 운영자 확인표 (P0-5)
 - [ ] 운영 `.env`의 `GEMINI_API_KEY`는 **결제가 연결된 유료 등급 프로젝트** 키다. 무료 등급은 Google이 입력과 출력을 제품 개선에 쓰고 사람이 검토할 수 있다(Gemini API 추가 약관). 무료 등급 키는 운영에 넣지 않는다.
 - [ ] 기본 채팅 모델은 API가 무료 등급 공급자를 직접 부르는 `free:auto`다(사용자 결정 2026-12-29: 호스팅 라우터는 Hugging Face Docker Space 유료화로 폐기). Render에 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` 중 하나라도 있으면 기본 모델이 `free:auto`이고, 이 순서로 시도해 429·5xx·시간 초과면 다음 공급자로 넘어간다(`apps/api-server/udcp/freechain.py`, 모델 id는 `UDCP_AI_FREE_<NAME>_MODEL`로 바꿈). 하나도 없으면 예전처럼 `gemini:gemini-3.5-flash-lite`.
-- [ ] 에이전트와 데이터 가공의 내용은 키를 넣은 무료 등급 공급자(Groq, Cerebras, OpenRouter, NVIDIA, Google: 미국 / Mistral: 프랑스 / Cohere: 캐나다)로 간다. 무료 등급은 학습에 쓰일 수 있다. 처리방침 4항(`Legal.tsx`)의 공급자 목록이 Render에 넣은 키와 같은지 본다. 공급자를 더하면 처리방침부터 고친다.
+- [ ] 에이전트와 데이터 가공의 내용은 키를 넣은 무료 등급 공급자(Groq, Cerebras, OpenRouter, NVIDIA, Google: 미국 / Mistral: 프랑스 / Cohere: 캐나다)로 간다. 공급자별 학습 이용·보관·이용 제한은 docs/legal/ai-providers.md(NVIDIA, Cohere 무료 키는 약관상 운영 이용 금지). 처리방침 4항(`Legal.tsx`)의 공급자 목록이 Render에 넣은 키와 같은지 본다. 공급자를 더하면 처리방침부터 고친다.
 - [ ] `UDCP_AI_FREE_MODEL`은 비워 둔다. 넣으면 그 값이 `free:auto`보다 먼저다(옛 값 `freellmapi:auto`는 무시된다). 옛 `UDCP_AI_FREELLMAPI_URL`, `FREELLMAPI_API_KEY`, `UDCP_FREELLM_BACKUP_TOKEN`은 Render에서 지운다.
 - [ ] 워크스페이스가 자기 AI 키를 등록하면 그 공급자와의 관계는 고객 책임이다. 처리방침에 그렇게 적혀 있는지 본다.
 - [ ] 처리방침 '4. 처리 위탁과 국외 이전' 표가 아래와 맞는지 본다. 바꿀 때는 `apps/control-center/src/pages/site/Legal.tsx`의 표에 붙여 넣는다(프런트엔드 담당이 반영).
@@ -123,7 +123,7 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 붙여 넣을 행(받는 곳 / 내용 / 국가):
 ```
 ['Google LLC', '에이전트와 데이터 가공의 AI 처리(Gemini API 유료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 이용자가 요청할 때만 보내며, Google은 이 내용을 모델 학습에 쓰지 않습니다', '미국'],
-['Groq, Cerebras, NVIDIA, OpenRouter, Google, Mistral AI, Cohere', '에이전트와 데이터 가공의 AI 처리(무료 등급, 정해진 순서로 한 곳에 보내고 실패하면 다음 곳). 무료 등급은 입력과 출력을 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere)'],
+['Groq LLC, Cerebras Systems Inc., NVIDIA Corporation, OpenRouter, Inc., Google LLC, Mistral AI, Cohere Inc.', '에이전트와 데이터 가공의 AI 처리(무료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 서비스가 정해진 순서로 한 곳에 보내고, 그곳이 한도 초과나 장애면 다음 곳으로 보냅니다. Groq와 Cerebras는 약관에서 입력과 출력을 모델 학습에 쓰지 않는다고 밝힙니다. Google, NVIDIA, Mistral, Cohere는 서비스 개선이나 모델 학습에 쓸 수 있고, Google은 사람이 내용을 검토할 수 있습니다. OpenRouter는 다른 모델 제공사로 다시 보내며, 그 제공사가 저장하거나 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere). 공급자에 따라 그 밖의 나라에서도 처리할 수 있습니다'],
 ['Render Services, Inc.', '서비스 서버와 세션 캐시 운영(Render, 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Neon', '데이터베이스 운영(Neon, AWS 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Cloudflare, Inc.', '데이터셋 파일과 암호화한 백업 사본 보관(R2)', '미국 등 Cloudflare 데이터센터 소재국'],
