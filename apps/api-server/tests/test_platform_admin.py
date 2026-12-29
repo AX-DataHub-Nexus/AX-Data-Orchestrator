@@ -1,5 +1,6 @@
 """Operator console API (ADR-0017): allowlist gating, cross-workspace aggregates through the 0038 functions as
 udcp_app, and suspend/resume. Real Postgres and Valkey (tests/idp.py sessions)."""
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -8,7 +9,7 @@ from sqlalchemy.exc import DBAPIError
 import idp
 from conftest import new_job
 from test_members import h, join, workspace
-from udcp import config, session
+from udcp import config, platform_admin, session
 from udcp.db import engine, tenant_session
 from udcp.main import app
 
@@ -179,3 +180,30 @@ def test_suspend_and_resume_from_the_console(people):
                               "order by seq")).all()
     assert [tuple(x) for x in acts] == [("tenant.suspended", f"operator:{op.id}"), ("tenant.resumed", f"operator:{op.id}")]
     assert ("workspace.suspended", tid) in _ops(op) and ("workspace.resumed", tid) in _ops(op)
+
+
+def test_neon_usage_is_cached_and_never_faked(monkeypatch):
+    kv, calls = platform_admin._kv(), []
+    monkeypatch.delenv("NEON_API_KEY", raising=False)
+    assert platform_admin._neon() == {"status": "off", "usage": []}
+    monkeypatch.setenv("NEON_API_KEY", "test-key")
+    monkeypatch.setenv("NEON_PROJECT_ID", "p1")
+    reply = {"code": 200}
+
+    def get(url, **kw):
+        calls.append(url)
+        assert kw["headers"]["Authorization"] == "Bearer test-key"
+        return httpx.Response(reply["code"], request=httpx.Request("GET", url),
+                              json={"project": {"compute_time_seconds": 7200, "data_transfer_bytes": 5, "synthetic_storage_size": 0}})
+    monkeypatch.setattr(httpx, "get", get)
+    kv.delete("udcp:neon:usage")
+    try:
+        got = {u["counter"]: u["used"] for u in platform_admin._neon()["usage"]}
+        assert got["neon_compute_seconds"] == 7200 and got["neon_transfer_bytes"] == 5 and got["neon_storage_bytes"] > 0
+        platform_admin._neon()
+        assert len(calls) == 1  # the second read came from the cache
+        kv.delete("udcp:neon:usage")
+        reply["code"] = 401
+        assert platform_admin._neon() == {"status": "error", "usage": []}
+    finally:
+        kv.delete("udcp:neon:usage")

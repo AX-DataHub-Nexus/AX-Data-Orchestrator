@@ -17,6 +17,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -125,6 +126,40 @@ def _free() -> dict:
             "usage": [{"counter": k, "used": u, "cap": cap} for k, (u, cap) in freetier.usage().items()]}
 
 
+# Neon free plan, per project and month (neon.com/docs/introduction/plans, read 2026-12-29)
+NEON_CAPS = {"neon_compute_seconds": 100 * 3600, "neon_transfer_bytes": 5 * 10**9, "neon_storage_bytes": 10**9}
+
+
+def _neon() -> dict:
+    """Neon's own numbers for this billing period (its API says they lag and are not for billing). Storage is this
+    database's size: the API's storage field is deprecated and always 0. Cached 15 min; "off" without a key."""
+    key, project = os.environ.get("NEON_API_KEY"), os.environ.get("NEON_PROJECT_ID")
+    if not (key and project):
+        return {"status": "off", "usage": []}
+    cache = "udcp:neon:usage"
+    try:
+        if hit := _kv().get(cache):
+            return json.loads(hit)
+    except Exception as e:  # noqa: BLE001
+        log.warning("neon usage cache unreadable (%s)", type(e).__name__)
+    try:
+        r = httpx.get(f"https://console.neon.tech/api/v2/projects/{project}", timeout=5,
+                      headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+        r.raise_for_status()
+        d = r.json()["project"]
+        used = {"neon_compute_seconds": int(d["compute_time_seconds"]), "neon_transfer_bytes": int(d["data_transfer_bytes"]),
+                "neon_storage_bytes": _rows("select pg_database_size(current_database()) as n")[0]["n"]}
+        out = {"status": "ok", "usage": [{"counter": k, "used": used[k], "cap": cap} for k, cap in NEON_CAPS.items()]}
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as e:  # type only: the request carries the key
+        log.warning("neon usage unavailable (%s)", type(e).__name__)
+        out = {"status": "error", "usage": []}
+    try:
+        _kv().set(cache, json.dumps(out), ex=900 if out["status"] == "ok" else 60)
+    except Exception as e:  # noqa: BLE001
+        log.warning("neon usage cache unwritable (%s)", type(e).__name__)
+    return out
+
+
 # ---- dashboard ----------------------------------------------------------------------------------------------------
 
 @router.get("/overview")
@@ -133,9 +168,9 @@ def overview(p: Principal = Depends(operator)):
     kpis = _rows("select * from platform.admin_kpis()")[0]
     trend = _rows("select day, n from platform.admin_signups_daily(30)")
     jobs = _rows("select * from platform.admin_jobs(:s)", s=since)
-    free, mail = _free(), _mail()
+    free, mail, neon = _free(), _mail(), _neon()
     alerts = [{"kind": "meter", "counter": u["counter"], "pct": round(100 * u["used"] / u["cap"], 1)}
-              for u in free["usage"] if u["cap"] and 100 * u["used"] / u["cap"] >= ALERT_PCT]
+              for u in free["usage"] + neon["usage"] if u["cap"] and 100 * u["used"] / u["cap"] >= ALERT_PCT]
     if mail and 100 * mail["sent_today"] / MAIL_PER_DAY >= ALERT_PCT:
         alerts.append({"kind": "meter", "counter": "mail", "pct": round(100 * mail["sent_today"] / MAIL_PER_DAY, 1)})
     avg = kpis["failed_prev_7d"] / 7
@@ -143,7 +178,8 @@ def overview(p: Principal = Depends(operator)):
         alerts.append({"kind": "failed_spike", "n": kpis["failed_24h"], "avg": round(avg, 1)})
     if mail is None:
         alerts.append({"kind": "valkey_down"})
-    return {"kpis": kpis, "signups_daily": trend, "jobs_24h": jobs, "free_tier": free, "mail": mail, "alerts": alerts}
+    return {"kpis": kpis, "signups_daily": trend, "jobs_24h": jobs, "free_tier": free, "mail": mail, "neon": neon,
+            "alerts": alerts}
 
 
 # ---- members ------------------------------------------------------------------------------------------------------

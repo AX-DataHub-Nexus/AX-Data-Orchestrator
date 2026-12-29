@@ -62,6 +62,8 @@ services:
       - {key: UDCP_SIGNUP, value: open}  # anyone signs in and makes a workspace (user decision 2026-12-29); free-tier guard still caps usage
       - {key: UDCP_SIGNUP_ALLOW, sync: false}
       - {key: UDCP_PLATFORM_ADMINS, sync: false}  # operator console /admin (ADR-0017): the operator's sign-in email
+      - {key: NEON_API_KEY, sync: false}  # optional: Neon usage meters on /admin; unset shows 미설정
+      - {key: NEON_PROJECT_ID, value: aged-violet-47251498}
       - {key: UDCP_BILLING, value: "off"}
       - {key: GEMINI_API_KEY, sync: false}
       # free:auto (udcp/freechain.py): the free-tier keys, tried in this order; GEMINI_API_KEY above is in the chain too

@@ -7,19 +7,25 @@ type Overview = {
   jobs_24h: { kind: string; state: string; n: number }[]
   free_tier: { guard_on: boolean; usage: { counter: string; used: number; cap: number }[] }
   mail: { sent_today: number; cap: number; workspaces_at_optional_cap: number } | null
+  neon: { status: 'ok' | 'off' | 'error'; usage: { counter: string; used: number; cap: number }[] }
   alerts: ({ kind: 'meter'; counter: string; pct: number } | { kind: 'failed_spike'; n: number; avg: number } | { kind: 'valkey_down' })[]
 }
 export const COUNTER_KO: Record<string, string> = {
   egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량', mail: '오늘 보낸 메일 (Brevo)',
+  neon_compute_seconds: 'Neon 컴퓨트 (CU-시간)', neon_transfer_bytes: 'Neon 송신량', neon_storage_bytes: 'Neon DB 크기',
 }
 
-export function FreeTier({ free, mail }: { free: Overview['free_tier']; mail?: Overview['mail'] }) {
+const fmtOf = (counter: string) => counter.endsWith('bytes') ? bytes : counter === 'neon_compute_seconds' ? (n: number) => (n / 3600).toFixed(1) : undefined
+
+export function FreeTier({ free, mail, neon }: { free: Overview['free_tier']; mail?: Overview['mail']; neon?: Overview['neon'] }) {
   return (
     <Card title="무료 플랜 사용량 (이번 달)" action={free.guard_on ? <Chip tone="ok">한도 보호 켜짐</Chip> : <Chip tone="warn">한도 보호 꺼짐</Chip>}>
       <div className="grid gap-4">
-        {free.usage.map((u) => <Meter key={u.counter} label={COUNTER_KO[u.counter] ?? u.counter} used={u.used} cap={u.cap} fmt={u.counter.endsWith('bytes') ? bytes : undefined} />)}
+        {free.usage.map((u) => <Meter key={u.counter} label={COUNTER_KO[u.counter] ?? u.counter} used={u.used} cap={u.cap} fmt={fmtOf(u.counter)} />)}
+        {neon?.usage.map((u) => <Meter key={u.counter} label={COUNTER_KO[u.counter] ?? u.counter} used={u.used} cap={u.cap} fmt={fmtOf(u.counter)} />)}
         {mail !== undefined && (mail ? <Meter label={COUNTER_KO.mail} used={mail.sent_today} cap={mail.cap} /> : <p className="text-[14px] text-sub">메일 카운터를 읽지 못했어요 (Valkey).</p>)}
-        <p className="text-[13px] text-sub">Neon 컴퓨트 시간과 송신량은 앱이 볼 수 없어요. Neon 콘솔에서 주마다 확인하세요.</p>
+        {neon && <p className="text-[13px] text-sub">{neon.status === 'ok' ? 'Neon 값은 Neon API가 알려 준 이번 청구 기간 값이고 조금 늦게 반영돼요(15분마다 새로 읽음).'
+          : neon.status === 'off' ? 'Neon 사용량: 미설정. Render에 NEON_API_KEY를 넣으면 보여요.' : 'Neon 사용량을 읽지 못했어요. API 키가 유효한지 확인해 주세요.'}</p>}
       </div>
     </Card>
   )
@@ -86,7 +92,7 @@ export function Dashboard() {
             ))}
           </ul>
           <Trend days={data.signups_daily} />
-          <FreeTier free={data.free_tier} mail={data.mail} />
+          <FreeTier free={data.free_tier} mail={data.mail} neon={data.neon} />
           <Card title="최근 24시간 작업" action={<A to="/admin/jobs">작업 전체</A>}>
             {data.jobs_24h.length === 0 ? <p className="text-[14px] text-sub">작업이 없어요.</p> : (
               <ul className="flex flex-wrap gap-2">
