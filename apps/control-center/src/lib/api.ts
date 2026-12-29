@@ -13,7 +13,7 @@ export class ApiError extends Error {
 
 export type Membership = { tenant_id: string; slug: string; name: string; role: Role; state?: 'ACTIVE' | 'DELETION_SCHEDULED' | 'SUSPENDED'; delete_after?: string | null }
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer'
-export type Me = { sub: string; email: string | null; memberships: Membership[]; consent_required?: boolean; legal_version?: string; platform_admin?: boolean }
+export type Me = { sub: string; email: string | null; memberships: Membership[]; consent_required?: boolean; legal_updated?: boolean; legal_version?: string; platform_admin?: boolean }
 export type Member = { user_sub: string; email: string | null; role: Role; created_at: string }
 export type Invitation = { id: string; email: string; role: Role; created_at: string; expires_at: string }
 export type AuditEvent = {

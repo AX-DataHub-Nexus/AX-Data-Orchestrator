@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 import idp
 from test_members import client, h, workspace
 from test_notify import drain, inbox
-from udcp import admin, notify, worker
+from udcp import admin, notify, tenants, worker
 from udcp.audit import record
 from udcp.config import LEGAL_VERSION, db_url
 from udcp.db import engine, tenant_session
@@ -51,6 +51,20 @@ def test_no_workspace_before_consent_and_records_are_append_only(people):
                 "insert into platform.consents (user_sub, doc, version) values ('x', 'terms', 'x')"):
         with pytest.raises(Exception, match="permission denied"), engine.begin() as c:  # the API role
             c.execute(text(sql))
+
+
+def test_newer_terms_do_not_send_a_member_back_to_sign_up(people, monkeypatch):
+    u = people()  # accepted LEGAL_VERSION
+    assert client.get("/api/v1/me", headers=h(u)).json()["legal_updated"] is False
+    monkeypatch.setattr(tenants, "LEGAL_VERSION", "2099-01-01")
+    me = client.get("/api/v1/me", headers=h(u)).json()
+    assert (me["consent_required"], me["legal_updated"], me["legal_version"]) == (False, True, "2099-01-01")
+    assert client.post("/api/v1/tenants", headers=h(u), json={"slug": SLUG(), "name": "x"}).status_code == 201
+    assert client.post("/api/v1/me/consents", headers=h(u), json=OK | {"version": "2099-01-01"}).status_code == 201
+    assert client.get("/api/v1/me", headers=h(u)).json()["legal_updated"] is False
+    new = people(consented=False)  # never signed up: still asked, and not told that something changed
+    me = client.get("/api/v1/me", headers=h(new)).json()
+    assert (me["consent_required"], me["legal_updated"]) == (True, False)
 
 
 def test_db_allowlist_and_waitlist(people, monkeypatch):

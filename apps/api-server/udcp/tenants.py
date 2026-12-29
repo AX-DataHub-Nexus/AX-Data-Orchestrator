@@ -34,8 +34,10 @@ class TenantIn(BaseModel):
 
 @router.get("/me")
 def me(p: Principal = Depends(principal)):
+    consents = consents_of(p.sub)
     return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub), "legal_version": LEGAL_VERSION,
-            "consent_required": consent_required(consents_of(p.sub)), "platform_admin": is_admin(p)}
+            "consent_required": consent_required(consents), "legal_updated": legal_updated(consents),
+            "platform_admin": is_admin(p)}
 
 
 CONSENT_DOCS = {"terms", "privacy", "age14"}
@@ -47,8 +49,14 @@ def consents_of(sub: str) -> list[dict]:
 
 
 def consent_required(rows: list[dict]) -> bool:
-    """Terms and privacy must be accepted at the current LEGAL_VERSION; the 14+ attestation once is enough."""
-    return not CONSENT_DOCS <= {r["doc"] for r in rows if r["version"] == LEGAL_VERSION or r["doc"] == "age14"}
+    """Sign-up consent, once per person at any version. A newer text never sends a member back to the sign-up steps:
+    the console announces it instead (terms art. 3, legal_updated)."""
+    return not CONSENT_DOCS <= {r["doc"] for r in rows}
+
+
+def legal_updated(rows: list[dict]) -> bool:
+    """A member who has not accepted the current LEGAL_VERSION yet: show the notice, block nothing."""
+    return not consent_required(rows) and not {"terms", "privacy"} <= {r["doc"] for r in rows if r["version"] == LEGAL_VERSION}
 
 
 class ConsentIn(BaseModel):
