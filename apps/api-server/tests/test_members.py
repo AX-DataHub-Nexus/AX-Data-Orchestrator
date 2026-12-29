@@ -202,6 +202,27 @@ def test_invitations_are_capped_per_day_and_while_open(user, monkeypatch):
     assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
 
 
+def test_invitations_are_capped_per_recipient_and_service_wide(user, monkeypatch):
+    import udcp.members as members
+    owner = user()
+    tid, other = workspace(owner), workspace(owner)
+    to = f"zz-rcpt-{uuid.uuid4().hex[:8]}@example.com"
+    monkeypatch.setattr(members, "INVITES_PER_RECIPIENT", 1)
+    invite(owner, tid, to, "viewer")
+    r = client.post("/api/v1/invitations", headers=h(owner, other), json={"email": to.upper(), "role": "viewer"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"  # same address from another workspace
+    monkeypatch.setattr(members, "INVITES_SERVICE_PER_DAY", 0)
+    r = client.post("/api/v1/invitations", headers=h(owner, other), json={"email": "zz-svc@example.com", "role": "viewer"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+
+
+def test_workspace_creation_has_a_service_wide_daily_cap(user, monkeypatch):
+    import udcp.tenants as tenants
+    monkeypatch.setattr(tenants, "TENANTS_SERVICE_PER_DAY", 0)
+    r = client.post("/api/v1/tenants", headers=h(user()), json={"slug": "zz_test_" + uuid.uuid4().hex[:12], "name": "팀"})
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+
+
 def test_parallel_creates_cannot_pass_the_workspace_cap(user, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 

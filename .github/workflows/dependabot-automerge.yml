@@ -1,5 +1,6 @@
 # Enables GitHub auto-merge for Dependabot patch/minor PRs. The merge still waits for the
 # required status checks of the branch ruleset on main. Major updates are left for a human.
+# No `environment:` here on purpose: the job never sees the `backup` environment secrets (main-only there too).
 name: dependabot-automerge
 on: pull_request
 
