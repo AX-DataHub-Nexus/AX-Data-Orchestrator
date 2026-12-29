@@ -23,6 +23,12 @@
   "recovery_action": "SHRINK_CONTEXT",
   "ko": "입력이 AI 모델의 처리 한도를 초과했습니다."
  },
+ "AI.CONVERSATION_CLOSED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "욕설·비속어가 반복되어 이 대화는 종료됐어요. 새 대화를 시작해 주세요."
+ },
  "AI.DATA_CLASSIFICATION_BLOCKED": {
   "status": 403,
   "retryable": false,
@@ -58,6 +64,12 @@
   "retryable": true,
   "recovery_action": "FALLBACK_PROVIDER",
   "ko": "AI Provider 요청 한도를 초과했습니다."
+ },
+ "AUTH.ACCOUNT_BLOCKED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "CONTACT_ADMIN",
+  "ko": "보안 정책 위반으로 계정 이용이 제한되었어요. 운영자 이메일로 문의해 주세요."
  },
  "AUTH.CONSENT_REQUIRED": {
   "status": 403,

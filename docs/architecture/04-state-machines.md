@@ -132,6 +132,14 @@ NOT_CHECKED → PASSED · WARNING · FAILED. 규칙이 변경되면 NOT_CHECKED�
 - 정지는 운영자만 하고 재개도 운영자만 한다. 소유자의 복구(restore)는 DELETION_SCHEDULED에서만 된다. 정지 중에는 소유자가 삭제를 예약할 수 없다.
 - 전이마다 사유(reason_text)와 감사 이벤트(tenant.suspended/tenant.resumed, actor `operator:<이름>`)를 남긴다.
 
+### 2.8 에이전트 대화(conversation) 상태 (ADR-0018)
+| conversations from | to |
+|---|---|
+| OPEN | CLOSED [같은 대화에서 욕설·비속어 두 번째 감지(reason `moderation.profanity`) · 계정 차단(reason `account.blocked`)] |
+
+- CLOSED는 종료 상태다. 닫힌 대화에 보낸 메시지는 `AI.CONVERSATION_CLOSED`(409)로 거절되고, 새 대화는 막지 않는다.
+- 전이는 `udcp.state_machine.transition`으로만 하고(트리거 `conversations_guard_state`), 감사 이벤트에는 횟수·분류·시각만 남긴다(메시지 원문 없음).
+
 ## 3. 이벤트 계약
 `udcp.state.changed` (CloudEvents): `{entity_type, entity_id, from, to, reason_code, actor, trace_id, occurred_at, row_version}`. 소비자는 `(entity_id, row_version)`으로 순서와 중복을 판정한다.
 

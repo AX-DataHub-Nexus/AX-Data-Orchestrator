@@ -11,6 +11,7 @@ import os
 import socket
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
@@ -31,6 +32,23 @@ NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 class Blocked(Exception):
     """Destination not allowed (non-global address, bad scheme). Message is safe to show; no IPs."""
+
+
+# Cloud instance metadata endpoints (AWS/GCP/Azure, ECS, Alibaba): no data source ever lives there.
+METADATA = {ipaddress.ip_address(a) for a in ("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254")}
+METADATA_HOSTS = {"metadata.google.internal", "metadata.goog", "metadata", "instance-data"}
+# Refusals of non-global destinations as (host, kind), kind metadata | link_local | private. Set by a caller that
+# wants to know (the assistant's tool runner, moderation ADR-0018); None everywhere else.
+REFUSED: ContextVar[list | None] = ContextVar("egress_refused", default=None)
+
+
+def _refuse(host: str, ips: list, msg: str):
+    ips = [ip.ipv4_mapped or ip if isinstance(ip, ipaddress.IPv6Address) else ip for ip in ips]
+    kind = "metadata" if host in METADATA_HOSTS or any(ip in METADATA for ip in ips) else \
+        "link_local" if any(ip.is_link_local for ip in ips) else "private"
+    if (sink := REFUSED.get()) is not None:
+        sink.append((host, kind))
+    raise Blocked(msg)
 
 
 def classify_exc(exc: Exception) -> tuple[str, str]:
@@ -95,6 +113,13 @@ def pin(host: str, port: int, *, plain: bool) -> str:
     """Resolve host once and return the IP to connect to. Unencrypted (plain) traffic and non-global
     addresses are only allowed for allowlisted host:port. Raises Blocked or socket.gaierror."""
     allowed = f"{host.lower()}:{port}" in allowlist()
+    if not allowed:  # literal addresses and metadata names are judged before the scheme rule, so they are recorded
+        try:
+            literal = [ipaddress.ip_address(host.split("%")[0])]
+        except ValueError:
+            literal = []
+        if host.rstrip(".") in METADATA_HOSTS or (literal and not _global(literal[0])):
+            _refuse(host.rstrip("."), literal, "destination resolves to a private, loopback, link-local or reserved address")
     if plain and not allowed:
         raise Blocked("unencrypted connections are only allowed for allowlisted internal hosts")
     # getaddrinfo ignores our deadlines and a hostile name server can answer slowly: wait at most DNS_TIMEOUT for it
@@ -109,7 +134,7 @@ def pin(host: str, port: int, *, plain: bool) -> str:
     infos = box[0]
     ips = [ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos]
     if not allowed and (not ips or not all(_global(ip) for ip in ips)):
-        raise Blocked("destination resolves to a private, loopback, link-local or reserved address")
+        _refuse(host, ips, "destination resolves to a private, loopback, link-local or reserved address")
     return str(ips[0])
 
 
