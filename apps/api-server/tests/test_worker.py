@@ -81,6 +81,22 @@ def test_non_retryable_and_unexpected_errors(tenant, kind, err):
     assert "boom" not in str(row(jid)["result"])  # exception text is never stored
 
 
+def test_only_a_final_internal_failure_alerts_the_operator(tenant, kind, monkeypatch):
+    got = []
+    monkeypatch.setattr(worker.alerts, "report", lambda *a: got.append(a))
+
+    def bad(j):
+        raise UdcpError("NET.CONNECT_REFUSED") if j.payload.get("source") else ValueError("boom")
+    worker.HANDLERS[kind] = bad
+    job(tenant, kind, max_attempts=1, payload='{"source": true}')
+    assert worker.run(worker.claim()) == "FAILED" and got == []  # the customer's source is down, not us
+    job(tenant, kind, max_attempts=2)
+    assert worker.run(worker.claim()) == "RETRYING" and got == []
+    job(tenant, kind, max_attempts=1)
+    assert worker.run(worker.claim()) == "FAILED"
+    assert got == [("INTERNAL.UNEXPECTED", f"job {kind}", None)]
+
+
 def test_worker_that_lost_its_lease_cannot_write_its_result(tenant, kind):
     def slow(_):
         with system_engine().begin() as s:  # meanwhile the reaper gave the job to someone else

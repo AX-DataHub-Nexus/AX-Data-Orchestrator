@@ -70,7 +70,7 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
    - `backup`과 `restore-check`는 이 롤이 RLS 표를 빈 표로 읽게 되면(BYPASSRLS도 SELECT 정책도 없음) 덤프하지 않고 FAILED로 멈춘다.
    - 예전 UDCPBK1 사본은 `BACKUP_KEY`로 열린다.
    - 6시간 안의 실수는 Neon 시점 복구(PITR)로 되돌린다.
-   - **Neon 밖(로컬 PG17 등)으로 복원할 때**: 덤프에 Neon 전용 롤(`cloud_admin`, `neon_superuser`)의 `public` 기본 권한 2줄이 들어 있어 `--exit-on-error`가 그 줄에서 멈춘다. TOC에서 그 2줄만 빼고 복원한다. 로컬 서버가 18보다 낮으면 클라이언트는 공식 `postgres:18` 이미지를 쓴다. 지금 `restore-check`는 이 필터가 없어 Neon 덤프에서 같은 오류로 멈출 수 있다(후속 과제).
+   - **Neon 밖(로컬 PG17 등)으로 복원할 때**: 덤프에 Neon 전용 롤의 기본 권한 2줄(`DEFAULT ACL … DEFAULT PRIVILEGES FOR TABLES|SEQUENCES cloud_admin`, 받는 롤은 `neon_superuser`)이 들어 있다. `restore-check`가 `pg_restore -l` 목록에서 소유자가 `cloud_admin`인 기본 권한 항목만 빼고(`-L`) 복원하며, 뺀 개수를 출력한다. 표·데이터·우리 롤의 GRANT와 기본 권한은 그대로다. 로컬 서버가 덤프보다 낮아도 되도록 클라이언트는 항상 공식 `postgres:18` 이미지(`docker run`, 처음 한 번 내려받음)를 쓴다. Neon을 올리면 `backup.py`의 `RESTORE_IMAGE`와 `backup.yml`의 pg_dump 버전을 함께 올린다. 일회용 PG18 → PG17 컨테이너로 확인(2026-12-29), 실제 Neon 덤프로는 아직 돌리지 않았다.
    - **수동 리허설 절차(2026-12-29 검증, Neon 접속 없이 덤프 자체와 비교)**:
      1. 내려받기·열기: `~/.udcp/r2_backup`(ACCESS_KEY, SECRET_KEY)을 한 명령의 환경에만 싣고 `BACKUP_S3_ENDPOINT=https://<계정 ID>.r2.cloudflarestorage.com`, `BACKUP_S3_BUCKET=cdp-product-002`, `BACKUP_S3_REGION=auto`, `BACKUP_PRIVKEY_FILE=~/.udcp/backup_private.key`로 `backup.py`의 `targets()`·`keys(t, "pg/udcp/")`·`s3()`·`unseal()`을 불러 최신 객체를 평문 덤프 파일(0600, 임시 폴더)로 쓴다. 계정 ID는 `wrangler whoami`에 나온다.
      2. 빈 DB: `docker exec udcp-postgres-1 sh -c 'createdb -U "$POSTGRES_USER" udcp_restore_rehearsal'`
@@ -83,6 +83,9 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
      4. 비교: `pg_restore -a -f - /d/udcp.dump`의 COPY 블록 행 수(표별)와 복원 DB의 `count(*)`(pg_stat_user_tables 전체)를 맞춘다.
      5. 정리: `dropdb udcp_restore_rehearsal`, 평문 덤프 파일 삭제.
    - **결과(2026-12-29)**: `pg/udcp/20261229T015804Z.dump.enc`(봉인 166,985바이트, UDCPBK2 → 덤프 166,917바이트, pg_dump 18.7, 서버 18.7). pg_restore 18.7로 로컬 PostgreSQL 17.12에 복원 exit 0(Neon 기본 권한 2줄 제외). 표 31개 행 수 덤프와 모두 일치, 합계 30행(platform.tenants 1, memberships 1, consents 3, connections 1, datasets 1, jobs 1, audit.audit_events 4). alembic 0037, RLS 정책 44개, FORCE RLS 표 30개. 리허설 DB와 평문 덤프는 지웠다. Neon 원본과의 비교는 하지 않았다(운영 DB 접속 없음).
+
+### R7-6. 내부 오류 메일
+`UDCP_PLATFORM_ADMINS`가 있으면 켜진다(`udcp/alerts.py`, 새 서비스 없음). API가 500으로 답하거나 작업이 내부 오류로 끝내 실패하면 운영자에게 메일을 보낸다: 같은 오류(코드 + 경로 템플릿 또는 작업 종류)는 첫 건을 바로, 그다음은 한 시간에 한 번 모아서. 전체 하루(UTC) 20통(`UDCP_ALERT_MAILS_PER_DAY`), 받는 사람이 여럿이면 Brevo 300통에는 통마다 사람 수 + 1로 센다. 운영은 스윕이 최대 1시간 간격이라 모음 메일이 그만큼 더 늦을 수 있다. **DB가 멈추면** 무료 한도 계량이 발송을 막아 메일은 DB가 돌아온 뒤에 온다. 502~504(외부 시스템·한도)는 대상이 아니다.
 
 ### R8. 점검(주 1회)
 Render Metrics의 Outbound Bandwidth(5GB), Neon 사용량(CU-시간 100, 송신 5GB), Pages Functions 요청 수(하루 10만), Actions backup 실행 기록.

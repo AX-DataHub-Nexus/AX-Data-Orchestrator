@@ -26,9 +26,9 @@ from typing import Callable
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
-from . import billing, datasets, metrics, notify, ratelimit, storage, tracing, vault
+from . import alerts, billing, datasets, metrics, notify, ratelimit, storage, tracing, vault
 from .audit import record
-from .errors import UdcpError
+from .errors import CATALOG, UdcpError
 from .provisioning import system_engine
 from .redact import install as install_redaction
 from .state_machine import transition
@@ -132,6 +132,8 @@ def run(job: Job) -> str:
                 next_attempt_at = case when :to = 'RETRYING' then now() + make_interval(secs => :b) else next_attempt_at end
                 where id = :id and lease_owner = :me"""),
                       {"r": json.dumps(result), "to": to, "b": _backoff(job.attempt), "id": job.id, "me": ME})
+        if to == "FAILED" and CATALOG[reason]["status"] == 500:  # out of retries on our own fault, not the source's
+            alerts.report(reason, f"job {job.kind}", job.trace_id)
         return to
     except UdcpError as e:
         if e.code != "CONFLICT.STATE_CHANGED":
@@ -168,11 +170,13 @@ def _reap_one(s, r) -> None:
     _move(s, r.id, to, r.row_version, "RECOVERY.LEASE_EXPIRED", fenced=False)
     s.execute(text("update platform.jobs set lease_owner = null, lease_until = null, "
                    "next_attempt_at = now() + make_interval(secs => :b) where id = :id"), {"b": _backoff(r.attempt), "id": r.id})
+    if to == "FAILED":  # every attempt lost its worker (crash, out of memory)
+        alerts.report("INTERNAL.UNEXPECTED", f"job {r.kind}", r.trace_id)
 
 
 def reap() -> int:
     """Jobs whose lease ran out (worker crashed or hung) -> RETRYING, or FAILED when no attempts are left."""
-    return _each("reap", """select id, row_version, attempt, max_attempts from platform.jobs
+    return _each("reap", """select id, kind, trace_id, row_version, attempt, max_attempts from platform.jobs
         where state in ('INITIALIZING', 'RUNNING') and lease_until < now() and id <> all(cast(:bad as uuid[]))
         order by lease_until for update skip locked limit 1""", _reap_one)
 
@@ -364,7 +368,7 @@ def alive() -> int:
 
 
 def sweep() -> None:
-    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring):
+    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring, alerts.flush):
         try:
             if done := task():
                 log.info("%s: %d", task.__name__, done)

@@ -211,12 +211,41 @@ def keygen(path: str) -> int:
     return 0
 
 
-def pg(cmd: str, stdin: bytes | None = None, service: str = "postgres") -> bytes:
-    """Run a shell line in a stack container (postgres: as the admin user, its env holds the credentials)."""
-    r = subprocess.run([*COMPOSE, "exec", "-T", service, "sh", "-c", cmd], input=stdin, capture_output=True, cwd=ROOT)
+def _run(args: list[str], stdin: bytes | None = None) -> bytes:
+    r = subprocess.run(args, input=stdin, capture_output=True, cwd=ROOT)
     if r.returncode:
         raise RuntimeError(f"postgres: {r.stderr.decode(errors='replace')[-400:]}")
     return r.stdout
+
+
+def pg(cmd: str, stdin: bytes | None = None, service: str = "postgres") -> bytes:
+    """Run a shell line in a stack container (postgres: as the admin user, its env holds the credentials)."""
+    return _run([*COMPOSE, "exec", "-T", service, "sh", "-c", cmd], stdin)
+
+
+# Keep at or above backup.yml's pg_dump: pg_restore only promises to read dumps up to its own version, and the local server
+# may be older. A newer client restores into an older server (checked: 18 into 17).
+RESTORE_IMAGE = "postgres:18"
+# Neon's platform role cloud_admin owns default privileges that grant to neon_superuser; neither role exists elsewhere.
+NEON_ONLY = re.compile(r"\d+; \d+ \d+ DEFAULT ACL \S+ DEFAULT PRIVILEGES FOR [A-Z ]+ cloud_admin")
+
+
+def restorable(toc: str) -> str:
+    """`pg_restore -l` output without Neon's own default-privilege entries; every other line stays as it is."""
+    return "".join(line for line in toc.splitlines(keepends=True) if not NEON_ONLY.fullmatch(line.rstrip()))
+
+
+def restore(dump: bytes) -> None:
+    """The dump into SCRATCH on the compose Postgres, with RESTORE_IMAGE's client in that container's network (its
+    loopback is trusted). Everything goes through stdin and a tmpfs, so no plaintext dump is written to disk."""
+    toc = _run(["docker", "run", "--rm", "-i", RESTORE_IMAGE, "pg_restore", "-l"], dump).decode()
+    keep = restorable(toc)
+    print(f"restore-check: left out {len(toc.splitlines()) - len(keep.splitlines())} Neon-only default privilege entries")
+    container, user = _run([*COMPOSE, "ps", "-q", "postgres"]).decode().strip(), pg('printf %s "$POSTGRES_USER"').decode()
+    lst = keep.encode()
+    _run(["docker", "run", "--rm", "-i", "--network", f"container:{container}", "--tmpfs", "/tmp", RESTORE_IMAGE, "sh", "-c",
+          f"head -c {len(lst)} > /tmp/toc && exec pg_restore -h 127.0.0.1 -U {shlex.quote(user)} -d {SCRATCH} "
+          "--exit-on-error -L /tmp/toc"], lst + dump)
 
 
 def sql(db: str, query: str) -> bytes:
@@ -413,7 +442,7 @@ def restore_check() -> int:
              "where schemaname = 'platform') x")
     try:
         pg(f'dropdb -U "$POSTGRES_USER" --if-exists {SCRATCH} && createdb -U "$POSTGRES_USER" {SCRATCH}')
-        pg(f'pg_restore -U "$POSTGRES_USER" -d {SCRATCH} --exit-on-error', stdin=dump)
+        restore(dump)
         got = {}
         for d in (SCRATCH, db):  # db is the live one: PG_DUMP_DSN when set, the scratch copy is always local
             v = sql(d, "select version_num from platform.alembic_version").decode().strip()
