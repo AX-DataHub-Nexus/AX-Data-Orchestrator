@@ -257,7 +257,9 @@ def test_membership_mails_are_best_effort(user, monkeypatch):
     owner, guest = user(), user()
     tid = workspace(owner)
     join(owner, tid, guest, "viewer")
-    notify.relay()
+    for _ in range(50):  # relay takes 200 rows a pass; earlier tests leave a backlog ahead of this event
+        if not notify.relay():
+            break
     assert _bcc(owner.email, "초대를 수락했어요")
 
     monkeypatch.setattr(mail, "SMTP_PORT", 1)  # mail down for the next two actions
