@@ -9,8 +9,7 @@ export default function setup() {
   const base = new URL(process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173')
   writeFileSync('e2e/.auth.json', JSON.stringify({
     cookies: [{ name: s.cookie, value: s.sid, domain: base.hostname, path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' }],
-    // the first-visit tour is tested on its own (console.spec.ts); the other tests start past it
-    origins: [{ origin: base.origin, localStorage: [{ name: 'udcp.tutorial.v2', value: 'done' }] }],
+    origins: [],
   }))
   writeFileSync('e2e/.user', s.user_id)
   writeFileSync('e2e/.tenant', s.tenant_id)

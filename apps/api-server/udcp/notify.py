@@ -134,9 +134,11 @@ def _deletion_mail(s, r) -> dict | None:
     t = s.execute(text("select name, delete_after from platform.tenants where id = :t"), {"t": r.tenant_id}).one_or_none()
     to = s.execute(text("select email from platform.memberships where tenant_id = :t and role = 'owner' "
                         "and email is not null order by email"), {"t": r.tenant_id}).scalars().all()
-    if t is None or t.delete_after is None or not to:  # restored before the relay ran: nothing to tell
+    key = f"udcp:notify:{r.tenant_id}:deletion:{t.delete_after:%Y%m%d}" if t and t.delete_after else ""
+    # restored before the relay ran: nothing to tell; once per schedule date, so close/restore loops cannot mail-bomb
+    if not key or not to or not _first(key, DEDUPE):
         return None
-    return {"key": f"udcp:notify:outbox:{r.id}", "to": list(to), "subject": f"[Nexus] '{t.name}' 워크스페이스 삭제가 예약됐어요",
+    return {"key": key, "to": list(to), "subject": f"[Nexus] '{t.name}' 워크스페이스 삭제가 예약됐어요",
             "body": f"'{t.name}' 워크스페이스를 닫았고 {t.delete_after:%Y-%m-%d %H:%M} (UTC)에 모든 데이터를 영구 삭제해요.\n\n"
                     f"그 전까지는 소유자가 콘솔에서 복원할 수 있어요.\n{_url(s, r.tenant_id)}\n\n"
                     "직접 요청한 적이 없다면 바로 복원하고 다른 소유자에게 알려 주세요.\n"}

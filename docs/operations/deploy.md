@@ -70,6 +70,19 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
    - `backup`과 `restore-check`는 이 롤이 RLS 표를 빈 표로 읽게 되면(BYPASSRLS도 SELECT 정책도 없음) 덤프하지 않고 FAILED로 멈춘다.
    - 예전 UDCPBK1 사본은 `BACKUP_KEY`로 열린다.
    - 6시간 안의 실수는 Neon 시점 복구(PITR)로 되돌린다.
+   - **Neon 밖(로컬 PG17 등)으로 복원할 때**: 덤프에 Neon 전용 롤(`cloud_admin`, `neon_superuser`)의 `public` 기본 권한 2줄이 들어 있어 `--exit-on-error`가 그 줄에서 멈춘다. TOC에서 그 2줄만 빼고 복원한다. 로컬 서버가 18보다 낮으면 클라이언트는 공식 `postgres:18` 이미지를 쓴다. 지금 `restore-check`는 이 필터가 없어 Neon 덤프에서 같은 오류로 멈출 수 있다(후속 과제).
+   - **수동 리허설 절차(2026-12-29 검증, Neon 접속 없이 덤프 자체와 비교)**:
+     1. 내려받기·열기: `~/.udcp/r2_backup`(ACCESS_KEY, SECRET_KEY)을 한 명령의 환경에만 싣고 `BACKUP_S3_ENDPOINT=https://<계정 ID>.r2.cloudflarestorage.com`, `BACKUP_S3_BUCKET=cdp-product-002`, `BACKUP_S3_REGION=auto`, `BACKUP_PRIVKEY_FILE=~/.udcp/backup_private.key`로 `backup.py`의 `targets()`·`keys(t, "pg/udcp/")`·`s3()`·`unseal()`을 불러 최신 객체를 평문 덤프 파일(0600, 임시 폴더)로 쓴다. 계정 ID는 `wrangler whoami`에 나온다.
+     2. 빈 DB: `docker exec udcp-postgres-1 sh -c 'createdb -U "$POSTGRES_USER" udcp_restore_rehearsal'`
+     3. 복원(컨테이너 안 루프백은 trust라 비밀번호가 필요 없다):
+        ```bash
+        docker run --rm --network container:udcp-postgres-1 -v "$DIR":/d:ro postgres:18 sh -c \
+          'pg_restore -l /d/udcp.dump | grep -v "DEFAULT PRIVILEGES FOR .* cloud_admin" > /tmp/toc &&
+           pg_restore -h 127.0.0.1 -U udcp_admin -d udcp_restore_rehearsal --exit-on-error -L /tmp/toc /d/udcp.dump'
+        ```
+     4. 비교: `pg_restore -a -f - /d/udcp.dump`의 COPY 블록 행 수(표별)와 복원 DB의 `count(*)`(pg_stat_user_tables 전체)를 맞춘다.
+     5. 정리: `dropdb udcp_restore_rehearsal`, 평문 덤프 파일 삭제.
+   - **결과(2026-12-29)**: `pg/udcp/20261229T015804Z.dump.enc`(봉인 166,985바이트, UDCPBK2 → 덤프 166,917바이트, pg_dump 18.7, 서버 18.7). pg_restore 18.7로 로컬 PostgreSQL 17.12에 복원 exit 0(Neon 기본 권한 2줄 제외). 표 31개 행 수 덤프와 모두 일치, 합계 30행(platform.tenants 1, memberships 1, consents 3, connections 1, datasets 1, jobs 1, audit.audit_events 4). alembic 0037, RLS 정책 44개, FORCE RLS 표 30개. 리허설 DB와 평문 덤프는 지웠다. Neon 원본과의 비교는 하지 않았다(운영 DB 접속 없음).
 
 ### R8. 점검(주 1회)
 Render Metrics의 Outbound Bandwidth(5GB), Neon 사용량(CU-시간 100, 송신 5GB), Pages Functions 요청 수(하루 10만), Actions backup 실행 기록.

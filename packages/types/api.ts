@@ -1198,7 +1198,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health */
+        /**
+         * Health
+         * @description Readiness. The DB verdict is cached HEALTH_TTL for every caller: anonymous probes must not keep Neon awake
+         *     (ADR-0016 §3). /livez never touches the DB.
+         */
         get: operations["health_api_v1_health_get"];
         put?: never;
         post?: never;
