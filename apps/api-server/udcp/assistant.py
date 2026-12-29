@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import text
 
-from . import billing, connectform, egress, moderation, ratelimit, research, vault, websearch
+from . import billing, connectform, egress, freechain, moderation, ratelimit, research, vault, websearch
 from .audit import MANAGERS, record, require_role
 from .config import APP_ENV
 from .auth import Principal, TenantCtx, caller, tenant
@@ -56,9 +56,15 @@ router = APIRouter(prefix="/api/v1", dependencies=[Depends(_people_only)])
 log = logging.getLogger("udcp.assistant")
 # Every workspace gets billing.FREE_MESSAGES calls a month on this model, on the operator's key; after that, and for the
 # other models in billing.PRICES, calls spend credits. A workspace's own key reaches any model at no credit cost.
-# With the operator's free-model router configured (deploy/freellm-space) it is the default; UDCP_AI_FREE_MODEL still wins.
-FREE_MODEL = os.environ.get("UDCP_AI_FREE_MODEL") or (
-    "freellmapi:auto" if os.environ.get("UDCP_AI_FREELLMAPI_URL") else "gemini:gemini-3.5-flash-lite")
+# With any free-tier provider key set (freechain.CHAIN) it is the chain "free:auto"; UDCP_AI_FREE_MODEL still wins.
+def _free_model() -> str:
+    chosen = os.environ.get("UDCP_AI_FREE_MODEL", "")
+    if chosen.startswith("freellmapi:"):  # shortcut: the dropped router's old value means "default", remove after 2027-03
+        chosen = ""
+    return chosen or ("free:auto" if freechain.configured() else "gemini:gemini-3.5-flash-lite")
+
+
+FREE_MODEL = _free_model()
 # Product decision (2026-12-23): chat and pipelines run on FREE_MODEL only and the UI hides the picker. The
 # multi-provider path below stays tested (tests turn this on) so it can come back without a rewrite.
 MODEL_CHOICE = False
@@ -70,9 +76,8 @@ PROVIDERS = {
     "gemini": ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
     "xai": ("xAI Grok", "https://api.x.ai/v1", "XAI_API_KEY"),
     "perplexity": ("Perplexity", "https://api.perplexity.ai/router/v1", "PERPLEXITY_API_KEY"),  # Router: tools + /models
-    # self-hosted github.com/tashfeenahmed/freellmapi (MIT): rotates free tiers (Gemini, Groq, Cerebras, OpenRouter...).
-    # Operator only: base URL from UDCP_AI_FREELLMAPI_URL (e.g. http://127.0.0.1:3001/v1), model "auto".
-    "freellmapi": ("FreeLLMAPI (무료 모델 라우터)", None, "FREELLMAPI_API_KEY"),
+    # the operator's free-tier keys, tried in order with failover (freechain.CHAIN; model "auto"). Not BYOK.
+    "free": ("무료 AI 모음", None, ",".join(env for _, _, env, _ in freechain.CHAIN)),
 }
 _NOT_CHAT = re.compile(r"embed|tts|whisper|dall-e|image|imagen|veo|audio|realtime|moderation|transcribe|aqa", re.I)
 _models_cache: dict[str, tuple[float, list[str] | Exception]] = {}  # per key: (expiry, ids or the failure)
@@ -526,7 +531,7 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
         return "입력 형식이 맞지 않습니다.", True
 
 
-KEY_PROVIDERS = tuple(p for p in PROVIDERS if p != "freellmapi")  # the router is the operator's, not BYOK
+KEY_PROVIDERS = tuple(p for p in PROVIDERS if p != "free")  # the chain is the operator's, not BYOK
 
 
 def _aad(tenant_id, pid: str, key_id) -> bytes:
@@ -537,6 +542,8 @@ def _key(tenant_id, pid: str) -> tuple[str, str]:
     """(key, source). tenant_id None = the operator's env key (free allowance and credit calls). Otherwise the
     workspace's own key (bring your own key), or nothing."""
     if tenant_id is None:
+        if pid == "free":  # no single key: the chain picks one per call
+            return ("chain", "operator") if freechain.configured() else ("", "")
         env = os.environ.get(PROVIDERS[pid][2], "")
         return (env, "operator") if env else ("", "")
     if pid in KEY_PROVIDERS:
@@ -631,8 +638,14 @@ def _json_body(r: httpx.Response) -> dict:
     return data
 
 
-def _status_error(status: int, body: str) -> UdcpError:
+def _status_error(status: int, body: str, headers=None) -> UdcpError:
     """Provider HTTP failure -> common error. A key without billing or credit is told apart from a rate limit."""
+    e = _status_code(status, body)
+    e.retry_after = (headers or {}).get("retry-after")  # the free chain rests a provider this long
+    return e
+
+
+def _status_code(status: int, body: str) -> UdcpError:
     if status in (401, 403) or (status == 400 and _BAD_KEY.search(body[:2000])):  # Gemini answers a bad key with 400
         return UdcpError("AI.AUTH_FAILED", "provider rejected the key")
     if status in (400, 402, 429) and _BILLING.search(body[:2000]):
@@ -759,7 +772,7 @@ def _post_completion(base: str, headers: dict, body: dict) -> dict:
     except httpx.HTTPError as e:
         raise UdcpError("AI.PROVIDER_UNAVAILABLE", type(e).__name__) from None
     if r.status_code >= 400:
-        raise _status_error(r.status_code, r.text)
+        raise _status_error(r.status_code, r.text, r.headers)
     return _json_body(r)
 
 
@@ -780,16 +793,14 @@ def _complete(pid: str, model: str, owner, ctx: TenantCtx, system: str, user: st
         if r.stop_reason == "refusal":
             raise UdcpError("AI.CONTENT_FILTERED", "refusal")
         return "".join(b.text for b in r.content if b.type == "text"), f"anthropic:{model}"
-    base, key, _ = _endpoint(owner, pid)
-    data = _post_completion(base, {"Authorization": f"Bearer {key}"} if key else {},
-                            {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+    data = _call(owner, pid, {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
     if not data.get("choices"):
         raise UdcpError("AI.PROVIDER_UNAVAILABLE", "no choices")
     usage = data.get("usage") or {}
     billing.add_tokens(ctx.tenant_id, usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0)
     if data["choices"][0].get("finish_reason") == "content_filter":
         raise UdcpError("AI.CONTENT_FILTERED", "content_filter")
-    return (data["choices"][0].get("message") or {}).get("content") or "", f"{pid}:{model}"
+    return (data["choices"][0].get("message") or {}).get("content") or "", f"{pid}:{data.get('model') or model}" if pid == "free" else f"{pid}:{model}"
 
 
 def chat(ctx: TenantCtx, body: ChatIn, emit=None, trace: str | None = None) -> dict:
@@ -884,7 +895,7 @@ def _oa_stream(base: str, headers: dict, body: dict, emit) -> dict:
         with httpx.stream("POST", base + "/chat/completions", headers=headers, timeout=180,
                           json={**body, "stream": True, "stream_options": {"include_usage": True}}) as r:
             if r.status_code >= 400:
-                raise _status_error(r.status_code, r.read().decode(errors="replace"))
+                raise _status_error(r.status_code, r.read().decode(errors="replace"), r.headers)
             if "html" in r.headers.get("content-type", ""):  # 200 with a web page instead of events
                 raise UdcpError("AI.PROVIDER_UNAVAILABLE", "HTTP 200 HTML body")
             for line in r.iter_lines():
@@ -914,15 +925,57 @@ def _oa_stream(base: str, headers: dict, body: dict, emit) -> dict:
     return {"choices": [{"message": message, "finish_reason": finish}], "usage": usage, "model": model}
 
 
+def _call(owner, pid: str, body: dict, emit=None) -> dict:
+    """One Chat Completions call, streamed when emit is given; the free chain fails over between its providers."""
+    if pid == "free":
+        return _free_call(body, emit)
+    base, key, _ = _endpoint(owner, pid)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    return _oa_stream(base, headers, body, emit) if emit else _post_completion(base, headers, body)
+
+
+FAILOVER = {"AI.RATE_LIMITED", "AI.PROVIDER_UNAVAILABLE", "AI.KEY_BILLING_INACTIVE", "AI.AUTH_FAILED"}
+_REST = {"AI.RATE_LIMITED", "AI.KEY_BILLING_INACTIVE", "AI.AUTH_FAILED"}  # a quota or a bad key does not heal in seconds
+
+
+def _free_call(body: dict, emit=None) -> dict:
+    """free:auto -> the first freechain provider that answers. -> the response, its model as "<provider>/<model>"."""
+    last = None
+    for name, base, key, model in freechain.available():
+        sent: list = []
+
+        def tee(event, data, sent=sent):
+            sent.append(event)
+            emit(event, data)
+        b = {**body, "model": model}
+        if name != "google":  # Gemini's thought_signature: other providers may refuse the unknown field
+            b["messages"] = [m | {"tool_calls": [{k: v for k, v in c.items() if k != "extra_content"} for c in m["tool_calls"]]}
+                             if m.get("tool_calls") else m for m in body["messages"]]
+        try:
+            data = _oa_stream(base, {"Authorization": f"Bearer {key}"}, b, tee) if emit else \
+                _post_completion(base, {"Authorization": f"Bearer {key}"}, b)
+        except UdcpError as e:
+            if sent or e.code not in FAILOVER:  # text already reached the member: a second answer would repeat it
+                raise
+            if e.code in _REST:
+                # a key without free quota or a rejected key: 10 minutes, not one retry a minute
+                freechain.rest(name, getattr(e, "retry_after", None) or (None if e.code == "AI.RATE_LIMITED" else "600"))
+            log.warning("free provider failed, trying the next", extra={"provider": name, "code": e.code})
+            last = e
+            continue
+        return data | {"model": f"{name}/{data.get('model') or model}"}
+    if last is None:
+        raise UdcpError("AI.RATE_LIMITED" if freechain.configured() else "AI.NOT_CONFIGURED", "every free provider is resting or unset")
+    raise UdcpError("AI.RATE_LIMITED" if last.code == "AI.RATE_LIMITED" else "AI.PROVIDER_UNAVAILABLE", "every free provider failed")
+
+
 def _chat_openai(ctx: TenantCtx, pid: str, model: str, messages: list, proposals: list, used: list, seen: dict,
                  owner, emit=None) -> dict:
     """Same tool loop over OpenAI-compatible Chat Completions (OpenAI, Gemini, Perplexity, a local server)."""
-    base, key, _ = _endpoint(owner, pid)
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
     msgs = [{"role": "system", "content": SYSTEM}, *messages]
     for turn in range(MAX_TURNS):
         body = {"model": model, "messages": msgs, "tools": OA_TOOLS} | ({"tool_choice": "none"} if turn == MAX_TURNS - 1 else {})
-        data = _oa_stream(base, headers, body, emit) if emit else _post_completion(base, headers, body)
+        data = _call(owner, pid, body, emit)
         if not data.get("choices"):
             raise UdcpError("AI.PROVIDER_UNAVAILABLE", "no choices")
         choice = data["choices"][0]

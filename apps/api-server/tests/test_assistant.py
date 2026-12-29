@@ -514,7 +514,7 @@ def test_real_gemini_streams_an_answer(ws, monkeypatch):
     import os
     if not os.environ.get("GEMINI_API_KEY"):
         pytest.skip("SKIPPED: GEMINI_API_KEY not set")
-    monkeypatch.setattr(assistant, "FREE_MODEL", os.environ.get("UDCP_AI_FREE_MODEL", "gemini:gemini-3.5-flash-lite"))
+    monkeypatch.setattr(assistant, "FREE_MODEL", "gemini:gemini-3.5-flash-lite")
     monkeypatch.setattr(assistant, "MODEL_CHOICE", False)
     u, tid = ws
     r = client.post("/api/v1/assistant/messages/stream", headers=h(u, tid), json={"message": "도구 쓰지 말고 '안녕'이라고만 답해 줘"})
@@ -529,7 +529,7 @@ def test_real_gemini_calls_a_tool_and_answers_from_its_result(ws, monkeypatch):
     import os
     if not os.environ.get("GEMINI_API_KEY"):
         pytest.skip("SKIPPED: GEMINI_API_KEY not set")
-    monkeypatch.setattr(assistant, "FREE_MODEL", os.environ.get("UDCP_AI_FREE_MODEL", "gemini:gemini-3.5-flash-lite"))
+    monkeypatch.setattr(assistant, "FREE_MODEL", "gemini:gemini-3.5-flash-lite")
     monkeypatch.setattr(assistant, "MODEL_CHOICE", False)
     u, tid = ws
     r = client.post("/api/v1/assistant/messages/stream", headers=h(u, tid), json={"message": "지금 연결된 데이터 소스 목록을 확인해서 알려 줘"})
@@ -664,6 +664,7 @@ def test_assistant_queries_cannot_turn_text_into_numbers(sql, blocked):
 def test_web_search_falls_back_to_the_public_catalog_and_wraps_results_as_data(ws, monkeypatch):
     from udcp import webtable
     monkeypatch.setattr(websearch, "gemini", lambda q, model: None)  # a free key has no search quota (429)
+    monkeypatch.setattr(websearch, "router", lambda q: None)  # free providers out too: no real call from this test
     u, tid = ws
     from udcp.auth import TenantCtx
     monkeypatch.setattr(webtable, "search_data_go_kr", lambda q, n=10: [
@@ -723,10 +724,9 @@ def connectform_records(v):
 
 
 def test_router_search_keeps_sources_several_models_name_and_that_really_open(monkeypatch):
-    """Each free-router model answers with sources; merged by URL, ranked by votes, unreachable or non-https dropped."""
-    monkeypatch.setenv("UDCP_AI_FREELLMAPI_URL", "http://router.test/v1")
-    monkeypatch.setenv("FREELLMAPI_API_KEY", "fla_test")
-    monkeypatch.setattr(websearch, "SEARCH_MODELS", ["a", "b", "c"])
+    """Each free provider answers with sources; merged by URL, ranked by votes, unreachable or non-https dropped."""
+    from udcp import freechain
+    monkeypatch.setattr(freechain, "available", lambda: [(n, f"http://{n}.test/v1", "k", n) for n in "abc"])
     said = {"a": [{"name": "KAMIS", "url": "https://www.kamis.or.kr/", "holds": "농산물 가격", "needs_key": True, "key_url": "https://www.kamis.or.kr/key"},
                   {"name": "가짜", "url": "https://made-up.example/api"}],
             "b": [{"name": "KAMIS 가격", "url": "https://www.kamis.or.kr", "needs_key": True}, {"name": "평문", "url": "http://x.test/"}],
@@ -744,7 +744,7 @@ def test_router_search_keeps_sources_several_models_name_and_that_really_open(mo
     got = websearch.router("농산물 가격")
     assert [(h["title"], h["votes"], h["models"]) for h in got] == [("KAMIS", 2, ["a", "b"])]
     assert got[0]["key_url"] == "https://www.kamis.or.kr/key" and got[0]["needs_key"]
-    monkeypatch.delenv("FREELLMAPI_API_KEY")
+    monkeypatch.setattr(freechain, "available", lambda: [])
     assert websearch.router("x") is None  # not configured: the other engines carry on
 
 
@@ -823,7 +823,7 @@ def test_router_answer_without_content_is_no_sources(monkeypatch):
         status_code = 200
         def json(self): return {"choices": [{"message": {"content": None}}]}
     monkeypatch.setattr(assistant.httpx, "post", lambda *a, **k: R())
-    assert websearch._router_ask("auto", "x") == []
+    assert websearch._router_ask(("p", "http://p.test/v1", "k", "m"), "x") == []
 
 
 def test_a_reply_that_asks_what_next_gets_buttons():

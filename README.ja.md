@@ -17,7 +17,7 @@ Nexus(コードネーム UDCP)は、AI がアシストするデータプラッ�
 | コンソール | React 19、Vite 8、TypeScript 7、Tailwind CSS 4、Three.js 0.188、React Flow(`@xyflow/react`)、Playwright |
 | オブジェクトストレージ | S3 互換: ローカルは SeaweedFS、本番は Cloudflare R2 |
 | 認証 | API 自身が処理する Google OIDC(BFF)、封印されたセッション Cookie。ローカル用のログインは開発環境でのみ有効 |
-| AI | Gemini、任意のセルフホスト freellmapi ルーター、ワークスペースの BYOK キー(Anthropic、OpenAI、Gemini など) |
+| AI | 無料枠プロバイダーの自動切替(Groq、Cerebras、OpenRouter、Mistral、Gemini、Cohere、NVIDIA)、ワークスペースの BYOK キー(Anthropic、OpenAI、Gemini など) |
 | シークレット | エンベロープ暗号化(テナント DEK、KEK は開発では env キーリング、本番ではシークレットファイル) |
 | 可観測性 | OpenTelemetry、Prometheus、Loki、Tempo、Grafana(ローカル)、OTLP 経由で Grafana Cloud(本番) |
 | CI | GitHub Actions、Dependabot |
@@ -31,7 +31,7 @@ flowchart LR
   A --> G[Google OIDC]
   A --> P[(Postgres 17<br/>RLS + テナント別スキーマ)]
   A --> V[(Valkey<br/>セッション、レート制限)]
-  A --> AI[AI プロバイダー<br/>Gemini / freellmapi / BYOK]
+  A --> AI[AI プロバイダー<br/>free:auto / BYOK]
   W[ワーカー] --> P
   W --> S[(S3: SeaweedFS / R2)]
   W --> SRC[データソース<br/>HTTP, DB, S3]
@@ -99,15 +99,11 @@ cd apps/control-center && npm install && npm run dev   # コンソール: http:/
 
 > 注意: `docker compose down -v` はデータボリュームを削除します。安易に実行しないでください。
 
-### 任意: 無料 AI モデルルーター
+### 任意: 無料 AI プロバイダー
 
-[freellmapi](https://github.com/tashfeenahmed/freellmapi)(MIT)を、OpenAI 互換のローカルルーターとして自分で立ち上げられます(例: `http://localhost:3001/v1`)。`.env` に次の変数を設定すると、API がこのルーターを使います。
+`.env` に `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` のいずれか(無料枠のキー)を設定すると、既定モデルが `free:auto` になります。API はこの順にプロバイダーを試し、レート制限や障害なら次へ切り替えます(`apps/api-server/udcp/freechain.py`)。`UDCP_AI_FREE_MODEL` があればそれが優先です。
 
-- `UDCP_AI_FREE_MODEL`
-- `UDCP_AI_FREELLMAPI_URL`
-- `FREELLMAPI_API_KEY`
-
-これらも `GEMINI_API_KEY` もない場合、AI 機能は「未設定」と表示されます。
+どれもなければ、AI 機能は「未設定」と表示されます。
 
 ## 設定
 

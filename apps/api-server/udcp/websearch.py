@@ -1,4 +1,4 @@
-"""The source search behind the assistant's web_search tool: Gemini grounding, the free-model router (freellmapi)
+"""The source search behind the assistant's web_search tool: Gemini grounding, the free AI providers (freechain)
 and the data.go.kr catalog. Each returns what it found or nothing; every result is untrusted outside text."""
 import json
 import os
@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from . import egress, webtable
+from . import egress, freechain, webtable
 from .errors import UdcpError
 
 
@@ -36,17 +36,17 @@ def gemini(query: str, model: str) -> list[dict] | None:
     return [{"summary": text_}] + hits if hits else None
 
 
-# Models on the free router (freellmapi) that each look for sources; one answer is a guess, several agreeing is a lead.
-SEARCH_MODELS = [m.strip() for m in os.environ.get("UDCP_AI_SEARCH_MODELS", "auto:smart,auto:fast,auto").split(",") if m.strip()][:4]
+# Free providers (freechain) that each look for sources; one answer is a guess, several agreeing is a lead.
+SEARCH_PROVIDERS = int(os.environ.get("UDCP_AI_SEARCH_PROVIDERS", "3"))
 _ASK = ("아래 데이터를 실제로 내려받을 수 있는 공식 출처(기관 OpenAPI, 통계 포털, 공공데이터)를 최대 6개 찾아라. "
         'JSON만 답한다: {"sources":[{"name":"","url":"https://...","holds":"무슨 데이터인지 한 줄","needs_key":true,'
         '"key_url":"https://... 키 발급 페이지 또는 빈 문자열"}]}. 모르는 주소는 지어내지 말고 빼라.\n데이터: ')
 
 
-def _router_ask(model: str, query: str) -> list[dict]:
-    base, key = os.environ.get("UDCP_AI_FREELLMAPI_URL", ""), os.environ.get("FREELLMAPI_API_KEY", "")
+def _router_ask(provider: tuple, query: str) -> list[dict]:
+    _, base, key, model = provider
     try:
-        r = httpx.post(base.rstrip("/") + "/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=45,
+        r = httpx.post(base + "/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=45,
                        json={"model": model, "messages": [{"role": "user", "content": _ASK + query}]})
         body = r.json()["choices"][0]["message"]["content"] if r.status_code == 200 else ""
         doc = json.loads(body[body.index("{"):body.rindex("}") + 1])
@@ -64,13 +64,14 @@ def _alive(url: str) -> bool:
 
 
 def router(query: str) -> list[dict] | None:
-    """Each SEARCH_MODELS model proposes sources; merged by URL, counted by how many models named it, and kept only
-    if the page really opens. None when the router is not configured. Model output is untrusted: URLs are checked,
+    """Each of the first SEARCH_PROVIDERS free providers proposes sources; merged by URL, counted by how many named it,
+    and kept only if the page really opens. None when no free provider is set. Model output is untrusted: URLs are checked,
     text is cut and goes back to the agent inside <external_data>."""
-    if not (os.environ.get("UDCP_AI_FREELLMAPI_URL") and os.environ.get("FREELLMAPI_API_KEY")) or not SEARCH_MODELS:
+    providers = freechain.available()[:SEARCH_PROVIDERS]
+    if not providers:
         return None
-    with ThreadPoolExecutor(len(SEARCH_MODELS)) as ex:
-        answers = list(ex.map(lambda m: (m, _router_ask(m, query)), SEARCH_MODELS))
+    with ThreadPoolExecutor(len(providers)) as ex:
+        answers = list(ex.map(lambda p: (p[0], _router_ask(p, query)), providers))
     merged: dict[str, dict] = {}
     for model, items in answers:
         for x in items:

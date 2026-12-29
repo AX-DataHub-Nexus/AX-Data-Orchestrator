@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { devices, expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
 // Real console, real API, real session: no mocks. Each test leaves its objects in the throwaway workspace.
@@ -71,6 +71,29 @@ test('public status page reports every part', async ({ page }) => {
   await page.goto('/status')
   await expect(page.getByRole('status')).toHaveText('모든 서비스가 정상이에요.')
   await expect(page.getByText('정상', { exact: true })).toHaveCount(5)
+})
+
+// Phones: the home flow animates (it used to be a static copy below md) and a tap does not leave the marquee paused
+// (a tap sets a sticky :hover). Reduced motion still means no motion.
+const { defaultBrowserType: _engine, ...phone } = devices['Pixel 7']
+test.describe('home page motion on a phone', () => {
+  test.use(phone)
+  const marquee = (page: import('@playwright/test').Page) => page.locator('.marquee-track').first().evaluate((t) => t.getAnimations()[0]?.playState ?? 'none')
+  test('flow and marquee keep moving', async ({ page }) => {
+    await page.goto('/')
+    const dot = page.locator('.join-dot').first()
+    await dot.scrollIntoViewIfNeeded()
+    const y = () => dot.evaluate((d) => getComputedStyle(d).transform)
+    await expect.poll(async () => { const a = await y(); await page.waitForTimeout(150); return a !== await y() }).toBe(true)
+    await page.locator('.marquee').first().tap({ position: { x: 60, y: 10 } })
+    expect(await marquee(page)).toBe('running')
+  })
+  test('reduced motion stays still', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/')
+    await expect(page.locator('.join-dot').first()).toBeHidden()
+    expect(await marquee(page)).toBe('none')
+  })
 })
 
 test('a Postgres table imports as a dataset', async ({ page }) => {

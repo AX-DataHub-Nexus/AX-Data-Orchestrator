@@ -50,3 +50,4 @@
 - 무료 티어 주의: Gemini 무료 티어는 입력이 Google의 서비스 개선에 쓰일 수 있다. 고객 데이터를 보내는 운영에는 유료 티어 키를 쓴다.
 - BYOK(2026-12-23): 워크스페이스 관리자가 Claude·OpenAI·Gemini·Grok·Perplexity 키를 넣는다(`/assistant/keys`, 넣을 때 실제 확인, vault 봉인, 끝 4자리만 표시). 서버 env 키는 개발 환경에서만 쓴다. 외부 AI 대화는 편집자 이상(보기 전용은 내부 무료 모델만).
 - 내부 무료 모델: `custom:nexus-agent`(Ollama, ADR-0012 §7). 평가(`make ai-eval`): nexus-agent 10/12(83%, 중간값 12초), gemini-3.5-flash-lite 12/12(1.2초). 성장 루프는 ADR-0013.
+- 운영 무료 모델 `free:auto`(2026-12-29, `udcp/freechain.py`): 운영자 무료 등급 키로 Groq → Cerebras → OpenRouter → Mistral → Google → Cohere → NVIDIA(OpenAI 호환, 도구·스트리밍)를 차례로 시도. 429·쿼터·키 오류는 그 공급자를 Retry-After(기본 60초) 동안 쉬게 하고, 5xx·시간 초과·연결 오류는 바로 다음으로. BYOK 아님.

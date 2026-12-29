@@ -64,10 +64,13 @@ services:
       - {key: UDCP_PLATFORM_ADMINS, sync: false}  # operator console /admin (ADR-0017): the operator's sign-in email
       - {key: UDCP_BILLING, value: "off"}
       - {key: GEMINI_API_KEY, sync: false}
-      # FreeLLMAPI router on a Hugging Face Space (deploy/freellm-space): default chat model once the URL is set
-      - {key: UDCP_AI_FREELLMAPI_URL, sync: false}  # https://<owner>-freellm.hf.space/v1
-      - {key: FREELLMAPI_API_KEY, sync: false}  # the router's unified key
-      - {key: UDCP_FREELLM_BACKUP_TOKEN, sync: false}  # = the Space's FREEAPI_DB_BACKUP_TOKEN, 32+ characters
+      # free:auto (udcp/freechain.py): the free-tier keys, tried in this order; GEMINI_API_KEY above is in the chain too
+      - {key: GROQ_API_KEY, sync: false}
+      - {key: CEREBRAS_API_KEY, sync: false}
+      - {key: OPENROUTER_API_KEY, sync: false}
+      - {key: MISTRAL_API_KEY, sync: false}
+      - {key: COHERE_API_KEY, sync: false}
+      - {key: NVIDIA_API_KEY, sync: false}
 
   - type: keyvalue
     name: ax-cdp-product-kv
