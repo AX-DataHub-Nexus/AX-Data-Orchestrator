@@ -3,6 +3,7 @@ import { api, type Me } from '../lib/api'
 import { logout } from '../lib/auth'
 import { Icon, type IconName } from '../lib/icons'
 import { navigate, usePath } from '../lib/nav'
+import { Tabs } from '../lib/tabs'
 import { Toaster } from '../lib/toast'
 import { btn, Empty, ErrorBox, skip, Skeleton } from '../lib/ui'
 import { Dashboard } from './admin/Dashboard'
@@ -16,20 +17,26 @@ import { UsagePage, WorkspaceDetail, Workspaces } from './admin/Workspaces'
 type Item = { to: string; icon: IconName; label: string }
 const MENU: { title: string; items: Item[] }[] = [
   { title: '현황', items: [
-    { to: '/admin', icon: 'grid', label: '대시보드' }, { to: '/admin/usage', icon: 'layers', label: '이용률 · 사용량' },
-    { to: '/admin/mail', icon: 'link', label: '메일' }, { to: '/admin/system', icon: 'refresh', label: '시스템 상태' }] },
-  { title: '사람', items: [
-    { to: '/admin/members', icon: 'users', label: '회원' }, { to: '/admin/blocks', icon: 'lock', label: '차단 목록' },
-    { to: '/admin/signup', icon: 'plus', label: '가입 관리' }] },
-  { title: '운영', items: [
-    { to: '/admin/workspaces', icon: 'box', label: '워크스페이스' }, { to: '/admin/jobs', icon: 'clock', label: '작업' },
-    { to: '/admin/audit', icon: 'log', label: '감사 로그' }, { to: '/admin/operator-log', icon: 'shield', label: '운영자 기록' }] },
+    { to: '/admin', icon: 'grid', label: '대시보드' }, { to: '/admin/usage', icon: 'layers', label: '사용량' },
+    { to: '/admin/system', icon: 'refresh', label: '시스템 상태' }] },
+  { title: '고객', items: [
+    { to: '/admin/members', icon: 'users', label: '회원' }, { to: '/admin/workspaces', icon: 'box', label: '워크스페이스' }] },
+  { title: '기록', items: [
+    { to: '/admin/jobs', icon: 'clock', label: '작업' }, { to: '/admin/audit', icon: 'log', label: '워크스페이스 활동' },
+    { to: '/admin/operator-log', icon: 'shield', label: '내 조치 기록' }] },
 ]
 const ITEMS = MENU.flatMap((g) => g.items)
+// Menu entries with tabs; every tab keeps its own address.
+const TABS: Record<string, [string, string][]> = {
+  '/admin/system': [['/admin/system', '상태'], ['/admin/mail', '메일']],
+  '/admin/members': [['/admin/members', '회원 목록'], ['/admin/blocks', '차단 목록']],
+}
+const PARENT: Record<string, string> = { mail: 'system', signup: 'system', blocks: 'members' }
 
-function route(path: string): { section: Item; detail?: string; page: ReactNode } | null {
+type Route = { section: Item; here: string; sub?: string; tabs?: [string, string][]; page: ReactNode }
+function route(path: string): Route | null {
   const [, , sec = '', id] = path.replace(/\/+$/, '').split('/')
-  const section = ITEMS.find((i) => i.to === (sec ? `/admin/${sec}` : '/admin'))
+  const section = ITEMS.find((i) => i.to === (sec ? `/admin/${PARENT[sec] ?? sec}` : '/admin'))
   if (!section) return null
   const d = id ? decodeURIComponent(id) : undefined
   const pages: Record<string, ReactNode> = {
@@ -38,8 +45,12 @@ function route(path: string): { section: Item; detail?: string; page: ReactNode 
     jobs: d ? <JobDetailPage key={d} id={d} /> : <Jobs />, audit: <AuditLog />, 'operator-log': <OperatorLog />,
   }
   if (d && !['members', 'workspaces', 'jobs'].includes(sec)) return null
-  return { section, detail: d, page: pages[sec] }
+  const sub = d ? '상세' : sec === 'signup' ? '가입 관리' : undefined
+  return { section, here: `/admin/${sec}`, sub, tabs: sub ? undefined : TABS[section.to], page: pages[sec] }
 }
+
+// Another tab is a new history entry, but unlike navigate() the focus stays on the tab (arrow keys move between tabs).
+const openTab = (to: string) => { window.history.pushState(null, '', to); window.dispatchEvent(new PopStateEvent('popstate')) }
 
 function Nav({ here, onGo }: { here: string; onGo?: () => void }) {
   return (
@@ -80,8 +91,9 @@ export function Admin() {
     if (!drawer && d?.open) d.close()
   }, [drawer])
   const r = route(path)
-  const title = r ? (r.detail ? `${r.section.label} 상세` : r.section.label) : '없는 화면'
-  useEffect(() => { document.title = `${title} — Nexus 운영자 콘솔` }, [title])
+  const title = !r ? '없는 화면' : r.sub === '상세' ? `${r.section.label} 상세` : r.sub ?? r.section.label
+  const tab = r?.tabs?.find(([to]) => to === r.here)?.[1]
+  useEffect(() => { document.title = `${tab ? `${tab} · ` : ''}${title} — Nexus 운영자 콘솔` }, [title, tab])
 
   if (me && !me.platform_admin) {
     return (
@@ -92,7 +104,8 @@ export function Admin() {
   }
   const account = (
     <div className="border-t border-grey-100 p-3">
-      <p className="truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
+      <p className="px-3 pt-1 text-[12px] text-sub">시각은 한국 시간이에요 (UTC 표시 제외)</p>
+      <p className="truncate px-3 py-1.5 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
       <a href="/app" onClick={(e) => { e.preventDefault(); navigate('/app') }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body hover:bg-grey-50"><Icon name="arrow" className="size-[18px] text-sub" />콘솔로</a>
       <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body hover:bg-grey-50" onClick={() => void logout()}><Icon name="logout" className="size-[18px] text-sub" />로그아웃</button>
     </div>
@@ -105,7 +118,7 @@ export function Admin() {
         <div className="no-scrollbar flex-1 overflow-y-auto"><Nav here={r?.section.to ?? ''} /></div>
         {account}
       </aside>
-      <dialog ref={ref} onClose={() => setDrawer(false)} aria-label="운영자 메뉴"
+      <dialog ref={ref} onClose={() => setDrawer(false)} onClick={(e) => { if (e.target === e.currentTarget) setDrawer(false) }} aria-label="운영자 메뉴"
         className="m-0 h-dvh max-h-none w-[min(300px,85vw)] bg-white p-0 backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col md:hidden">
         <div className="flex h-14 items-center justify-between border-b border-grey-100 px-4">
           <span className="text-[15px] font-bold">운영자 콘솔</span>
@@ -120,17 +133,22 @@ export function Admin() {
           <button onClick={() => setDrawer(true)} aria-label="메뉴 열기" aria-expanded={drawer} className="grid size-11 place-items-center rounded-lg text-body active:bg-grey-100"><Icon name="menu" className="size-5" /></button>
           <span className="truncate text-[15px] font-bold">{title}</span>
         </header>
-        <main id="main" tabIndex={-1} className="mx-auto grid max-w-[1100px] grid-cols-[minmax(0,1fr)] gap-5 px-4 py-5 outline-none sm:px-5 md:px-8 md:py-8">
-          <nav aria-label="현재 위치" className="text-[13px] text-sub">
+        <main id="main" tabIndex={-1} className="mx-auto grid max-w-[1100px] grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 py-4 outline-none sm:px-5 md:gap-5 md:px-8 md:py-8">
+          <nav aria-label="현재 위치" className={`text-[13px] text-sub ${r?.sub ? '' : 'max-md:hidden'}`}>
             <ol className="flex flex-wrap items-center gap-1">
               <li><A to="/admin" className="hover:underline">운영자 콘솔</A></li>
-              {r && r.section.to !== '/admin' && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" />{r.detail ? <A to={r.section.to} className="hover:underline">{r.section.label}</A> : <span aria-current="page">{r.section.label}</span>}</li>}
-              {r?.detail && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" /><span aria-current="page">상세</span></li>}
+              {r && r.section.to !== '/admin' && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" />{r.sub ? <A to={r.section.to} className="hover:underline">{r.section.label}</A> : <span aria-current="page">{r.section.label}</span>}</li>}
+              {r?.sub && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" /><span aria-current="page">{r.sub}</span></li>}
             </ol>
           </nav>
           {error ? <ErrorBox error={error} onRetry={() => { setError(null); api<Me>('/me').then(setMe, setError) }} />
             : !me ? <div role="status" aria-label="불러오는 중이에요" className="grid gap-4"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
-            : r ? r.page
+            : r?.tabs ? (
+              <>
+                <h1 className="text-[26px] font-bold leading-tight tracking-tight max-md:sr-only">{r.section.label}</h1>
+                <Tabs label={r.section.label} tabs={r.tabs} value={r.here} onChange={openTab} panelClassName="grid grid-cols-[minmax(0,1fr)] gap-4 md:gap-5">{r.page}</Tabs>
+              </>
+            ) : r ? r.page
             : <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/admin')}>대시보드로</button>} />}
         </main>
       </div>
