@@ -49,9 +49,11 @@ def call(method: str, url: str, body=None, ctype="application/json", ok_conflict
 
 
 providers = read_env(home / "freellm_providers.env")
-unknown = sorted(set(providers) - PLATFORMS)
-if unknown:
-    sys.exit(f"unknown platform ids in freellm_providers.env: {', '.join(unknown)}")
+unknown = len(set(providers) - PLATFORMS)
+if unknown:  # count only: a reversed line (key=platform) would otherwise print the key
+    sys.exit(f"{unknown} line(s) in freellm_providers.env name an unknown platform id (see deploy/freellm-space/README.md)")
+if not os.environ["FREELLM_BACKUP_URL"].startswith("https://"):
+    sys.exit("FREELLM_BACKUP_URL must be https:// (the router sends its bearer token there)")
 if not providers:
     sys.exit("freellm_providers.env has no keys")
 

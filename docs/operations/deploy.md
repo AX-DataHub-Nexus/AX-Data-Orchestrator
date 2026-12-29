@@ -39,7 +39,7 @@ psql "postgresql://neondb_owner@<직접 호스트>/udcp?sslmode=require" -v ON_E
    - `udcp_kek`: KEK 키링 `kid:base64,…`. 환경 변수로 넣지 않는다(시작 거부).
    - `udcp_session_secret`: 48바이트 난수 base64.
    - 이미지의 `udcp` 사용자는 그룹 1000에 있어 읽을 수 있다. 권한이 0440/다른 소유자인지는 P0에서 확인한다.
-5. 수동 배포 후 `https://ax-cdp-product.onrender.com/api/v1/livez`가 `{"status":"UP"}`인지, 다른 경로는 `X-Origin-Auth` 없이 404인지 본다. 예외는 `/api/v1/system/freellm/backup` 하나다. 라우터가 직접 부르므로 오리진 잠금을 통과하고, 대신 `UDCP_FREELLM_BACKUP_TOKEN` bearer가 없으면 401(토큰 미설정이면 404)이다.
+5. 수동 배포 후 `https://ax-cdp-product.onrender.com/api/v1/livez`가 `{"status":"UP"}`인지, 다른 경로는 `X-Origin-Auth` 없이 404인지 본다. 예외는 `/api/v1/system/freellm/backup` 하나다. 라우터가 직접 부르므로 오리진 잠금을 통과하고, 대신 `UDCP_FREELLM_BACKUP_TOKEN` bearer가 없으면 401이다(API에 토큰이 없으면 404, 라우터처럼 bearer를 보내면 503: 빈 DB로 떠서 백업을 덮어쓰지 않게).
 6. 무료 웹 서비스는 워크스페이스에 **하나만** 깨워 둔다(750시간). 스테이징 서비스를 만들지 않는다.
 
 ### R5. Cloudflare Pages

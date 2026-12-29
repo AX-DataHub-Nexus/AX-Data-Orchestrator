@@ -8,7 +8,8 @@ and reads it back at boot when the DB is missing (server/src/lib/db-backup.ts, v
 The blob is opaque here and stored at one fixed key outside every tenant prefix.
 
 The router calls the API directly, not through the Pages proxy, so main.OriginLock lets exactly PATH through; this
-bearer token is the guard. Unset (or shorter than 32 characters) the route answers 404 like any unknown path.
+bearer token is the guard. Unset (or shorter than 32 characters) the route answers 404 like any unknown path, or 503
+to a caller that sends a bearer (the router), so it never boots empty over an existing backup.
 """
 import hmac
 import os
@@ -29,9 +30,11 @@ router = APIRouter(include_in_schema=False)  # operator plumbing, not part of th
 
 def _authorize(request: Request) -> None:
     token = os.environ.get("UDCP_FREELLM_BACKUP_TOKEN", "").encode()
-    if len(token) < 32:
-        raise UdcpError("VAL.NOT_FOUND", "freellm backup not configured")
     got = request.headers.get("authorization", "").encode()
+    if len(token) < 32:
+        # the router reads 404 as "no backup yet", boots empty and its next PUT would replace the good backup:
+        # a caller that sends a bearer gets a 503 (boot fails loudly) instead
+        raise UdcpError("STORAGE.UNAVAILABLE" if got else "VAL.NOT_FOUND", "freellm backup not configured")
     if not hmac.compare_digest(got, b"Bearer " + token):
         raise UdcpError("AUTH.UNAUTHENTICATED", "freellm backup token")
     if not ratelimit.take("system", "freellm_backup", RATE, WINDOW):

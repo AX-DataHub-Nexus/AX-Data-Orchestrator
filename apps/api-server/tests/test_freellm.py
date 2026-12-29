@@ -25,9 +25,11 @@ def backup(monkeypatch):
 
 def test_unset_or_weak_token_hides_the_route(monkeypatch):
     monkeypatch.delenv("UDCP_FREELLM_BACKUP_TOKEN", raising=False)
-    assert client.get(freellm.PATH, headers=AUTH).status_code == 404
+    assert client.get(freellm.PATH).status_code == 404
+    assert client.get(freellm.PATH, headers=AUTH).status_code == 503  # the router must not read it as "no backup"
     monkeypatch.setenv("UDCP_FREELLM_BACKUP_TOKEN", "short")
-    assert client.put(freellm.PATH, headers={"Authorization": "Bearer short"}, content=b"x").status_code == 404
+    assert client.put(freellm.PATH, content=b"x").status_code == 404
+    assert client.put(freellm.PATH, headers={"Authorization": "Bearer short"}, content=b"x").status_code == 503
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"Authorization": TOKEN},
