@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { STATUS_PARTS } from '../../lib/labels'
-import { Card, Chip, type Tone } from '../../lib/ui'
-import { A, bytes, JOB_KO, jobTone, kstDay, Load, Meter, num, Refresh, Title, useGet, when } from './kit'
+import { Chip, type Tone } from '../../lib/ui'
+import { A, bytes, Card, JOB_KO, jobTone, kstDay, Load, Meter, num, Refresh, Title, useGet, when } from './kit'
 
 type Counter = { counter: string; used: number; cap: number }
 type Alert = { kind: 'meter'; counter: string; pct: number } | { kind: 'failed_spike'; n: number; avg: number } | { kind: 'valkey_down' }
@@ -66,7 +66,7 @@ function Trend({ days }: { days: Overview['signups_daily'] }) {
 
 function describe(a: Alert): { chip: string; tone: Tone; text: string; to: string; link: string } {
   switch (a.kind) {
-    case 'meter': return { chip: `${a.pct}%`, tone: 'err', text: `${COUNTER_KO[a.counter] ?? a.counter}: 무료 한도의 ${a.pct >= 100 ? '100%에 닿았어요' : '80%를 넘었어요'}.`, to: COUNTER_TO[a.counter] ?? '/admin/usage', link: '자세히 보기' }
+    case 'meter': return { chip: `${a.pct}%`, tone: 'err', text: `${COUNTER_KO[a.counter] ?? a.counter}: 무료 한도${a.pct > 100 ? '를 넘었어요' : '의 80%를 넘었어요'}.`, to: COUNTER_TO[a.counter] ?? '/admin/usage', link: '자세히 보기' }
     case 'failed_spike': return { chip: `실패 ${num(a.n)}건`, tone: 'err', text: `24시간 동안 실패한 작업이 지난주 하루 평균(${a.avg}건)의 두 배를 넘었어요.`, to: '/admin/jobs?group=failed', link: '실패한 작업 보기' }
     case 'valkey_down': return { chip: '캐시', tone: 'err', text: '캐시(Valkey)를 읽지 못했어요. 로그인과 요청 한도가 영향을 받을 수 있어요.', to: '/admin/system', link: '시스템 상태 보기' }
     case 'component_down': return { chip: STATUS_PARTS[a.component]?.[0] ?? a.component, tone: 'err', text: '응답하지 않아요.', to: '/admin/system', link: '시스템 상태 보기' }
@@ -81,13 +81,13 @@ function describe(a: Alert): { chip: string; tone: Tone; text: string; to: strin
 function Alerts({ alerts, at }: { alerts: Alert[]; at: string }) {
   if (!alerts.length) return <p className="rounded-[var(--radius-card)] border border-grey-200 bg-white px-4 py-3 text-[14px] text-body md:px-6">감지된 알림이 없어요 <span className="text-sub">· {when(at)} 확인</span></p>
   return (
-    <Card title={`알림 ${alerts.length}건`} className="p-4! md:p-6!">
+    <Card title={`알림 ${alerts.length}건`}>
       <ul className="grid gap-2">
         {alerts.map((a, i) => {
           const d = describe(a)
           return (
-            <li key={i} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-3 py-2 text-[14px] ${d.tone === 'err' ? 'bg-err-weak/60' : 'bg-warn-weak/60'}`}>
-              <Chip tone={d.tone}>{d.chip}</Chip><span>{d.text}</span><A to={d.to}>{d.link}</A>
+            <li key={i} className={`rounded-xl px-3 py-2 text-[14px] leading-6 ${d.tone === 'err' ? 'bg-err-weak/60' : 'bg-warn-weak/60'}`}>
+              <Chip tone={d.tone}>{d.chip}</Chip> {d.text} <A to={d.to}>{d.link}</A>
             </li>
           )
         })}

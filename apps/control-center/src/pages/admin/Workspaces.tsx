@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { download } from '../../lib/api'
 import { toast } from '../../lib/toast'
-import { btn, Card, Chip, ROLE_KO } from '../../lib/ui'
-import { A, bytes, Facts, filterInput, filterLabel, filters, Id, JobChip, JobError, Load, NoRows, nowrap, num, post, qs, ReasonDialog, SearchBox, STATE_KO, Table, Title, useGet, useSearch, when, type Action, type Paged } from './kit'
+import { btn, Chip, ROLE_KO } from '../../lib/ui'
+import { A, bytes, Card, Facts, filterInput, filterLabel, filters, Id, JobChip, JobError, Load, NoRows, nowrap, num, post, qs, ReasonDialog, SearchBox, STATE_KO, Table, Title, useGet, useSearch, when, type Action, type Paged } from './kit'
 
 type Ws = { id: string; slug: string; name: string; state: string; created_at: string; owner_email: string | null; members: number; bytes: number }
 type WsDetail = {
@@ -39,13 +39,13 @@ export function Workspaces() {
           </select>
         </label>
       </div>
-      <Table search={search} set={set} get={get} rowKey={(r) => r.id} sort="created_at"
+      <Table search={search} set={set} get={get} rowKey={(r) => r.id} sort="created_at" minWidth={960}
         empty={<NoRows filtered={!!(q || search.get('state'))} onClear={() => set({ q: null, state: null })} />}
         cols={[
-          { label: '주소', sort: 'slug', render: (r) => <A to={`/admin/workspaces/${r.id}`}>{r.slug}</A> },
+          { label: '주소', sort: 'slug', render: (r) => <A to={`/admin/workspaces/${r.id}`}>{r.slug}</A>, className: nowrap },
           { label: '상태', render: (r) => <Chip tone={stateTone(r.state)}>{STATE_KO[r.state] ?? r.state}</Chip> },
           { label: '이름', render: (r) => r.name },
-          { label: '만든 사람', render: (r) => r.owner_email ?? '—', className: 'break-all' },
+          { label: '만든 사람', render: (r) => r.owner_email ?? '—', className: 'min-w-[180px] break-all' },
           { label: '멤버', sort: 'members', render: (r) => r.members },
           { label: '저장', sort: 'bytes', render: (r) => bytes(r.bytes), className: nowrap },
           { label: '만든 날', sort: 'created_at', render: (r) => when(r.created_at), className: nowrap },

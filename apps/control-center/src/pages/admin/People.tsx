@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ACTION_KO } from '../../lib/labels'
-import { btn, Card, Chip, Empty, ROLE_KO } from '../../lib/ui'
-import { A, DateRange, Facts, filterInput, filterLabel, filters, Id, Load, NoRows, nowrap, post, qs, ReasonDialog, SearchBox, STATE_KO, Table, Title, useGet, useSearch, when, type Action, type Paged } from './kit'
+import { btn, Chip, Empty, ROLE_KO } from '../../lib/ui'
+import { A, Card, DateRange, Facts, filterInput, filterLabel, filters, Id, Load, NoRows, nowrap, post, qs, ReasonDialog, SearchBox, STATE_KO, Table, Title, useGet, useSearch, when, type Action, type Paged } from './kit'
 
 type Member = { user_sub: string; email: string | null; signed_up_at: string; workspaces: number }
 type Detail = {
@@ -13,7 +13,7 @@ type Detail = {
   sign_in: 'ok' | 'blocked' | 'unknown'; sole_owner_of: { id: string; slug: string }[]
 }
 type Block = { id: number; user_sub: string; email: string | null; reason: string; tenant_id: string | null; created_at: string; lifted_at: string | null; lifted_by: string | null }
-type BlockResult = { blocked: boolean; cleanup_failed: number | string[] | boolean; sessions_ended: boolean }
+type BlockResult = { blocked: boolean; cleanup_failed: number; sessions_ended: boolean }
 const DOC_KO: Record<string, string> = { terms: '이용약관', privacy: '개인정보 처리방침', age14: '만 14세 이상' }
 const REASON_KO: Record<string, string> = { 'security.exploit_extraction': '보안: 시스템 정보 탈취 시도', 'security.egress_metadata': '보안: 내부 메타데이터 접근 시도', 'operator.manual': '운영자가 직접 제한' }
 const SIGN_IN = { ok: ['ok', '로그인할 수 있어요'], blocked: ['err', '로그인이 막혀 있어요'], unknown: ['warn', '알 수 없음'] } as const
@@ -47,7 +47,7 @@ export function Members() {
           { label: '이메일', sort: 'email', render: (r) => <A to={memberUrl(r.user_sub)}>{r.email ?? '(이메일 없음)'}</A>, className: 'break-all' },
           { label: '가입', sort: 'signed_up_at', render: (r) => when(r.signed_up_at), className: nowrap },
           { label: '워크스페이스', sort: 'workspaces', render: (r) => r.workspaces },
-          { label: '계정 ID', render: (r) => <span className="font-mono text-[12px] text-sub">{r.user_sub}</span>, className: 'break-all' },
+          { label: '계정 ID', render: (r) => <span className="font-mono text-[12px] text-sub">{r.user_sub}</span>, className: nowrap },
         ]} />
     </>
   )
@@ -74,7 +74,6 @@ export function MemberDetail({ sub }: { sub: string }) {
       </>
     ),
   })
-  const failed = left && (Array.isArray(left.cleanup_failed) ? left.cleanup_failed.length : Number(left.cleanup_failed))
   return (
     <>
       <Load get={get}>{(data) => {
@@ -90,11 +89,11 @@ export function MemberDetail({ sub }: { sub: string }) {
                 <button className={btn(b ? 'primary' : 'danger', 'sm')} onClick={() => setAction(b ? liftAction(name, b.id) : blockAction(name, data.sole_owner_of))}>{b ? '이용 제한 해제' : '이용 제한'}</button>
               </>} />
             {b && <p role="status" className="rounded-xl border border-err/20 bg-err-weak px-4 py-3 text-[14px] text-err">이용 제한 중 · {REASON_KO[b.reason] ?? b.reason} · {when(b.created_at)}{b.by_email ? ` · ${b.by_email}` : ''}</p>}
-            {b && left && (!!failed || !left.sessions_ended) && (
+            {b && left && (left.cleanup_failed > 0 || !left.sessions_ended) && (
               <div role="alert" className="grid gap-1 rounded-xl border border-warn/20 bg-warn-weak px-4 py-3 text-[14px] text-warn">
                 <p className="font-semibold">제한은 됐지만 정리하지 못한 것이 있어요</p>
                 {!left.sessions_ended && <p>로그인된 세션을 끝내지 못했어요. 잠시 뒤 세션 강제 종료를 눌러 주세요.</p>}
-                {!!failed && <p>워크스페이스 {failed}곳에서 열린 대화나 기다리는 작업이 남아 있을 수 있어요{Array.isArray(left.cleanup_failed) ? `: ${left.cleanup_failed.join(', ')}` : '. 아래 목록에서 확인해 주세요.'}</p>}
+                {left.cleanup_failed > 0 && <p>워크스페이스 {left.cleanup_failed}곳에서 열린 대화나 기다리는 작업이 남아 있을 수 있어요. 아래 목록에서 확인해 주세요.</p>}
               </div>
             )}
             <Card title="기본 정보">
@@ -124,10 +123,10 @@ export function MemberDetail({ sub }: { sub: string }) {
                 <ul className="grid gap-1.5 text-[14px]">{data.consents.map((c) => <li key={c.doc + c.accepted_at}>{DOC_KO[c.doc] ?? c.doc} · {c.version} · {when(c.accepted_at)}</li>)}</ul>
               )}
             </Card>
-            <Card title="최근 활동 (최대 50건)" action={<A to={`/admin/audit?actor=${encodeURIComponent(sub)}`}>활동 전체</A>}>
+            <Card title="최근 활동 10건" action={<A to={`/admin/audit?actor=${encodeURIComponent(sub)}`}>활동 전체</A>}>
               {data.audit.length === 0 ? <p className="text-[14px] text-sub">기록이 없어요.</p> : (
                 <ul className="divide-y divide-grey-100">
-                  {data.audit.map((e) => (
+                  {data.audit.slice(0, 10).map((e) => (
                     <li key={e.tenant_id + e.seq} className="flex flex-wrap justify-between gap-x-4 py-2 text-[14px]">
                       <span><span className="font-semibold">{ACTION_KO[e.action] ?? e.action}</span> <span className="text-sub">· {e.slug}</span></span>
                       <time className="text-[13px] tabular-nums text-sub" dateTime={e.occurred_at}>{when(e.occurred_at)}</time>
@@ -158,7 +157,7 @@ export function Blocks() {
           { label: '계정', render: (b) => <A to={memberUrl(b.user_sub)}>{b.email ?? b.user_sub}</A>, className: 'break-all' },
           { label: '상태', render: (b) => b.lifted_at ? <Chip>해제됨 · {when(b.lifted_at)}</Chip> : <span className="flex items-center gap-2"><Chip tone="err">차단 중</Chip>
             <button className={btn('grey', 'sm')} onClick={() => setAction(liftAction(b.email ?? b.user_sub, b.id))}>해제</button></span> },
-          { label: '사유', render: (b) => REASON_KO[b.reason] ?? b.reason },
+          { label: '사유', render: (b) => REASON_KO[b.reason] ?? b.reason, className: nowrap },
           { label: '차단한 때', render: (b) => when(b.created_at), className: nowrap },
         ]} />
       <ReasonDialog action={action} onClose={(changed) => { setAction(null); if (changed) rest.reload() }} />

@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Dialog } from '../../lib/dialog'
 import { ACTION_KO, STATUS_PARTS } from '../../lib/labels'
 import { Tabs } from '../../lib/tabs'
-import { btn, Card, Chip, Empty } from '../../lib/ui'
-import { A, bytes, DateRange, Facts, filterInput, filterLabel, filters, Id, JOB_KO, JobChip, JobError, Load, Meter, NoRows, nowrap, num, post, qs, ReasonDialog, Refresh, Table, Title, useGet, useSearch, useSynced, when, type Action, type Paged } from './kit'
+import { btn, Chip, Empty } from '../../lib/ui'
+import { A, bytes, Card, DateRange, Facts, filterInput, filterLabel, filters, Id, JOB_KO, JobChip, JobError, Load, Meter, NoRows, nowrap, num, post, qs, ReasonDialog, Refresh, Table, Title, useGet, useSearch, useSynced, when, type Action, type Paged } from './kit'
 
 type Job = { id: string; tenant_id: string; slug: string; kind: string; state: string; attempt: number; max_attempts: number; error_code: string | null; error_ko: string | null; created_at: string; updated_at: string }
 type JobDetail = Job & { trace_id: string | null; next_attempt_at: string; cancellable: boolean; history: { from_state: string; to_state: string; reason_code: string | null; actor_id: string | null; created_at: string }[] }
@@ -17,7 +17,7 @@ export function Jobs() {
   return (
     <>
       <Title h1="작업" sub="모든 워크스페이스의 작업이에요. 데이터 내용은 보이지 않고, 끝난 작업은 다시 실행할 수 없어요." />
-      <form className={filters} onSubmit={(e) => { e.preventDefault(); set({ kind: kind.trim() }) }}>
+      <form className={`${filters} max-md:grid-cols-[1fr_1fr_auto]`} onSubmit={(e) => { e.preventDefault(); set({ kind: kind.trim() }) }}>
         <label className={filterLabel}>상태
           <select className={filterInput} value={p.group ?? ''} onChange={(e) => set({ group: e.target.value })}>
             <option value="">전체</option>{Object.entries(GROUP_KO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -27,14 +27,14 @@ export function Jobs() {
         <button className={btn('grey')} type="submit">적용</button>
         {p.tenant && <button type="button" className={btn('grey')} onClick={() => set({ tenant: null })}>모든 워크스페이스</button>}
       </form>
-      <Table search={search} set={set} get={get} rowKey={(r) => r.id} minWidth={760}
+      <Table search={search} set={set} get={get} rowKey={(r) => r.id} minWidth={940}
         empty={<NoRows filtered={!!(p.group || p.kind || p.tenant)} onClear={() => { setKind(''); set({ group: null, kind: null, tenant: null }) }} />}
         cols={[
-          { label: '종류', render: (r) => <A to={`/admin/jobs/${r.id}`}>{r.kind}</A> },
+          { label: '종류', render: (r) => <A to={`/admin/jobs/${r.id}`}>{r.kind}</A>, className: nowrap },
           { label: '상태', render: (r) => <JobChip state={r.state} /> },
           { label: '바뀐 때', render: (r) => when(r.updated_at), className: nowrap },
           { label: '워크스페이스', render: (r) => <A to={`/admin/workspaces/${r.tenant_id}`} className="hover:underline">{r.slug}</A> },
-          { label: '오류', render: (r) => <JobError j={r} />, className: 'max-w-[320px]' },
+          { label: '오류', render: (r) => <JobError j={r} />, className: 'min-w-[340px]' },
           { label: '시도', render: (r) => `${r.attempt}/${r.max_attempts}` },
         ]} />
     </>
@@ -87,7 +87,7 @@ function MailDays({ days, cap }: Pick<Mail, 'days' | 'cap'>) {
     <Card title="최근 14일 (UTC 날짜)" action={<span className="flex gap-3 text-[12px] text-sub"><span><i aria-hidden="true" className="mr-1 inline-block size-2 rounded-sm bg-primary" />보냄</span><span><i aria-hidden="true" className="mr-1 inline-block size-2 rounded-sm bg-err" />실패</span></span>}>
       <ul className="flex items-end gap-1 md:gap-3">
         {days.map((d) => (
-          <li key={d.day} className="min-w-0 flex-1 text-center text-[11px] tabular-nums md:text-[13px]" title={`${d.day} 보냄 ${d.n}명, 실패 ${d.failed}건`}>
+          <li key={d.day} className="min-w-0 flex-1 whitespace-nowrap text-center text-[10px] tabular-nums md:text-[13px]" title={`${d.day} 보냄 ${d.n}명, 실패 ${d.failed}건`}>
             <span className="sr-only">{d.day} 보냄 {d.n}명{d.n >= cap * 0.8 ? ', 한도의 80% 이상' : ''}, 실패 {d.failed}건</span>
             <span aria-hidden="true" className="grid gap-0.5">
               <span>{d.n || ''}</span>
@@ -103,6 +103,12 @@ function MailDays({ days, cap }: Pick<Mail, 'days' | 'cap'>) {
     </Card>
   )
 }
+
+const Sent = ({ rows }: { rows: Mail['recent'] }) => (
+  <ul className="grid gap-x-10 md:grid-cols-2">{rows.map((r, i) => (
+    <li key={i} className="flex justify-between gap-3 py-1 text-[14px]"><span>{KIND_KO[r.kind] ?? r.kind} · {num(r.n)}명</span><span className="tabular-nums text-sub">{when(r.at)}</span></li>
+  ))}</ul>
+)
 
 export function MailPage() {
   const get = useGet<Mail>('/admin/mail')
@@ -124,11 +130,8 @@ export function MailPage() {
           </Card>
           <MailDays days={data.days} cap={data.cap} />
           <Card title="최근 보낸 메일 (최대 50건)">
-            {data.recent.length === 0 ? <p className="text-[14px] text-sub">기록이 없어요.</p> : (
-              <ul className="grid gap-x-10 md:grid-cols-2">{data.recent.map((r, i) => (
-                <li key={i} className="flex justify-between gap-3 py-1 text-[14px]"><span>{KIND_KO[r.kind] ?? r.kind} · {num(r.n)}명</span><span className="tabular-nums text-sub">{when(r.at)}</span></li>
-              ))}</ul>
-            )}
+            {data.recent.length === 0 ? <p className="text-[14px] text-sub">기록이 없어요.</p> : <Sent rows={data.recent.slice(0, 10)} />}
+            {data.recent.length > 10 && <details className="mt-1"><summary className="cursor-pointer py-2 text-[14px] font-semibold text-primary-text">{data.recent.length - 10}건 더 보기</summary><Sent rows={data.recent.slice(10)} /></details>}
           </Card>
         </>
       )}</Load>
@@ -244,13 +247,14 @@ export function SystemPage() {
             </Card>
             <Card title="무료 AI">
               <ul className="grid gap-2 text-[14px]">
-                {data.ai.map((a) => (
+                {data.ai.filter((a) => a.configured).map((a) => (
                   <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                     <span className="font-semibold">{a.id}</span>
-                    {!a.configured ? <Chip>키 없음</Chip> : a.resting_s > 0 ? <Chip tone="warn">쉬는 중 · {num(Math.ceil(a.resting_s))}초 남음</Chip> : <Chip tone="blue">키 있음</Chip>}
+                    {a.resting_s > 0 ? <Chip tone="warn">쉬는 중 · {num(Math.ceil(a.resting_s))}초 남음</Chip> : <Chip tone="blue">키 있음</Chip>}
                     {a.last_error && <span className="w-full text-[13px] text-sub">마지막 오류 <code className="text-err">{a.last_error.code}</code> · {when(a.last_error.at)}</span>}
                   </li>
                 ))}
+                {data.ai.some((a) => !a.configured) && <li className="text-sub">키 없음 · {data.ai.filter((a) => !a.configured).map((a) => a.id).join(', ')}</li>}
               </ul>
               <p className="mt-3 text-[12px] text-sub">서버가 켜진 뒤의 기록만 보여요. 여기서 따로 호출해 확인하지는 않아요.</p>
             </Card>

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { api } from '../../lib/api'
 import { Dialog, dialogFooter } from '../../lib/dialog'
 import { navigate } from '../../lib/nav'
 import { toast } from '../../lib/toast'
-import { btn, Card, Chip, CopyButton, Empty, ErrorBox, Field, inputMd, Skeleton } from '../../lib/ui'
+import { btn, Card as BaseCard, Chip, CopyButton, Empty, ErrorBox, Field, inputMd, Skeleton } from '../../lib/ui'
 
 // Shared pieces of the operator console pages (ADR-0017): list state in the address (deep links and the back button
 // keep filters and page), a paged table with loading / empty / error states, and the reason dialog every action uses.
@@ -98,6 +98,10 @@ export const th = 'px-3 md:px-4 py-2.5 text-left text-[13px] font-semibold text-
 export const td = 'px-3 py-2.5 md:px-4 md:py-3 text-[14px] tabular-nums align-top'
 
 export type Col<T> = { label: string; sort?: string; render: (r: T) => ReactNode; className?: string }
+
+/** The house card with less air on a phone. */
+export const Card = ({ className = '', ...p }: ComponentProps<typeof BaseCard>) => <BaseCard className={`max-md:p-4 max-md:[&>header]:mb-2 ${className}`} {...p} />
+
 export const nowrap = 'whitespace-nowrap'
 
 /** A paged, sortable table. Sorting and paging live in the address (sort, desc, page); sort is the API's default column. */
@@ -108,7 +112,7 @@ export function Table<T>({ cols, get, rowKey, empty, search, set, sort: byDefaul
   const { data, error, busy, reload } = get
   const sort = search.get('sort') ?? byDefault, desc = search.get('desc') !== 'false'
   if (error) return <ErrorBox error={error} onRetry={reload} />
-  if (!data) return <Card className="p-4! md:p-6!"><div role="status" aria-label="불러오는 중이에요"><Skeleton className="h-11" count={6} /></div></Card>
+  if (!data) return <Card><div role="status" aria-label="불러오는 중이에요"><Skeleton className="h-11" count={6} /></div></Card>
   if (data.items.length === 0) {
     return data.page > 1
       ? <Empty title="이 페이지에는 항목이 없어요" action={<button className={btn('grey')} onClick={() => set({ page: null })}>첫 페이지로</button>} />
