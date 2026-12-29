@@ -21,24 +21,39 @@ if APP_ENV == "production" and MAIL_TRANSPORT == "smtp":
 ROLE_KO = {"owner": "소유자", "admin": "관리자", "editor": "편집자", "viewer": "뷰어"}  # = console lib/ui.tsx ROLE_KO
 
 
+_FONT = "-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Malgun Gothic','Segoe UI',sans-serif"
+
+
 def _html(title: str, text: str, link: str | None = None, link_label: str = "열기") -> str:
-    """The HTML part: every value escaped, inline styles only, no images or tracking."""
-    paras = "".join(f'<p style="margin:0 0 16px">{escape(p).replace(chr(10), "<br>")}</p>'
+    """The HTML part: every value escaped, inline styles and tables only (mail clients), no images or tracking.
+    Colours are the console tokens (index.css): ink #191f28, body #4e5968, sub #646e7b, primary #2a6de6, grey-100 #f2f4f6."""
+    paras = "".join(f'<p style="margin:0 0 14px;font-size:15px;line-height:1.7;color:#4e5968">{escape(p).replace(chr(10), "<br>")}</p>'
                     for p in text.strip().split("\n\n") if p.strip())
     button = ""
     if link:
         href = escape(link, quote=True)
-        button = (f'<p style="margin:24px 0"><a href="{href}" style="display:inline-block;background:#1d4ed8;color:#ffffff;'
-                  f'padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600">{escape(link_label)}</a></p>'
-                  f'<p style="margin:0 0 16px;font-size:13px;color:#4b5563;word-break:break-all">버튼이 열리지 않으면 이 주소를 '
-                  f'복사해 브라우저에 붙여 넣으세요.<br>{href}</p>')
+        button = (f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0 8px"><tr>'
+                  f'<td style="border-radius:12px;background:#2a6de6"><a href="{href}" style="display:inline-block;padding:14px 24px;'
+                  f'font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px">{escape(link_label)}</a></td>'
+                  f'</tr></table><p style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#646e7b;word-break:break-all">'
+                  f'버튼이 열리지 않으면 이 주소를 복사해 브라우저에 붙여 넣으세요.<br>'
+                  f'<span style="color:#1d5fd6">{href}</span></p>')
     t = escape(title)
-    return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-            f'<title>{t}</title></head><body style="margin:0;padding:24px;background:#f3f4f6;color:#111827;font-family:'
-            f"-apple-system,'Segoe UI','Apple SD Gothic Neo','Malgun Gothic',sans-serif;font-size:15px;line-height:1.6\">"
-            f'<div role="article" aria-label="{t}" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;'
-            f'padding:32px"><p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#4b5563">Nexus</p>'
-            f'<h1 style="margin:0 0 20px;font-size:20px;line-height:1.4">{t}</h1>{paras}{button}</div></body></html>')
+    return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta name="color-scheme" content="light"><title>{t}</title></head>'
+            f'<body style="margin:0;padding:0;background:#f2f4f6;font-family:{_FONT};-webkit-text-size-adjust:100%">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f4f6"><tr>'
+            f'<td align="center" style="padding:40px 16px">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px">'
+            f'<tr><td style="padding:0 4px 16px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;'
+            f'background:#2a6de6;margin-right:8px;vertical-align:middle"></span><span style="font-size:16px;font-weight:800;'
+            f'letter-spacing:-0.02em;color:#191f28;vertical-align:middle">Nexus</span></td></tr>'
+            f'<tr><td role="article" aria-label="{t}" style="background:#ffffff;border-radius:20px;padding:36px 32px">'
+            f'<h1 style="margin:0 0 18px;font-size:22px;line-height:1.4;font-weight:700;letter-spacing:-0.02em;color:#191f28">{t}</h1>'
+            f'{paras}{button}</td></tr>'
+            f'<tr><td style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#8b95a1">이 메일은 Nexus 계정 알림으로 발송됐어요. '
+            f'회신하면 확인되지 않아요.</td></tr>'
+            f'</table></td></tr></table></body></html>')
 
 
 def _message(to: str, subject: str, text: str, html: str, bcc: list[str] | None = None) -> EmailMessage:
@@ -70,7 +85,9 @@ def send_invitation(to: str, workspace: str, inviter: str | None, role: str, tok
 def send(to: list[str], subject: str, body: str) -> None:
     """Mail to several people (udcp.notify). Recipients go in Bcc: no member sees another's address."""
     title = " ".join(subject.split()).removeprefix("[Nexus] ")
-    _deliver(_message(MAIL_FROM, subject, body, _html(title, body), bcc=to))
+    head, _, last = body.strip().rpartition("\n\n")  # notify puts the console link last: show it as the button
+    link = last.strip() if head and last.strip().startswith(CONSOLE_URL + "/") and "\n" not in last.strip() else None
+    _deliver(_message(MAIL_FROM, subject, body, _html(title, head if link else body, link, "Nexus에서 열기"), bcc=to))
 
 
 def _deliver(msg: EmailMessage) -> None:

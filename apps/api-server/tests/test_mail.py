@@ -15,6 +15,17 @@ def test_invitation_is_multipart_branded_and_escapes_user_values():
     assert "<img" not in html and "http" not in html.replace(f"{mail.CONSOLE_URL}/invite#token=tok_123", "")
 
 
+def test_a_trailing_console_link_becomes_the_button_and_others_stay_text(monkeypatch):
+    sent = []
+    monkeypatch.setattr(mail, "_deliver", sent.append)
+    mail.send(["a@example.com"], "[Nexus] 알림", f"본문이에요.\n\n{mail.CONSOLE_URL}/app/w/x/members\n")
+    mail.send(["a@example.com"], "[Nexus] 알림", "본문이에요.\n\nhttps://evil.example/x\n")
+    html = [m.get_body(("html",)).get_content() for m in sent]
+    assert f'href="{mail.CONSOLE_URL}/app/w/x/members"' in html[0] and "Nexus에서 열기" in html[0]
+    assert "href=" not in html[1] and "https://evil.example/x" in html[1]  # only our own console gets a button
+    assert sent[0].get_body(("plain",)).get_content().rstrip().endswith("/app/w/x/members")  # text part unchanged
+
+
 def test_a_newline_in_a_workspace_name_stays_out_of_the_headers():
     assert mail.invitation("g@example.com", "a\r\nBcc: x@example.com", None, "viewer", "t")["Subject"] == \
         "[Nexus] 'a Bcc: x@example.com' 워크스페이스에 초대되었습니다"
