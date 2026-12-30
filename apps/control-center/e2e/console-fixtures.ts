@@ -28,12 +28,12 @@ export const DATA: Record<string, unknown> = {
   '/me': { sub: 'google:1', email: 'member@example.com', legal_updated: false, legal_version: '2026-12-30', memberships: [
     { tenant_id: TID, slug: 'sky', name: '하늘상점', role: 'owner', state: 'ACTIVE' }, { tenant_id: TID.replace(/1$/, '2'), slug: 'sea', name: '바다상점', role: 'viewer', state: 'ACTIVE' }] },
   '/tenants/current': { id: TID, slug: 'sky', name: '하늘상점', state: 'ACTIVE', role: 'owner' },
-  '/connection-presets': [preset('postgres', 'PostgreSQL', 'postgres', '데이터베이스', 'query'), preset('stripe', 'Stripe', 'http', 'API', 'path'), preset('s3', 'Amazon S3', 's3', '파일 저장소', null), preset('slack', 'Slack', 'webhook_out', '알림', null)],
+  '/connection-presets': [preset('postgres', 'PostgreSQL', 'postgres', '데이터베이스', 'query'), preset('stripe', 'Stripe', 'http', 'API', 'path'), preset('s3', 'Amazon S3', 's3', '파일 저장소', null), preset('webhook_out', '웹훅 (보내기)', 'webhook_out', '알림', null)],
   '/connections': [
     conn('c1', 'postgres', '운영 주문 DB', 'CONNECTED'),
     conn('c2', 'stripe', '결제 (Stripe)', 'AUTH_FAILED', { last_test: { result: 'AUTH_FAILED', error_code: null, http_status: 401, latency_ms: 120, at: ago(180) } }),
     conn('c3', 's3', LONG, 'CONNECTED', { secret_expires_at: ago(-60 * 24 * 6) }),
-    conn('c4', 'slack', '팀 알림', 'NOT_CONFIGURED', { last_test: null, secret_hint: null })],
+    conn('c4', 'webhook_out', '팀 알림', 'NOT_CONFIGURED', { last_test: null, secret_hint: null })],
   '/datasets': [
     set('d1', '주문', { row_count: 1284302, warnings: 2 }),
     set('d2', '고객', { row_count: 48211, version_at: ago(60 * 24 * 12), sync_every_hours: 24 }),

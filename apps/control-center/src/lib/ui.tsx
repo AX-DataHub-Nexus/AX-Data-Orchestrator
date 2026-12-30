@@ -49,7 +49,7 @@ export function Card({ title, children, action, className = '' }:
   return (
     <section className={`rounded-[var(--radius-card)] border border-grey-200 bg-white ${pad} ${className}`}>
       {(title || action) && (
-        <header className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <header className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           {title && <h2 className="text-[16px] font-semibold tracking-tight text-ink">{title}</h2>}
           {action}
         </header>

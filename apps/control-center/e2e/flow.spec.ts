@@ -58,7 +58,7 @@ test('a file goes up from the data page and is shown as a file', async ({ page }
   await expect(box.getByText(/\d+MB까지 올릴 수 있어요/)).toBeVisible()
   await box.locator('input[type=file]').setInputFiles({ name: '지점.csv', mimeType: 'text/csv', buffer: Buffer.from('지점,매출\n강남,100\n서초,200\n') })
   await box.getByRole('button', { name: '올리고 분석하기' }).click()
-  await expect(page.getByText(/올린 파일 · 2행/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: /올린 파일.*2행/ })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText('실행 이력')).toBeVisible()  // opened by the upload
   await expect(page.getByRole('button', { name: '새로 가져오기' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: '자동 새로고침' })).toHaveCount(0)

@@ -74,10 +74,13 @@ export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: s
         <Card title={`확인할 것 ${alerts.length}건`}>
           <ul className="-mt-2 divide-y divide-grey-100">
             {alerts.slice(0, MAX_ALERTS).map((a) => (
-              <li key={a.id} className="flex items-center gap-x-4 gap-y-2 py-2.5 text-[14px] max-sm:flex-wrap">
-                <Chip tone={a.tone}>{a.tone === 'err' ? '실패' : '주의'}</Chip>
-                <span className="min-w-0 flex-1 max-sm:basis-4/5"><b className="line-clamp-2 font-semibold text-ink">{a.name}</b><span className="block text-[13px] text-body">{a.text}</span></span>
-                <button className={btn('grey', 'sm')} aria-label={`${a.name} ${a.go}`} onClick={() => navigate(a.to)}>{a.go}</button>
+              <li key={a.id}>
+                <a href={appUrl(a.to)} onClick={go(a.to)} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2.5 text-[14px] transition-colors hover:bg-grey-50">
+                  <Chip tone={a.tone}>{a.tone === 'err' ? '실패' : '주의'}</Chip>
+                  <span className="min-w-0 flex-1"><b className="line-clamp-2 font-semibold text-ink">{a.name}</b><span className="block text-[13px] text-body">{a.text}</span></span>
+                  <span className="shrink-0 text-[13px] font-semibold text-primary-text max-sm:sr-only">{a.go}</span>
+                  <Icon name="chevron" className="size-4 shrink-0 text-grey-400" />
+                </a>
               </li>
             ))}
           </ul>

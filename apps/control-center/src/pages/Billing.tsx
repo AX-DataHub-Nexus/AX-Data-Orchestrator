@@ -104,7 +104,7 @@ export function Billing({ tenant, role }: { tenant: string; role: Role }) {
       <div className={`grid gap-4 ${paid ? 'md:grid-cols-2' : ''}`}>
         <Card title="이번 달 AI 사용 횟수">
           <div className="grid gap-2">
-            <p className="text-[15px] tabular-nums"><b className="text-[20px]">{num(b.free.used)}</b>회 사용 <span className="text-sub">/ {num(b.free.quota)}회 · {num(freeLeft)}회 남음</span></p>
+            <p className="text-[15px] tabular-nums"><b className="text-[24px] tracking-tight">{num(b.free.used)}</b>회 사용 <span className="text-sub">/ {num(b.free.quota)}회 · {num(freeLeft)}회 남음</span></p>
             <div className="h-2 overflow-hidden rounded-full bg-grey-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="이번 달 AI 사용 횟수">
               <div className={`h-full rounded-full transition-[width] duration-500 ${pct >= 90 ? 'bg-warn' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
             </div>

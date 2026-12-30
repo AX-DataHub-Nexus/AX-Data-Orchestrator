@@ -4,20 +4,22 @@ import { api, download, errorCode, type AiModels, type Connection, type DatasetS
 import { Icon } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
 import { Dialog, useConfirm } from '../lib/dialog'
-import { toNum } from '../lib/labels'
+import { ago, toNum } from '../lib/labels'
 import { useWide } from '../lib/media'
 import { Select } from '../lib/select'
 import { btn, Chip, Empty, ErrorBox, inputSm, PageTitle } from '../lib/ui'
 import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, toB64, readRecipe, planError, invalid } from '../components/pipelines/model'
-import { StepNode } from '../components/pipelines/StepNode'
+import { StepNode, summary } from '../components/pipelines/StepNode'
 import { Config } from '../components/pipelines/StepConfig'
 import { ValueCell } from '../components/data/ValueCell'
 import '@xyflow/react/dist/style.css'
 
 const MANUAL: StepType[] = ['tidy', 'filter', 'select', 'rename', 'join', 'union', 'aggregate', 'sort', 'limit']
 
+const LOW = 10  // AI uses left this month from which the page says so; above it the number is on the usage page
 const nodeTypes = { step: StepNode }
-const FIT = { maxZoom: 1 }
+const FIT = { maxZoom: 1, padding: 0.04 }
+const EDGE = { type: 'smoothstep', pathOptions: { borderRadius: 14 } }
 const PRO = { hideAttribution: true }
 const DELETE_KEYS = ['Backspace', 'Delete']
 const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]'
@@ -251,6 +253,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     setNodes((ns) => ns.filter((n) => n.id !== id)); setEdges((es) => es.filter((e) => e.source !== id && e.target !== id))
     setPicked(null); setSaved(false)
   }
+  const pickBlock = (id: string) => { setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id }))); setPicked(id); setClosedFor(null) }
   const nodeName = (id: string) => {
     const n = nodes.find((x) => x.id === id)
     if (!n) return '?'
@@ -289,7 +292,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   }
   const rowBtn = 'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-body transition-colors hover:bg-grey-100 disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11'
   const rows = result?.result
-  const ariaEdges = edges.map((e) => ({ ...e, ariaLabel: `${nodeName(e.source)}에서 ${nodeName(e.target)}(으)로 연결` }))
+  const ariaEdges = edges.map((e) => ({ ...e, ...EDGE, ariaLabel: `${nodeName(e.source)}에서 ${nodeName(e.target)}(으)로 연결` }))
 
   const inputs = (st: Step): ('left' | 'right' | null)[] => KINDS[st.data.type].inputs === 0 ? [] : st.data.type === 'join' ? ['left', 'right'] : [null]
   const others = (st: Step) => nodes.filter((n) => n.id !== st.id && n.data.type !== 'output').map((n) => ({ value: n.id, label: nodeName(n.id) }))
@@ -335,7 +338,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       {confirmEl}
       <PageTitle title="데이터 가공" sub="연결된 DB와 데이터셋을 블록으로 이어, 목적에 맞는 결과 데이터로 뽑아내요." />
       <ErrorBox error={error} action={errorCode(error) === 'VAL.EXPORT_TOO_LARGE' && <button className={btn('grey', 'sm')} onClick={() => { setError(null); void exportAs('csv') }}>CSV로 받기</button>} />
-      {models && models.credits === 0 && !models.providers.some((p) => p.source === 'workspace') && (
+      {models && models.credits === 0 && models.free.left <= LOW && !models.providers.some((p) => p.source === 'workspace') && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-primary/15 bg-primary/5 px-4 py-3">
           <p className="min-w-0 flex-1 text-[14px] text-body">이번 달 AI 사용 횟수가 <b className="font-semibold tabular-nums text-ink">{models.free.left.toLocaleString('ko-KR')}</b>회 남았어요. 다 쓰면 다음 달 1일에 다시 채워지고, AI 키를 넣으면 이어서 쓸 수 있어요.</p>
           <button className={btn('grey', 'sm')} onClick={() => navigate('/app/billing')}>사용량 보기</button>
@@ -388,6 +391,28 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
         </p>
       )}</div>
 
+      {nodes.length === 0 && !current && items && items.length > 0 && (
+        <section aria-labelledby="saved-pipelines" className="overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-white">
+          <h2 id="saved-pipelines" className="border-b border-grey-200 bg-grey-50 px-4 py-2 text-[13px] font-semibold text-body">저장한 파이프라인 <span className="tabular-nums text-sub">{items.length}</span></h2>
+          <ul className="max-h-[300px] divide-y divide-grey-100 overflow-y-auto">
+            {items.map((p) => {
+              const made = datasets.find((d) => d.source.pipeline_id === p.id)
+              return (
+                <li key={p.id}><button className="flex min-h-14 w-full items-center gap-4 px-4 py-2 text-left transition-colors hover:bg-grey-50" onClick={() => void open(p)}>
+                  <Icon name="layers" className="size-[18px] shrink-0 text-sub" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-semibold text-ink" title={p.name}>{p.name}</span>
+                    <span className="block truncate text-[13px] tabular-nums text-sub">{made ? `결과 '${made.name}'${made.row_count != null ? ` ${made.row_count.toLocaleString('ko-KR')}행` : ''}` : '저장한 결과 없음'}</span>
+                  </span>
+                  <span className="shrink-0 text-[13px] text-sub max-sm:hidden">{ago(p.updated_at)} 고침</span>
+                  <Icon name="chevron" className="size-4 shrink-0 text-grey-400" />
+                </button></li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
       {/* 3 columns only from xl: next to the 256px app sidebar, lg leaves too little room for the canvas */}
       <div className="grid min-w-0 gap-3 lg:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_300px]">
         <aside aria-label="블록" className="grid min-w-0 content-start divide-y divide-grey-100 rounded-[var(--radius-card)] border border-grey-200 bg-white">
@@ -426,7 +451,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
           </div>
         </aside>
 
-        <div className="h-[420px] min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 sm:h-[520px] xl:h-[600px]">
+        <div className="h-[420px] min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 sm:h-[520px]">
           {nodes.length === 0 ? (
             <div className="grid h-full place-items-center overflow-auto p-4">
               <Empty icon="layers" title="왼쪽에서 쓸 데이터를 하나 고르세요"
@@ -443,10 +468,24 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
           )}
         </div>
 
-        <aside aria-label="블록 설정" className="grid min-w-0 content-start rounded-[var(--radius-card)] border border-grey-200 bg-white lg:col-span-2 xl:col-span-1 xl:max-h-[600px] xl:overflow-y-auto">
+        <aside aria-label="블록 설정" className="grid min-w-0 content-start rounded-[var(--radius-card)] border border-grey-200 bg-white lg:col-span-2 xl:col-span-1 xl:max-h-[520px] xl:overflow-y-auto">
           {!sel || !wide ? (
             <div className="grid gap-2 p-4">
-              <p className="text-[12px] font-semibold text-sub">블록 설정</p>
+              <h2 className="text-[13px] font-semibold text-ink">{nodes.length ? '데이터가 지나는 순서' : '블록 설정'}</h2>
+              {nodes.length > 0 && (
+                <ol className="-mx-2">
+                  {[...nodes].sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y).map((n) => {
+                    const st = n.data.status
+                    return (
+                      <li key={n.id}><button className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-grey-50" onClick={() => pickBlock(n.id)}>
+                        <Icon name={KINDS[n.data.type].icon} className="size-4 shrink-0 text-sub" />
+                        <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold text-ink">{nodeName(n.id)}</span><span className="block truncate text-[12px] text-sub">{summary(n.data)}</span></span>
+                        {st && <span className={`shrink-0 text-[12px] font-semibold tabular-nums ${st.state === 'ok' ? 'text-ok' : st.state === 'error' ? 'text-err' : 'text-sub'}`}>{st.state === 'ok' ? `${(st.rows ?? 0).toLocaleString('ko-KR')}행` : st.state === 'error' ? '오류' : '건너뜀'}</span>}
+                      </button></li>
+                    )
+                  })}
+                </ol>
+              )}
               <p className="text-[13px] leading-relaxed text-sub">블록을 누르면 {wide ? '여기서' : '창이 열려'} 설정해요. 블록끼리는 오른쪽 점을 다음 블록 왼쪽 점으로 끌어 잇거나, 블록 설정의 '입력 블록'에서 골라요.</p>
               {sel && !wide && <button className={btn('grey', 'sm')} onClick={() => setClosedFor(null)}>{KINDS[sel.data.type].label} 설정 열기</button>}
             </div>
@@ -477,14 +516,14 @@ const Preview = memo(function Preview({ rows }: { rows: NonNullable<RunResult['r
   const numCols = new Set(rows.columns.filter((c) => rows.rows.some((r) => r[c] != null) && rows.rows.every((r) => r[c] == null || toNum(r[c]) !== null)))
   return (
     <div tabIndex={0} role="region" aria-label="미리보기 표" className="max-h-[440px] max-w-full overflow-auto overscroll-x-contain rounded-xl border border-grey-200">
-      <table className="min-w-full text-left text-[13px]">
+      <table className="data-table">
         <caption className="sr-only">실행 결과 미리보기</caption>
-        <thead className="sticky top-0 z-[1] bg-grey-50 shadow-[inset_0_-1px_0_var(--color-grey-200)]">
-          <tr>{rows.columns.map((c) => <th key={c} scope="col" title={c} className={`max-w-[240px] truncate whitespace-nowrap px-3 py-2 text-[12px] font-semibold text-body ${numCols.has(c) ? 'text-right' : ''}`}>{c}</th>)}</tr>
+        <thead>
+          <tr>{rows.columns.map((c) => <th key={c} scope="col" title={c} className={`max-w-[240px] truncate ${numCols.has(c) ? 'num' : ''}`}>{c}</th>)}</tr>
         </thead>
-        <tbody className="divide-y divide-grey-100">{rows.rows.map((r, i) => (
-          <tr key={i} className="hover:bg-grey-50">{rows.columns.map((c) => (
-            <td key={c} className={`max-w-[240px] truncate whitespace-nowrap px-3 py-1.5 align-top ${numCols.has(c) ? 'text-right tabular-nums' : ''}`}><ValueCell v={r[c]} num /></td>
+        <tbody>{rows.rows.map((r, i) => (
+          <tr key={i}>{rows.columns.map((c) => (
+            <td key={c} className={`max-w-[240px] truncate ${numCols.has(c) ? 'num' : ''}`}><ValueCell v={r[c]} num /></td>
           ))}</tr>
         ))}</tbody>
       </table>
