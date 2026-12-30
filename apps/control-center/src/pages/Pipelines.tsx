@@ -38,7 +38,9 @@ const ARIA = {
 function Menu({ label, icon, children }: { label: string; icon: 'download' | 'menu'; children: React.ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null)
   return (
-    <details ref={ref} className="relative" onClick={(e) => { if ((e.target as Element).closest('[data-item]')) ref.current!.open = false }}>
+    <details ref={ref} className="relative" onClick={(e) => { if ((e.target as Element).closest('[data-item]')) ref.current!.open = false }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && ref.current!.open) { ref.current!.open = false; ref.current!.querySelector('summary')!.focus() } }}
+      onBlur={(e) => { if (e.relatedTarget && !ref.current!.contains(e.relatedTarget)) ref.current!.open = false }}>
       <summary aria-label={icon === 'menu' ? label : undefined} className={`${btn('grey', 'sm')} list-none [&::-webkit-details-marker]:hidden`}>
         <Icon name={icon} />{icon !== 'menu' && <>{label}<Icon name="chevron" className="size-3.5 rotate-90" /></>}
       </summary>
@@ -293,6 +295,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const rowBtn = 'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-body transition-colors hover:bg-grey-100 disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11'
   const rows = result?.result
   const ariaEdges = edges.map((e) => ({ ...e, ...EDGE, ariaLabel: `${nodeName(e.source)}에서 ${nodeName(e.target)}(으)로 연결` }))
+  const ariaNodes = nodes.map((n) => ({ ...n, ariaLabel: `${nodeName(n.id)}, ${summary(n.data)}` }))
 
   const inputs = (st: Step): ('left' | 'right' | null)[] => KINDS[st.data.type].inputs === 0 ? [] : st.data.type === 'join' ? ['left', 'right'] : [null]
   const others = (st: Step) => nodes.filter((n) => n.id !== st.id && n.data.type !== 'output').map((n) => ({ value: n.id, label: nodeName(n.id) }))
@@ -458,7 +461,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
                 body="데이터를 고르면 'AI 가공'과 '최종 결과'가 자동으로 이어져요. 원하는 결과를 말로 적고 실행만 누르면 돼요. 휴대폰에서는 끌어서 잇는 대신 블록 설정에서 입력 블록을 골라요." />
             </div>
           ) : (
-            <ReactFlow nodes={nodes} edges={ariaEdges} nodeTypes={nodeTypes} ariaLabelConfig={ARIA} fitView fitViewOptions={FIT} proOptions={PRO}
+            <ReactFlow nodes={ariaNodes} edges={ariaEdges} nodeTypes={nodeTypes} ariaLabelConfig={ARIA} fitView fitViewOptions={FIT} proOptions={PRO}
               onNodesChange={nodesChange} onEdgesChange={edgesChange}
               onConnect={onConnect} nodesConnectable={canEdit} nodesDraggable={canEdit}
               onSelectionChange={selectionChange} deleteKeyCode={canEdit && active && !typing ? DELETE_KEYS : null}>

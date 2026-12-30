@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
 import { btn } from './ui'
 
@@ -17,6 +17,8 @@ export function Dialog({ open, onClose, title, children, size = 'md' }:
     if (open && !d.open) d.showModal()
     if (!open && d.open) d.close()
   }, [open])
+  // A dialog taken off the page while open: close it first, so the browser gives focus back to the button that opened it.
+  useLayoutEffect(() => { const d = ref.current; return () => d?.close() }, [])
   return (
     <dialog ref={ref} onClose={onClose} aria-labelledby={titleId}
       className={`sheet m-auto max-h-[calc(100dvh-32px)] overflow-hidden rounded-3xl bg-white p-0 text-ink shadow-[0_20px_60px_rgba(0,23,51,0.18)] backdrop:bg-[rgba(0,23,51,0.35)] open:flex open:flex-col ${

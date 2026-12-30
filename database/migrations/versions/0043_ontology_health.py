@@ -17,15 +17,16 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
-    alter table platform.ontology_bindings add column issues jsonb, add column quality jsonb;
-    grant update (issues, quality) on platform.ontology_bindings to udcp_app;
-
     create policy finished_only on platform.ontology_versions as restrictive for delete to udcp_app
       using (state in ('DISCARDED', 'RETIRED'));
     create policy finished_only on platform.ontology_proposal_items as restrictive for delete to udcp_app
       using (state = 'SUPERSEDED' or exists (select 1 from platform.ontology_versions v
              where v.id = ontology_version_id and v.state in ('DISCARDED', 'RETIRED')));
     grant delete on platform.ontology_versions, platform.ontology_proposal_items to udcp_app;
+
+    -- last: requests lock versions before bindings, so the same order here cannot deadlock with them
+    alter table platform.ontology_bindings add column issues jsonb, add column quality jsonb;
+    grant update (issues, quality) on platform.ontology_bindings to udcp_app;
     """)
 
 

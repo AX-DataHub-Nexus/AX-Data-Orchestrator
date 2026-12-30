@@ -23,11 +23,12 @@ function layout(d: Definition): [Kind[], Edge[]] {
   const last = Math.min(d.object_types.length - 1, 5)  // links in a circle would push forever
   for (let i = 0; i < last; i++) for (const l of d.link_types) if (l.from_id !== l.to_id) depth.set(l.to_id, Math.min(last, Math.max(depth.get(l.to_id)!, depth.get(l.from_id)! + 1)))
   const rows: number[] = []
+  const name = new Map(d.object_types.map((o) => [o.id, o.label]))
   return [d.object_types.map((o) => {
     const x = depth.get(o.id)!
     rows[x] = (rows[x] ?? 0) + 1
     return { id: o.id, type: 'kind', position: { x: x * 330, y: (rows[x] - 1) * 110 }, data: { label: o.label, api_name: o.api_name, count: o.properties.length } }
-  }), d.link_types.map((l) => ({ id: l.id, source: l.from_id, target: l.to_id, label: l.label, markerEnd: { type: MarkerType.ArrowClosed }, labelStyle: { fontSize: 12 } }))]
+  }), d.link_types.map((l) => ({ id: l.id, ariaLabel: `${name.get(l.from_id)}에서 ${name.get(l.to_id)}(으)로: ${l.label}`, source: l.from_id, target: l.to_id, label: l.label, markerEnd: { type: MarkerType.ArrowClosed }, labelStyle: { fontSize: 12 } }))]
 }
 
 export function Graph({ definition }: { definition: Definition }) {

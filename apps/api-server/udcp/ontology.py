@@ -37,7 +37,7 @@ QUALITY_ISSUES = 50  # kept per published object type
 KEEP_RETIRED, RETIRED_BYTES = 10, 2 * 1024 * 1024  # earlier published versions one workspace may go back to
 OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "contains", "empty", "not_empty")
 OPEN = "('DRAFT', 'READY')"
-_DONE = "('COMPLETED', 'FAILED', 'CANCELLED')"
+_LIVE = "('QUEUED', 'WAITING_APPROVAL', 'INITIALIZING', 'RUNNING', 'RETRYING', 'TIMEOUT')"  # a positive list can use jobs_tenant_state
 
 
 # ---- answers -----------------------------------------------------------------------------------------------------
@@ -269,8 +269,8 @@ def published_row(s):
 def tidy(s) -> None:
     """Under the lock: finished proposals and drafts go at once; of the earlier published versions the newest stay, up to
     KEEP_RETIRED and RETIRED_BYTES. The worker's sweep stays as a backstop."""
-    s.execute(text("""delete from platform.ontology_proposal_items where state = 'SUPERSEDED' or ontology_version_id in (
-        select id from platform.ontology_versions where state in ('DISCARDED', 'RETIRED'))"""))
+    s.execute(text("""delete from platform.ontology_proposal_items where ontology_version_id in (select id from platform.ontology_versions)
+        and (state = 'SUPERSEDED' or ontology_version_id in (select id from platform.ontology_versions where state in ('DISCARDED', 'RETIRED')))"""))
     s.execute(text("""delete from platform.ontology_versions where state = 'DISCARDED' or id in (select id from (
         select id, row_number() over w as n, sum(octet_length(definition::text)) over w as size
         from platform.ontology_versions where state = 'RETIRED' window w as (order by version_no desc)) x where n > :n or size > :b)"""),
@@ -324,7 +324,7 @@ def queue(s, tid, kind: str, payload: dict, trace=None) -> uuid.UUID:
 
 
 def _active(s, kind: str, payload: dict | None = None):
-    return s.execute(text(f"""select id from platform.jobs where kind = :k and state not in {_DONE}
+    return s.execute(text(f"""select id from platform.jobs where kind = :k and state in {_LIVE}
         and payload @> cast(:p as jsonb) limit 1"""), {"k": kind, "p": json.dumps(payload or {})}).scalar()
 
 
@@ -344,11 +344,11 @@ def _item_out(r) -> Item:
 
 # ---- published ontology ------------------------------------------------------------------------------------------
 
-BOUND = """select b.object_type_id, b.dataset_id, b.dataset_version_id, b.last_error_code, b.checked_at, b.issues, b.quality, v.row_count, v.truncated, v.created_at as data_at,
+BOUND = f"""select b.object_type_id, b.dataset_id, b.dataset_version_id, b.last_error_code, b.checked_at, b.issues, b.quality, v.row_count, v.truncated, v.created_at as data_at,
                   exists (select 1 from platform.dataset_versions n where n.dataset_id = b.dataset_id
                           and n.created_at > v.created_at) as newer_data,
-                  exists (select 1 from platform.jobs j where j.kind = 'ontology.bind' and j.state not in ('COMPLETED', 'FAILED', 'CANCELLED')
-                          and j.payload->>'dataset_id' = cast(b.dataset_id as text)) as checking
+                  exists (select 1 from platform.jobs j where j.kind = 'ontology.bind' and j.state in {_LIVE}
+                          and j.dataset_id = cast(b.dataset_id as text)) as checking
            from platform.ontology_bindings b join platform.dataset_versions v on v.id = b.dataset_version_id"""
 
 
@@ -668,6 +668,7 @@ def publish(body: RowVersion, request: Request, ctx: TenantCtx = Depends(tenant)
         if old:
             transition(s, "ontology_version", old.id, "RETIRED", expected_version=old.row_version, actor_type="user",
                        actor_id=me, reason_code="user.replaced", trace_id=trace)
+            s.execute(text("update platform.ontology_versions set validation = null where id = :i"), {"i": old.id})  # never read again
         transition(s, "ontology_version", v.id, "PUBLISHED", expected_version=v.row_version, actor_type="user",
                    actor_id=me, reason_code="user.published", trace_id=trace)
         s.execute(text("update platform.ontology_versions set published_by = :by, published_at = now() where id = :i"), {"by": me, "i": v.id})

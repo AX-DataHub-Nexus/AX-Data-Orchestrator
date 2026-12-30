@@ -122,7 +122,7 @@ export function Faq(p: SiteProps) {
             <span className="sr-only">질문 검색</span>
             <Icon name="search" className="pointer-events-none absolute left-5 top-1/2 size-5 -translate-y-1/2 text-grey-400" />
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="예: Supabase 인증서, 크레딧, SSH"
-              className="h-14 w-full rounded-2xl border border-grey-200 bg-white pl-13 pr-5 text-[17px] shadow-sm outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/15" />
+              className="h-14 w-full rounded-2xl border border-grey-200 bg-white pl-13 pr-5 text-[17px] shadow-sm outline-hidden transition focus:border-primary focus:ring-4 focus:ring-primary/15" />
           </label>
         </div>
       </section>

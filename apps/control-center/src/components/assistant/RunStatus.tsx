@@ -149,11 +149,10 @@ export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; o
   const failed = st === 'FAILED' || st === 'CANCELLED'
   return (
     <div className="grid gap-2.5 rounded-xl bg-grey-50 px-3 py-3 text-[14px]">
-      {st === 'COMPLETED' ? <>
-        <p role="status" className="flex flex-wrap items-center gap-2"><Chip tone="ok">가져왔어요</Chip><span className="font-semibold tabular-nums text-ink">{(d?.row_count ?? 0).toLocaleString()}행{cut && <span className="font-normal text-sub"> · 원본의 일부만 가져왔어요</span>}</span></p>
-        {d?.version_id && <FirstRows tenant={tenant} d={d} />}
-      </> : failed ? <p role="status" className="text-err">가져오지 못했어요{d?.job_error_message || d?.job_error ? `: ${d.job_error_message ?? d.job_error}` : ''}</p>
-        : late ? <p role="status" className="text-sub">아직 가져오는 중이에요. 데이터 화면에서 이어서 볼 수 있어요.</p> : <Analyzing state={st} />}
+      <div role="status">{st === 'COMPLETED' ? <p className="flex flex-wrap items-center gap-2"><Chip tone="ok">가져왔어요</Chip><span className="font-semibold tabular-nums text-ink">{(d?.row_count ?? 0).toLocaleString()}행{cut && <span className="font-normal text-sub"> · 원본의 일부만 가져왔어요</span>}</span></p>
+        : failed ? <p className="text-err">가져오지 못했어요{d?.job_error_message || d?.job_error ? `: ${d.job_error_message ?? d.job_error}` : ''}</p>
+        : late ? <p className="text-sub">아직 가져오는 중이에요. 데이터 화면에서 이어서 볼 수 있어요.</p> : null}</div>
+      {st === 'COMPLETED' ? d?.version_id && <FirstRows tenant={tenant} d={d} /> : !failed && !late && <Analyzing state={st} />}
       <ErrorBox error={error} />
       <div className="flex flex-wrap gap-2">
         {st === 'COMPLETED' && <button type="button" className={`${btn('primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/data?dataset=${id}`)}><Icon name="table" className="size-4" />데이터 보기</button>}

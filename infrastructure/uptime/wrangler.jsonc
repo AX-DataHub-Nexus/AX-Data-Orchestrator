@@ -1,0 +1,9 @@
+{
+  "name": "nexus-uptime",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "PROBE_URL": "https://ax-cdp-product.pages.dev/api/v1/livez" }
+  // secret: GITHUB_TOKEN (fine-grained, this repository only, Actions read and write)
+}

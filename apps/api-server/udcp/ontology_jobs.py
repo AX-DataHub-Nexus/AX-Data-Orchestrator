@@ -18,7 +18,7 @@ from .auth import Principal, TenantCtx
 from .db import tenant_session
 from .errors import UdcpError
 from .objindex import budget, connect
-from .ontology import index_columns, index_of, lock, most, new_draft, open_draft, published_row, quality
+from .ontology import index_columns, index_of, lock, most, new_draft, open_draft, published_row, quality, tidy
 from .ontology_extract import Source, by_rules, with_ai
 from .ontology_model import MAX_DEFINITION, Definition, LinkType, ObjectType
 from .ontology_sql import View, inclusion, key_problems
@@ -172,6 +172,7 @@ def extract(job) -> dict:
                                          or i["kind"] == "rule" and i["proposed"]["object_type_id"] in gone)]
         held = sum(len(json.dumps(o.proposed, ensure_ascii=False).encode()) for o in decided)
         keep = _fitting(keep, skipped, min(MAX_DEFINITION, PROPOSED - held))
+        tidy(s)
         if keep:
             s.execute(text("""insert into platform.ontology_proposal_items (tenant_id, ontology_version_id, kind, origin, proposed, evidence)
                 values (:t, :v, :k, :o, cast(:p as jsonb), cast(:e as jsonb))"""),

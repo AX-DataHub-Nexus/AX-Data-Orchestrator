@@ -159,6 +159,7 @@ html[data-motion="reduce"] { .flow-dot, .join-dot { display: none; } }
 .marquee-track { display: flex; gap: 8px; width: max-content; animation: marquee var(--marquee-dur, 42s) linear infinite; }
 /* hover: hover only — a tap on a phone leaves :hover stuck, which froze the rows until the next tap elsewhere. */
 @media (hover: hover) { .marquee:hover .marquee-track { animation-play-state: paused; } }
+.marquee-held .marquee-track { animation-play-state: paused; }
 @keyframes marquee { to { transform: translateX(calc(-50% - 4px)); } }
 
 html[data-motion="reduce"] {
@@ -275,7 +276,7 @@ html[data-motion="reduce"] {
 }
 
 /* Pipeline canvas: connection points large enough to hit (WCAG 2.5.8). */
-.react-flow .react-flow__handle { width: 12px; height: 12px; background: #fff; border: 2px solid var(--color-grey-400); }
+.react-flow .react-flow__handle { width: 12px; height: 12px; background: #fff; border: 2px solid var(--color-field); }
 .react-flow .react-flow__handle:hover { border-color: var(--color-primary); }
-.react-flow { --xy-edge-stroke: var(--color-grey-400); --xy-edge-stroke-width: 1.5; --xy-edge-stroke-selected: var(--color-primary); }
+.react-flow { --xy-edge-stroke: var(--color-field); --xy-edge-stroke-width: 1.5; --xy-edge-stroke-selected: var(--color-primary); }
 .react-flow .react-flow__handle::after { content: ""; position: absolute; inset: -6px; border-radius: 999px; }

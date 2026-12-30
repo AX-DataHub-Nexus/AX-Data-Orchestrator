@@ -249,7 +249,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
                 <section key={m.key} aria-label="파일 올리기" className="rise grid max-w-[680px] gap-2 rounded-2xl border border-grey-200 bg-white p-4">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-[15px] font-semibold text-ink">파일로 데이터 만들기</h3>
-                    <button type="button" aria-label="파일 올리기 닫기" className="grid size-11 place-items-center rounded-xl text-sub hover:bg-grey-50" onClick={() => setMsgs((ms) => ms.filter((x) => x !== m))}><Icon name="x" /></button>
+                    <button type="button" aria-label="파일 올리기 닫기" className="grid size-11 place-items-center rounded-xl text-sub hover:bg-grey-50" onClick={() => { setMsgs((ms) => ms.filter((x) => x !== m)); document.getElementById('ask')?.focus() }}><Icon name="x" /></button>
                   </div>
                   <UploadCard tenant={tenant} edit={edit} onAsk={pick} />
                 </section>
@@ -304,7 +304,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
             {manager && <button type="button" className={btn('primary', 'sm')} onClick={() => setKeysOpen(true)}><Icon name="key" />AI 키 넣기</button>}
           </div>
         )}
-        <form className="flex items-end gap-2 rounded-2xl border border-field bg-white p-2 pl-2 transition-colors focus-within:border-primary" onSubmit={(e) => { e.preventDefault(); submit() }}>
+        <form className="flex items-end gap-2 rounded-2xl border border-field bg-white p-2 pl-2 transition-colors focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15" onSubmit={(e) => { e.preventDefault(); submit() }}>
           <button type="button" aria-label="파일 올리기" title="파일 올리기" disabled={busy} className="grid size-11 shrink-0 place-items-center rounded-xl text-sub transition-colors hover:bg-grey-50 hover:text-ink disabled:text-grey-300" onClick={attach}><Icon name="plus" className="size-5" /></button>
           <label htmlFor="ask" className="sr-only">메시지</label>
           <textarea id="ask" rows={1} maxLength={8000} value={text} disabled={!ready} onChange={(e) => setText(e.target.value)}

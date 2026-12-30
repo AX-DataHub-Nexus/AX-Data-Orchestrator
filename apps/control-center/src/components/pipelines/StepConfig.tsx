@@ -36,7 +36,7 @@ export const Config = memo(function Config({ id, data, tenant, columns, disabled
       case 'source.table': return <TablePick tenant={tenant} cfg={c} disabled={disabled} onChange={onChange} />
       case 'source.sql': return (
         <label className={labelCls}>읽기 전용 쿼리
-          <textarea className="min-h-28 rounded-[12px] border border-field p-3 font-mono text-[13px] font-normal focus:border-primary focus:outline-hidden" disabled={disabled}
+          <textarea className="min-h-28 rounded-[12px] border border-field p-3 font-mono text-[13px] font-normal focus:border-primary focus:outline-hidden focus:ring-4 focus:ring-primary/15" disabled={disabled}
             value={String(c.sql ?? '')} onChange={(e) => onChange({ sql: e.target.value })} />
           <span className="font-normal text-sub">select·with로 시작하는 한 문장, 최대 5,000행을 읽어요.</span>
         </label>)
@@ -48,7 +48,7 @@ export const Config = memo(function Config({ id, data, tenant, columns, disabled
       case 'select': return cols('columns', '남길 열')
       case 'rename': return (
         <label className={labelCls}>바꿀 이름 (원래이름=새이름, 한 줄에 하나)
-          <textarea className="min-h-24 rounded-[12px] border border-field p-3 text-[13px] font-normal focus:border-primary focus:outline-hidden" disabled={disabled}
+          <textarea className="min-h-24 rounded-[12px] border border-field p-3 text-[13px] font-normal focus:border-primary focus:outline-hidden focus:ring-4 focus:ring-primary/15" disabled={disabled}
             defaultValue={Object.entries((c.mapping as Cfg) ?? {}).map(([a, b]) => `${a}=${b}`).join('\n')}
             onChange={(e) => onChange({ mapping: Object.fromEntries(e.target.value.split('\n').map((l) => l.split('=').map((s) => s.trim())).filter((p) => p.length === 2 && p[0] && p[1])) })} />
         </label>)

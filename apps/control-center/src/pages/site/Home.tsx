@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Icon, type IconName } from '../../lib/icons'
 import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
@@ -13,6 +13,7 @@ const Arrow = () => <Icon name="arrow" className="size-4 transition-transform gr
 
 // Every claim on this page is something the running product does (sources.py, profile.py, vault, audit chain, billing).
 export function Home(p: SiteProps) {
+  const [held, setHeld] = useState(false)
   const cta = p.signedIn ? '콘솔로 가기' : '무료로 시작하기'
   return (
     <SiteShell {...p}>
@@ -124,11 +125,14 @@ export function Home(p: SiteProps) {
               {TOTAL}가지를 골라 연결하고, API와 PostgreSQL·MySQL 방식 데이터는 표로 가져와요. 저장하는 순간 실제로 접속해 보고 결과를 그대로 알려 드려요.
             </p>
           </div>
-          <Link to="/integrations" className={more}>연결 서비스 전체 보기<Arrow /></Link>
+          <div className="flex items-center gap-3">
+            <button type="button" className={`${btn('grey', 'sm')} motion-reduce:hidden`} onClick={() => setHeld(!held)}>{held ? '다시 움직이기' : '움직임 멈추기'}</button>
+            <Link to="/integrations" className={more}>연결 서비스 전체 보기<Arrow /></Link>
+          </div>
         </div>
         <div className="mt-12 grid gap-3">
           {[DATA, APIS].map((row, r) => (
-            <div key={r} className="marquee">
+            <div key={r} className={`marquee${held ? ' marquee-held' : ''}`}>
               {/* duration per tile, so both rows move at the same speed whatever their length */}
               <div className={`marquee-track${r ? ' marquee-track--rev' : ''}`} style={{ '--marquee-dur': `${row.length * 2.4}s` } as CSSProperties}>
                 {[0, 1].map((copy) => (
