@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { api, type Connection, type AuthType, type TestResult } from '../../lib/api'
+import { useRef, useState } from 'react'
+import { api, type AuthType, type TestResult } from '../../lib/api'
+import { connectionFor, importData } from '../../lib/connect'
 import { Icon } from '../../lib/icons'
 import { APPROVALS, codeText, RESULT_TEXT, STATE } from '../../lib/labels'
 import { stripEmoji } from '../../lib/rich'
@@ -36,18 +37,20 @@ export type ConnectInput = {
 // the source's own named value and how to get it. Address, header and request are the server's (they are shown under
 // 자세히, not asked). On submit: connect, test with the import's own request, then import.
 // The key goes from these inputs to the vault, never into the chat. bare: inside a source's row, without a header.
-export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: ConnectInput; id: string; tenant: string; edit: boolean; onAsk: (t: string) => void; bare?: boolean }) {
+// pid: the import is approved under it, once. done: what it made when the chat is opened again (null: deleted since).
+export function ConnectionCard({ i, id, tenant, edit, onAsk, bare, quiet, pid, done }: { i: ConnectInput; id: string; tenant: string; edit: boolean; onAsk: (t: string) => void; bare?: boolean; quiet?: boolean; pid?: string; done?: string | null }) {
   const draft = i.draft ?? null
   const crawl = draft?.preset === 'web_page'
   const auth: AuthType = draft?.auth_type ?? i.auth_type ?? (i.needs_key ? 'api_key' : 'none')
   const [user, setUser] = useState('')
   const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null) // what is happening now
   const [tried, setTried] = useState(false)
   const [test, setTest] = useState<TestResult | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [connId, setConnId] = useState<string | null>(null) // created once: a retry replaces the key, never adds a second connection
-  const [dataset, setDataset] = useState<string | null>(null)  // made once: a double click never makes two
+  const [dataset, setDataset] = useState<string | null>(done ?? null)  // made once: a double click never makes two
+  const pressed = useRef(false)
   // the source's form: derived by the server, else an older card's tested sample or the draft's test path
   const form: Form | null = i.form ?? (i.sample ? pathForm(i.sample.path, i.sample.records_path, i.sample.page_param ?? '') : draft ? pathForm(draft.config.test_path ?? '/') : null)
   const [vals, setVals] = useLiveValues(form)
@@ -65,7 +68,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
   const run = async () => {
     setTried(true)
     if (busy || dataset || (form && formErrors(form, vals)) || (!connId && !filled)) return
-    setBusy(true); setError(null)
+    setBusy('연결하는 중…'); setError(null)
     try {
       let cid = reuse ?? connId
       let passed = !!reuse || ok
@@ -76,26 +79,30 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
           ? { preset: 'custom_rest', name: i.name, auth_type: auth, secret: secret(),
               config: { ...draft.config, ...(form ? { test_path: buildPath(form, vals) } : {}) } }
           : { preset: i.preset, name: i.name, secret: secret() }
-        cid = (await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify(body) })).id
+        const c = await connectionFor(tenant, body, !keyed)
+        cid = c.id
         setConnId(cid)
-        passed = false
+        passed = c.state === 'CONNECTED'
       } else if (keyed && key.trim()) { // a new key for the same connection; empty: test again (an approval that was pending)
         await api(`/connections/${cid}/secret`, { tenant, method: 'PUT', body: JSON.stringify({ secret: secret() }) })
         passed = false
       }
       setKey(''); setUser('')
       if (!passed) {
+        setBusy('확인하는 중…')
         const t = await api<TestResult>(`/connections/${cid}/test${form ? `?path=${encodeURIComponent(buildPath(form, vals))}` : ''}`, { tenant, method: 'POST' })
         setTest(t)
         if (t.result !== 'CONNECTED') return
       }
       if (!form) return
-      const r = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({
+      setBusy('가져오는 중…')
+      const made = await importData(tenant, {
         connection_id: cid, name: (form.source && form.source !== i.name ? `${i.name} · ${form.source}` : i.name).slice(0, 100),
         path: buildPath(form, vals), records_path: (vals.records_path ?? '').trim(), page_param: form.page_param, next_path: '',
-        max_pages: form.page_param ? 5 : 1 }) })
-      setDataset(r.id)
-    } catch (err) { setError(err) } finally { setBusy(false) }
+        max_pages: form.page_param ? 5 : 1, ...(pid && done !== null ? { proposal_id: pid } : {}) })
+      pressed.current = true
+      setDataset(made)
+    } catch (err) { setError(err) } finally { setBusy(null) }
   }
   const keyName = i.key_label || (auth === 'bearer' ? '토큰' : 'API 키')
   if (form?.access === 'guide') return (
@@ -123,9 +130,14 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
       <p id={`${n}-${id}-h`} className="text-[12px] text-err">{tried && !connId && !v.trim() ? `${label}을(를) 넣어 주세요.` : ''}</p>
     </div>
   )
-  const label = busy ? '가져오는 중…' : test && !ok ? '다시 시험하기' : reuse ? '기존 연결로 가져오기' : !form ? '연결하기' : keyed ? '연결하고 가져오기' : '바로 가져오기'
-  const next = test && !ok ? (codeText(test.error_code) ?? NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
-  const body = dataset ? <RunStatus tenant={tenant} id={dataset} onAsk={onAsk} />
+  const label = busy ?? (test && !ok ? (keyed ? '다시 시험하기' : '다시 시도') : reuse ? '기존 연결로 가져오기' : !form ? '연결하기' : keyed ? '연결하고 가져오기' : '바로 가져오기')
+  const next = test && !ok ? (codeText(test.error_code) ?? (!keyed && /^(AUTH|PERM)/.test(test.result) ? '이 출처가 지금은 키 없이 열리지 않아요. 원문 페이지에서 이용 조건을 확인하거나 다른 출처를 골라 주세요.' : null) ?? NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
+  const body = dataset ? (
+    // the pressed button is gone: focus goes to what took its place, unless the person is already typing somewhere
+    <div tabIndex={-1} className="outline-none" ref={(el) => { if (el && pressed.current) { pressed.current = false; if (document.activeElement === document.body) el.focus({ preventScroll: true }) } }}>
+      <RunStatus tenant={tenant} id={dataset} onAsk={onAsk} />
+    </div>
+  )
     : !edit ? <p className="text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p>
     : unproven ? <p className="text-[13px] text-sub">이 카드는 예전 방식이라 키를 받을 주소를 확인하지 못했어요. 필요한 데이터를 다시 말해 주시면 새로 찾아 드려요.</p>
     : (
@@ -153,7 +165,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
           </div>
         )}
         {reuse && i.preset === 'data_go_kr' && <p className="flex flex-wrap items-center gap-2 text-[13px] text-sub">공공데이터포털은 데이터마다 활용신청이 필요해요. 아직이면 먼저 신청해 주세요.<Ext href={i.signup_url}>활용신청</Ext></p>}
-        <button className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} disabled={busy}><Icon name={form ? 'table' : 'plug'} className="size-4" />{label}</button>
+        <button className={`${btn(quiet ? 'weak' : 'primary', 'sm')} ${TAP} justify-self-start`} disabled={!!busy} aria-busy={!!busy}><Icon name={form ? 'table' : 'plug'} className="size-4" />{label}</button>
         {(rest.length > 0 || draft) && (
           <details className="group text-[13px] text-sub" open={(tried && !!form && rest.some((f) => fieldError(f, vals[f.name]))) || undefined}>
             <summary className={`inline-flex min-h-8 cursor-pointer items-center gap-1 font-semibold ${TAP}`}>자세히<Icon name="chevron" className="size-3.5 transition-transform group-open:rotate-90" /></summary>
@@ -173,15 +185,15 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
     <ErrorBox error={error} />
   </>
   // connected, or already so, and nothing to import from here: only the follow-up question is left
-  const done = !form && (ok || reuse)
-  if (bare) return <div className="grid gap-3">{!done && body}{result}</div>
+  const settled = !form && (ok || reuse)
+  if (bare) return <div className="grid gap-3">{!settled && body}{result}</div>
   return (
     <section aria-label={`${i.source_name} 연결`} className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
       <header className="grid gap-1 border-b border-grey-100 px-4 py-3.5">
         <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink"><Chip tone={reuse || !keyed ? 'ok' : 'blue'}>{reuse ? '이미 연결됨' : keyed ? '키 필요' : '키 없이 사용'}</Chip>{stripEmoji(i.source_name)}</p>
         {i.why && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(i.why)}</p>}
       </header>
-      <div className="grid gap-3 px-4 py-4">{!done && body}{result}</div>
+      <div className="grid gap-3 px-4 py-4">{!settled && body}{result}</div>
     </section>
   )
 }

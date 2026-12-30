@@ -7,9 +7,9 @@ import { graphError, invalid } from '../pipelines/model'
 type PipelineInput = { name: string; dataset_name: string; request: string; graph: unknown }
 
 // The agent's propose_pipeline: data -> auto clean -> AI step (its request sentence) -> result, created on approval.
-export function PipelineCard({ p, tenant, edit }: { p: Proposal; tenant: string; edit: boolean }) {
+export function PipelineCard({ p, tenant, edit, done }: { p: Proposal; tenant: string; edit: boolean; done?: string | null }) {
   const i = p.input as PipelineInput
-  const [made, setMade] = useState<string | null>(null)
+  const [made, setMade] = useState<string | null>(done ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const approve = async () => {
