@@ -77,6 +77,12 @@ OVERRIDES: dict[str, dict] = {
                             field("split", "분할 (split)", pattern=r"^[A-Za-z0-9_.-]{1,100}$", value="train"),
                             records("rows")],
                         note="한 번에 100행까지 읽어요. parquet로 변환된 데이터셋만 행을 읽을 수 있어요."),
+    "usgs_earthquake": form("규모별 지진 목록", "/query?format=csv&starttime={starttime}&minmagnitude={minmagnitude}&limit=20000", [
+        field("starttime", "시작일", pattern=r"^(19|20)\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$", value="2026-01-01",
+              help="이날부터 지금까지 가져와요. 2026-01-01처럼 적어요."),
+        field("minmagnitude", "규모", options=[[m, f"규모 {m} 이상"] for m in ("4.5", "5", "6", "7")], value="4.5"), records()],
+        note="한 번에 20,000건까지 와요. 그보다 많으면 최근 지진부터 담기니 규모를 올리거나 시작일을 늦춰 주세요. 시각은 세계표준시(UTC)예요.")
+    | {"name_by": ["starttime", "minmagnitude"]},
     # AI Hub: files come as tar/zip archives through aihubshell (https://api.aihub.or.kr/api/aihubshell.do, header apikey)
     "aihub": form("AI Hub", "", [
         field("datasetkey", "데이터셋 키 (datasetkey)", at="meta", pattern=r"^[0-9]{1,7}$",
@@ -141,6 +147,15 @@ def for_page(got: dict) -> dict | None:
     return form(str(got.get("title") or u.hostname)[:150], "{path}", [
         path_field(path), field("records_path", "가져올 표", at="meta", options=opts, value=opts[0][0])], access="crawl",
         note="robots.txt가 막은 페이지는 읽지 않아요. 사이트 이용약관도 확인해 주세요.")
+
+
+def for_file(name: str, url: str, note: str) -> dict | None:
+    """An address that answers with a whole file: nothing to choose, its path is all there is."""
+    u = urlsplit(url)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    if u.scheme != "https" or not re.fullmatch(PATH, path):
+        return None
+    return form(name, "{path}", [path_field(path)], access="crawl", note=note)
 
 
 def _ok(f: dict, v: str) -> str | None:
@@ -248,4 +263,5 @@ def data_go_kr(path: str, records_path: str = "", region: str = "", period: str 
         extra.append(field("DEAL_YMD", "계약한 달", raw=True, pattern=r"^(20\d\d(0[1-9]|1[0-2])|\{(this|last)_month\})$", value=_month(period),
                            help="202511처럼 여섯 자리로 적어요. {last_month}는 가져올 때마다 지난달로 바뀌어요."))
     spec = preset_values("data_go_kr", service_path=service, query=query, records_path=records_path)
-    return spec | {"fields": spec["fields"] + extra}, say  # after query: build_path fills in this order
+    # name_by: what tells one import from the next of the same source; the console puts it in the dataset's name
+    return spec | {"fields": spec["fields"] + extra, "name_by": [f["name"] for f in extra]}, say  # after query: build_path fills in this order

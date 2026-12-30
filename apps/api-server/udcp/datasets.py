@@ -33,7 +33,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import egress, filerows, freetier, profile, ratelimit, sample, storage, vault, xlsx
+from . import egress, filerows, freetier, profile, ratelimit, research, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
@@ -913,7 +913,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
     ranged, size = _ranged(url), src.get("page_size", 100)
     param, nxt = src.get("page_param"), src.get("next_path")
     link = nxt == LINK  # the next page's URL is in the Link header (RFC 8288 rel="next"), e.g. GitHub
-    pages = src.get("max_pages", 1) if param or ranged or link else 1
+    portal_file = not rp and research.FILE_PAGE.fullmatch(url)  # its file, the newest one now; with table.N, the page itself
+    pages = src.get("max_pages", 1) if (param or ranged or link) and not portal_file else 1
     link_next = None
     bodies, rows_, seen, doc, token, used = [], [], set(), None, None, 2  # used: RAW bytes so far, with [ , ]
     capped = False  # more rows may exist than were read: reported as truncated
@@ -932,7 +933,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
             else:
                 page_url = _with_param(url, param, token if nxt else n)
             try:
-                body, link_next = _get(preset, page_url, headers, MAX_RAW - used)
+                body, link_next = (research.data_go_kr_file(url, MAX_RAW), None) if portal_file else \
+                    _get(preset, page_url, headers, MAX_RAW - used)
             except UdcpError:
                 if not bodies:
                     raise
@@ -941,12 +943,13 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
             for k in scrub:
                 body = body.replace(k, b"[REDACTED]")
             try:
-                got, doc = profile.rows_from(body, rp)
+                got, doc = profile.rows_from(body, rp, MAX_RAW)
+                capped |= doc is None and filerows.full(got)
             except UdcpError as e:
                 if not bodies:
                     raise
                 # past the last page data.go.kr sends an empty items or NODATA (03): the end. Anything else is a cut
-                capped = not re.search(r"^no list at|with no rows$|=0?3$", e.detail or "")
+                capped |= not re.search(r"^no list at|with no rows$|=0?3$", e.detail or "")
                 break
             bodies.append(body)
             used += len(body) + 1
@@ -960,7 +963,7 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
                 seen.add(str(token))
         else:
             # stopped at max_pages with rows still coming; a single page says itself whether more follow
-            capped = pages > 1 or ranged or bool(link_next) or profile._more_pages(doc, len(rows_))
+            capped |= pages > 1 or ranged or bool(link_next) or profile._more_pages(doc, len(rows_))
     finally:
         headers.clear()
     full = capped or len(rows_) >= profile.MAX_ROWS  # rows_from also stops at MAX_ROWS: more may have been there

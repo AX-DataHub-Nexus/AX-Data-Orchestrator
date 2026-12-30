@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { api, type Connection, type AuthType, type TestResult } from '../../lib/api'
+import { api, ApiError, type Connection, type AuthType, type TestResult } from '../../lib/api'
 import { Icon } from '../../lib/icons'
 import { APPROVALS, codeText, RESULT_TEXT, STATE } from '../../lib/labels'
 import { stripEmoji } from '../../lib/rich'
 import { btn, Chip, ErrorBox, input } from '../../lib/ui'
 import { TAP, Ext } from './Ext'
 import { FormFields, GuideSteps } from './ConnectForm'
-import { buildPath, fieldError, formErrors, pathForm, useLiveValues, type Form } from './form'
+import { buildPath, datasetName, fieldError, formErrors, pathForm, useLiveValues, type Form } from './form'
 import { UploadCard } from './UploadCard'
 import { RunStatus } from './RunStatus'
 
@@ -51,6 +51,9 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
   // the source's form: derived by the server, else an older card's tested sample or the draft's test path
   const form: Form | null = i.form ?? (i.sample ? pathForm(i.sample.path, i.sample.records_path, i.sample.page_param ?? '') : draft ? pathForm(draft.config.test_path ?? '/') : null)
   const [vals, setVals] = useLiveValues(form)
+  const [named, setNamed] = useState<string | null>(null)  // the person's own name; until then it follows the region and month
+  const name = named ?? datasetName(form?.source && form.source !== i.name ? `${i.name} · ${form.source}` : i.name, form, vals)
+  const [taken, setTaken] = useState<string | null>(null)  // the name the workspace already has
   const reuse = !connId && i.connection_id ? i.connection_id : null
   const pair = auth === 'basic'
   const keyed = auth !== 'none' && !reuse
@@ -64,7 +67,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
   const rest = form?.fields.filter((f) => !ask.includes(f)) ?? []
   const run = async () => {
     setTried(true)
-    if (busy || dataset || (form && formErrors(form, vals)) || (!connId && !filled)) return
+    if (busy || dataset || (form && (formErrors(form, vals) || !name.trim())) || (!connId && !filled)) return
     setBusy(true); setError(null)
     try {
       let cid = reuse ?? connId
@@ -91,9 +94,13 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
       }
       if (!form) return
       const r = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({
-        connection_id: cid, name: (form.source && form.source !== i.name ? `${i.name} · ${form.source}` : i.name).slice(0, 100),
+        connection_id: cid, name: name.trim(),
         path: buildPath(form, vals), records_path: (vals.records_path ?? '').trim(), page_param: form.page_param, next_path: '',
-        max_pages: form.page_param ? 5 : 1 }) })
+        max_pages: form.page_param ? 5 : 1 }) }).catch((err) => {
+        if (err instanceof ApiError && err.problem.error_code === 'CONFLICT.ALREADY_EXISTS') { setTaken(name.trim()); return null }
+        throw err
+      })
+      if (!r) return
       setDataset(r.id)
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
@@ -123,6 +130,16 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
       <p id={`${n}-${id}-h`} className="text-[12px] text-err">{tried && !connId && !v.trim() ? `${label}을(를) 넣어 주세요.` : ''}</p>
     </div>
   )
+  const nameError = !name.trim() ? (tried ? '데이터 이름을 적어 주세요.' : null) : name.trim() === taken ? '같은 이름의 데이터가 이미 있어요. 다른 이름으로 바꿔 주세요.' : null
+  const nameInSight = !!form?.name_by?.length || !!taken  // else one button, and the name under 자세히
+  const nameField = form && (
+    <div className="grid gap-1">
+      <label htmlFor={`name-${id}`} className="text-[12px] font-semibold text-sub">데이터 이름</label>
+      <input id={`name-${id}`} className={`${input} h-10 text-[14px] ${nameError ? 'border-err' : ''}`} maxLength={100} autoComplete="off" value={name}
+        aria-invalid={!!nameError} aria-describedby={`name-${id}-h`} onChange={(e) => setNamed(e.target.value)} />
+      <p id={`name-${id}-h`} className={`text-[12px] ${nameError ? 'text-err' : 'text-sub'}`} role={nameError ? 'alert' : undefined}>{nameError ?? '워크스페이스에 이 이름으로 저장돼요.'}</p>
+    </div>
+  )
   const label = busy ? '가져오는 중…' : test && !ok ? '다시 시험하기' : reuse ? '기존 연결로 가져오기' : !form ? '연결하기' : keyed ? '연결하고 가져오기' : '바로 가져오기'
   const next = test && !ok ? (codeText(test.error_code) ?? NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
   const body = dataset ? <RunStatus tenant={tenant} id={dataset} onAsk={onAsk} />
@@ -145,6 +162,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
           </div>
         )}
         {form && ask.length > 0 && <FormFields form={{ ...form, fields: ask }} vals={vals} setVals={setVals} id={id} tried={tried} />}
+        {nameInSight && nameField}
         {keyed && (
           <div className="grid gap-1">
             {pair && pw(user, setUser, i.user_label || '아이디', 'user', false)}
@@ -155,10 +173,11 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
         {reuse && i.preset === 'data_go_kr' && <p className="flex flex-wrap items-center gap-2 text-[13px] text-sub">공공데이터포털은 데이터마다 활용신청이 필요해요. 아직이면 먼저 신청해 주세요.<Ext href={i.signup_url}>활용신청</Ext></p>}
         <button className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} disabled={busy}><Icon name={form ? 'table' : 'plug'} className="size-4" />{label}</button>
         {(rest.length > 0 || draft) && (
-          <details className="group text-[13px] text-sub" open={(tried && !!form && rest.some((f) => fieldError(f, vals[f.name]))) || undefined}>
+          <details className="group text-[13px] text-sub" open={(tried && !!form && (!name.trim() || rest.some((f) => fieldError(f, vals[f.name])))) || undefined}>
             <summary className={`inline-flex min-h-8 cursor-pointer items-center gap-1 font-semibold ${TAP}`}>자세히<Icon name="chevron" className="size-3.5 transition-transform group-open:rotate-90" /></summary>
             <div className="grid gap-3 pt-2">
               {draft?.config.endpoint && <p className="break-all">주소 <span className="font-mono text-[12.5px] text-body">{draft.config.endpoint}</span>{auth === 'api_key' && draft.config.header_name && <> · 키를 넣는 헤더 <span className="font-mono text-[12.5px] text-body">{draft.config.header_name}</span></>}</p>}
+              {!nameInSight && nameField}
               {form && <FormFields form={{ ...form, fields: rest }} vals={vals} setVals={setVals} id={id} tried={tried} />}
               {form && /\{(today|yesterday|hour_ago|this_month|last_month)[a-z_\-0-9]*\}/.test(buildPath(form, vals)) && <p className="text-[12px]">{'{yesterday}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
               {(form?.note || i.note) && <p className="text-[12px]">{stripEmoji(form?.note || i.note || '')}</p>}

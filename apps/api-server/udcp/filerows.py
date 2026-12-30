@@ -1,4 +1,5 @@
-"""Rows from an uploaded file: CSV/TSV, XLSX (first sheet), JSON, JSONL, or a ZIP holding one of them.
+"""Rows from an uploaded file: CSV/TSV, XLSX (first sheet), JSON, JSONL, or a ZIP holding one of them. A file fetched
+over HTTP has no name to go by: `from_body` tells what it is by its content and reads it the same way.
 
 The file is untrusted. A ZIP (and an XLSX, which is one) is read in memory only, never extracted to disk, and is
 refused before any inflating when it has too many entries, an unsafe name (absolute, `..`, drive letter), an
@@ -7,6 +8,7 @@ Standard library only. Errors are catalog codes (VAL.UNSUPPORTED_FILE, VAL.FILE_
 """
 import csv
 import io
+import itertools
 import json
 import re
 import zipfile
@@ -193,6 +195,41 @@ def _jsonl(b: bytes) -> tuple[list[dict], bool]:
         rows.append(profile.flatten(v) if isinstance(v, dict) else {"value": v})
         cells += len(rows[-1])
     return rows, False
+
+
+def _delimiter(t: str) -> str | None:
+    """What separates the columns, or None when the text is no table: two or more columns, and nearly every line as wide
+    as the first. An error message or prose is not."""
+    best = (1, None)
+    for sep in ",\t|;":
+        try:
+            lines = [r for r in itertools.islice(csv.reader(io.StringIO(t, newline=""), delimiter=sep), 50) if any(r)]
+        except csv.Error:
+            continue
+        same = sum(len(r) == len(lines[0]) for r in lines[1:]) if lines else 0
+        if same and same >= 0.9 * (len(lines) - 1):
+            best = max(best, (len(lines[0]), sep), key=lambda x: x[0])
+    return best[1]
+
+
+def from_body(data: bytes, cap: int) -> list[dict] | None:
+    """Rows of a response body that is a table file, None when it is not one. Whether it was cut: full(rows)."""
+    if data[:4] == b"PK\x03\x04":
+        return rows("x.xlsx" if "xl/workbook.xml" in _zip(data, cap).namelist() else "x.zip", data, cap)[0]
+    if data.lstrip()[:1] in (b"{", b"["):  # broken JSON
+        return None
+    try:
+        t = _text(data)
+    except UdcpError:
+        return None
+    if "\x00" in t or re.search(r"<(!doctype|html|body)\b", t[:4096], re.I) or not (sep := _delimiter(t)):
+        return None
+    return profile.coerce(_csv(data, sep)[0]) or None
+
+
+def full(got: list[dict]) -> bool:
+    """These rows fill what one file may hold, so more may have been there."""
+    return len(got) >= min(profile.MAX_ROWS, MAX_CELLS // max(len(got[0]), 1)) if got else False
 
 
 def rows(name: str, data: bytes, cap: int, entry: str = "", records_path: str = "") -> tuple[list[dict], object, str, bool]:
