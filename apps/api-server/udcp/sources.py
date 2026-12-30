@@ -87,7 +87,8 @@ SOURCES: dict[str, dict] = {
         "국가승인통계(인구, 고용, 물가, 지역 통계 등) 통계표를 JSON으로 제공.",
         ["국가통계", "통계", "statistics", "인구", "population", "고용", "실업", "물가", "가구", "지역통계", "KOSIS"],
         "https://kosis.kr/openapi/devGuide/devGuide_0201List.do",
-        "https://kosis.kr/openapi/serviceUse/serviceUseUnityReg_01Detail.do", key_query="apiKey",
+        "https://kosis.kr/openapi/serviceUse/serviceUseUnityReg_01Detail.do", approval="즉시", key_query="apiKey",
+        steps=["KOSIS에 회원 가입하고 로그인해요.", "활용신청 화면에 쓰는 목적을 적고 '등록'을 눌러요. 자동으로 승인돼 바로 쓸 수 있어요.", "신청현황의 기본정보에서 인증키를 복사해 아래 칸에 붙여 넣어요."],
         error_markers=[(b'"err":"10"', "AUTH_FAILED"), (b'"err":"11"', "AUTH_FAILED")],
         note="페이지 처리가 없어 한 번에 받아요. format=json&jsonVD=Y를 꼭 붙여요.",
         samples=[
@@ -224,7 +225,8 @@ SOURCES: dict[str, dict] = {
         "농·축·수산물 일별 도매·소매 가격(품목·품종·등급·지역별). 한국농수산식품유통공사 제공.",
         ["농산물", "축산물", "수산물", "농수산", "도매가격", "소매가격", "가격", "시세", "배추", "KAMIS", "agriculture price"],
         "https://www.kamis.or.kr/customer/reference/openapi_list.do",
-        "https://www.kamis.or.kr/customer/reference/openapi_list.do", approval="신청 후 발급",
+        "https://www.kamis.or.kr/customer/reference/openapi_write.do", approval="신청 후 발급",
+        steps=["KAMIS에 로그인해요. 카카오·네이버·Google 계정으로도 돼요.", "'사용신청'에서 Open-API 이용신청을 적어 내요.", "발급받은 인증키와 신청한 아이디를 아래 칸에 넣어요."],
         auth=["basic"], pair_query=("p_cert_id", "p_cert_key"), user_label="KAMIS 아이디(p_cert_id)", key_label="인증키(p_cert_key)",
         note="아이디와 인증키가 둘 다 필요해요. 부류 코드: 100 식량작물, 200 채소류, 300 특용작물, 400 과일류, 500 축산물, 600 수산물.",
         samples=[
