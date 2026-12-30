@@ -37,6 +37,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
   const [uploading, setUploading] = useState(false)
   const [q, setQ] = useState('')
   const chose = useRef(!!(want || picked))  // a tab the user (or a link) picked is kept; otherwise datasets open first once there are any
+  const fresh = useRef<string | null>(null)  // just made above the list: brought into view once its row is there
   const [now, setNow] = useState(() => Date.now())
   const [news, setNews] = useState('')  // finished or failed imports, read out by screen readers
   const prev = useRef<Record<string, string | null>>({})
@@ -83,7 +84,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
       {tab === 'browse' && (ready
         ? <Browser tenant={tenant} edit={edit} conns={conns.filter((c) => c.preset !== 'webhook_out')} presets={presets} initial={want} />
         : !error && <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]"><Skeleton className="h-64" /><Skeleton className="h-96" /></div>)}
-      {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} presets={presets} onCreated={(id) => { setQ(''); setOpen(id); load() }} />}
+      {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} presets={presets} onCreated={(id) => { setQ(''); setOpen(id); fresh.current = id; load() }} />}
       {tab === 'sets' && (
       <Card title="내 데이터셋" className="rise">
         {!sets && !error && <Skeleton className="h-16" count={3} />}
@@ -94,13 +95,13 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
         )}
         {shown?.length === 0 && q && <Empty icon="search" title={`'${q}'와 맞는 데이터셋이 없어요`} body="다른 이름이나 일부 글자로 찾아보세요." />}
         {shown && shown.length > 0 && (
-          <ul className="grid gap-2">
+          <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">
             {shown.map((s) => {
               const [label, tone] = JOB[s.job_state ?? ''] ?? ['—', 'grey']
               const origin = s.source.pipeline_id ? '데이터 가공 결과' : s.source.upload ? '올린 파일' : s.source.sql ? 'SQL 조회' : 'API에서 가져옴'
               const stale = freshness(s, now)
               return (
-                <li key={s.id}>
+                <li key={s.id} ref={(el) => { if (el && fresh.current === s.id) { fresh.current = null; el.scrollIntoView({ block: 'nearest' }) } }}>
                   <button className="flex w-full items-center gap-3 rounded-2xl border border-grey-100 px-4 py-3 text-left hover:bg-grey-50" aria-expanded={open === s.id}
                     onClick={() => setOpen(open === s.id ? null : s.id)}>
                     <span className="min-w-0 flex-1">

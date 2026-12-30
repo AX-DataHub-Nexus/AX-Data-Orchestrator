@@ -166,13 +166,14 @@ for (const [w, h] of [[1440, 900], [360, 740]]) {
   test(`data page: a public source offers its ready-made requests (${w}px)`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h })
     let made = false
-    const calls = await mock(page, { 'GET /connection-presets': PRESETS, 'GET /connections': [CONN], 'GET /datasets': () => made ? [DATASET] : [], 'POST /datasets': () => { made = true; return { id: DID, job_id: 'j1' } } })
+    const calls = await mock(page, { 'GET /connection-presets': PRESETS, 'GET /connections': [CONN], 'GET /datasets': () => made ? [{ ...DATASET, name: '환율 (Frankfurter) · 기간별 환율 · 이름이 아주 길어도 옆으로 넘치지 않아요', warnings: 3 }] : [], 'POST /datasets': () => { made = true; return { id: DID, job_id: 'j1' } } })
     await page.goto(`/app/w/sky/data?connection=${CID}`)
     await expect(page.getByRole('button', { name: '기간별 환율 가져오기' })).toBeVisible()
     await expect(page.getByLabel('GET 경로')).toBeHidden()
     await shot(page, '11data')
     await page.getByRole('button', { name: '기간별 환율 가져오기' }).click()
     await expect(page.getByRole('button', { name: /기간별 환율.*1,089행/ })).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('button', { name: /기간별 환율.*1,089행/ })).toBeInViewport()
     expect(posts(calls, '/datasets')[0].body).toMatchObject({ connection_id: CID, path: '/rates?base=USD' })
     expect(await sideways(page)).toBe(0)
   })
