@@ -242,7 +242,7 @@ def published_row(s):
 
 def new_draft(s, tid, by: str, d: Definition, trace=None):
     if not ratelimit.take(tid, "ontology_draft", DRAFTS_PER_DAY, 86400):  # each may hold 1 MB of a shared 1 GB
-        raise UdcpError("RATE.QUOTA_EXCEEDED", f"{DRAFTS_PER_DAY} new drafts a day")
+        raise UdcpError("RATE.DAILY_ONTOLOGY", f"{DRAFTS_PER_DAY} new drafts a day")
     r = s.execute(text("""insert into platform.ontology_versions (tenant_id, version_no, definition, created_by)
         select :t, coalesce(max(version_no), 0) + 1, cast(:d as jsonb), :by from platform.ontology_versions returning *"""),
         {"t": tid, "d": dump(d), "by": by}).one()
@@ -253,7 +253,7 @@ def new_draft(s, tid, by: str, d: Definition, trace=None):
 def dump(d: BaseModel) -> str:
     out = json.dumps(d.model_dump(mode="json"), ensure_ascii=False)
     if len(out) > MAX_DEFINITION:
-        raise UdcpError("RATE.QUOTA_EXCEEDED", f"definition over {MAX_DEFINITION} characters")
+        raise UdcpError("VAL.ONTOLOGY_TOO_BIG", f"definition over {MAX_DEFINITION} characters")
     return out
 
 
@@ -433,7 +433,7 @@ def extract(body: ExtractIn, request: Request, ctx: TenantCtx = Depends(tenant))
         if n < max(1, len(ids)):
             raise UdcpError("VAL.NOT_FOUND", "a dataset is missing or has no data yet")
         if not ratelimit.take(ctx.tenant_id, "ontology_extract", EXTRACTS_PER_DAY, 86400):
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"{EXTRACTS_PER_DAY} extractions a day")
+            raise UdcpError("RATE.DAILY_ONTOLOGY", f"{EXTRACTS_PER_DAY} extractions a day")
         job = queue(s, ctx.tenant_id, "ontology.extract", {"dataset_ids": ids, "ai": body.ai, "by": ctx.principal.sub}, request.state.trace_id)
         record(s, ctx.tenant_id, ctx.principal.sub, "ontology.extract_queued", "job", str(job), {"datasets": n, "ai": body.ai}, request.state.trace_id)
     return {"job_id": job, "already_queued": False}
@@ -564,7 +564,7 @@ def validate_draft(request: Request, ctx: TenantCtx = Depends(tenant)):
         if job := _active(s, "ontology.validate", payload):
             return {"job_id": job, "already_queued": True}
         if not ratelimit.take(ctx.tenant_id, "ontology_check", CHECKS_PER_DAY, 86400):
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"{CHECKS_PER_DAY} checks a day")
+            raise UdcpError("RATE.DAILY_ONTOLOGY", f"{CHECKS_PER_DAY} checks a day")
         return {"job_id": queue(s, ctx.tenant_id, "ontology.validate", payload, request.state.trace_id), "already_queued": False}
 
 

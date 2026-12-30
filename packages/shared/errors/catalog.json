@@ -455,6 +455,12 @@
   "recovery_action": "NONE",
   "ko": "오늘 새로 만들 수 있는 워크스페이스 수가 모두 찼어요. 매일 오전 9시(한국 시간)에 다시 열려요."
  },
+ "RATE.DAILY_ONTOLOGY": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "오늘 온톨로지에서 이 작업을 할 수 있는 횟수를 모두 썼어요. 매일 오전 9시(한국 시간)에 다시 채워져요."
+ },
  "RATE.DATASET_LIMIT": {
   "status": 429,
   "retryable": false,
@@ -718,6 +724,12 @@
   "retryable": false,
   "recovery_action": "FIX_INPUT",
   "ko": "이미 게시한 영문 이름은 바꿀 수 없어요. 앱과 스크립트가 이 이름을 쓰고 있을 수 있어요. 한글 이름은 바꿀 수 있어요."
+ },
+ "VAL.ONTOLOGY_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "온톨로지 정의가 너무 커졌어요. 쓰지 않는 객체나 규칙을 줄인 뒤 다시 시도해 주세요."
  },
  "VAL.ONTOLOGY_DATA_TOO_BIG": {
   "status": 413,
