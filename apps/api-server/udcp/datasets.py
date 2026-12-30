@@ -26,7 +26,7 @@ from contextlib import contextmanager, nullcontext
 from functools import cache
 from itertools import islice
 from typing import BinaryIO, Literal
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
@@ -38,7 +38,7 @@ from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
 from .config import APP_ENV, CONSOLE_URL
-from .connections import EDITORS, _request, classify
+from .connections import EDITORS, _request, classify, plain_key
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 from .presets import PRESETS
@@ -888,10 +888,10 @@ def _scrub(secret: dict | None) -> list[bytes]:
     out: set[bytes] = set()
     for k in ("value", "password", "username", "client_secret"):  # pair presets (KAMIS) send both halves in the URL
         v = (secret or {}).get(k) or ""
-        v = unquote(v) if "%" in v else v
-        forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"),  # JSON may escape / as \/
-                 re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), quote(v, safe="")))  # %2b as well as %2B
-        out |= {x.encode() for x in forms if len(x) >= 8}
+        for v in {v, plain_key(v)}:
+            forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"),  # JSON may escape / as \/
+                     re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), quote(v, safe="")))  # %2b as well as %2B
+            out |= {x.encode() for x in forms if len(x) >= 8}
     return sorted(out, key=len, reverse=True)
 
 
@@ -940,7 +940,14 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
                 break
             for k in scrub:
                 body = body.replace(k, b"[REDACTED]")
-            got, doc = profile.rows_from(body, rp)
+            try:
+                got, doc = profile.rows_from(body, rp)
+            except UdcpError as e:
+                if not bodies:
+                    raise
+                # past the last page data.go.kr sends an empty items or NODATA (03): the end. Anything else is a cut
+                capped = not re.search(r"^no list at|with no rows$|=0?3$", e.detail or "")
+                break
             bodies.append(body)
             used += len(body) + 1
             rows_ += got
@@ -1041,7 +1048,12 @@ def _from_source(tid, ds) -> tuple[list[dict], object, bytes, bool]:
         req = None if preset.get("kind") == "sample" else _request(conn, secret, ds["source"]["path"])
         scrub = _scrub(secret)
         del secret
-        rows_, doc, body, truncated = _fetch_http(preset, req, ds, scrub)
+        try:
+            rows_, doc, body, truncated = _fetch_http(preset, req, ds, scrub)
+        except UdcpError as e:  # a key that has worked is not the problem: this API's approval is
+            if e.code == "AUTH.KEY_OR_APPROVAL" and conn["state"] == "CONNECTED":
+                raise UdcpError("PERM.NOT_APPROVED", e.detail) from None
+            raise
         rows_ = profile.coerce(rows_)
     return rows_, doc, body, truncated
 

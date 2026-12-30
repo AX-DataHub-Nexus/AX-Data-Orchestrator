@@ -543,7 +543,7 @@ def test_a_directory_source_is_tested_with_the_request_the_import_makes(user, mo
     tid = workspace(owner)
     mk = lambda **b: client.post("/api/v1/connections", headers=h(owner, tid), json=b).json()["id"]  # noqa: E731
     run = lambda cid, path: client.post(f"/api/v1/connections/{cid}/test", headers=h(owner, tid), params={"path": path})  # noqa: E731
-    cid = mk(preset="data_go_kr", name="d", secret={"value": "k-1234567890"})
+    cid = mk(preset="data_go_kr", name="d", secret={"value": "k1234567890abcdefghi"})
     assert run(cid, "/1/Svc/op?a=1").json()["result"] == "CONNECTED" and asked[-1].startswith("https://apis.data.go.kr/1/Svc/op?a=1&serviceKey=")
     assert run(cid, "no-slash").status_code == 422
     # a path without the key's place falls back to the fixed one; other presets keep their own test path

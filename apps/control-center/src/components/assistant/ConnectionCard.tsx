@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Connection, type AuthType, type TestResult } from '../../lib/api'
 import { Icon } from '../../lib/icons'
-import { RESULT_TEXT, STATE } from '../../lib/labels'
+import { APPROVALS, codeText, RESULT_TEXT, STATE } from '../../lib/labels'
 import { stripEmoji } from '../../lib/rich'
 import { btn, Chip, ErrorBox, input } from '../../lib/ui'
 import { TAP, Ext } from './Ext'
@@ -13,7 +13,6 @@ import { RunStatus } from './RunStatus'
 // What to do next, per test result: the person cannot act on a status name.
 const NEXT: Partial<Record<TestResult['result'], (key: string, approval: boolean) => string>> = {
   AUTH_FAILED: (key, approval) => `${key}가 맞지 않는다고 해요. 발급 페이지에서 값을 다시 복사해 빈칸 없이 붙여 넣어 주세요.${approval ? ' 방금 발급받았다면 쓸 수 있을 때까지 시간이 걸릴 수 있어요.' : ''}`,
-  // data.go.kr answers a mistyped key the same way as a missing approval (seen 2026-12-30), so both are named
   PERMISSION_DENIED: (key) => `이 키로는 아직 이 데이터를 열 수 없다고 해요. 발급 페이지에서 이용 신청을 했는지, 승인이 났는지 확인해 주세요. 승인된 뒤에는 키 칸을 비워 둔 채 다시 시험하면 돼요. 이미 승인됐다면 ${key}를 다시 복사해 넣어 주세요.`,
   RATE_LIMITED: () => '이 키로 쓸 수 있는 횟수를 다 썼다고 해요. 키는 다시 넣지 않아도 돼요. 잠시 뒤, 하루 한도라면 내일 다시 시험해 주세요.',
   TIMEOUT: () => '제공 기관이 응답하지 않아요. 키 문제는 아니에요. 몇 분 뒤 다시 시험해 주세요.',
@@ -125,7 +124,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
     </div>
   )
   const label = busy ? '가져오는 중…' : test && !ok ? '다시 시험하기' : reuse ? '기존 연결로 가져오기' : !form ? '연결하기' : keyed ? '연결하고 가져오기' : '바로 가져오기'
-  const next = test && !ok ? (NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
+  const next = test && !ok ? (codeText(test.error_code) ?? NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
   const body = dataset ? <RunStatus tenant={tenant} id={dataset} onAsk={onAsk} />
     : !edit ? <p className="text-[13px] text-sub">편집자 이상만 연결할 수 있어요.</p>
     : unproven ? <p className="text-[13px] text-sub">이 카드는 예전 방식이라 키를 받을 주소를 확인하지 못했어요. 필요한 데이터를 다시 말해 주시면 새로 찾아 드려요.</p>
@@ -161,7 +160,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
             <div className="grid gap-3 pt-2">
               {draft?.config.endpoint && <p className="break-all">주소 <span className="font-mono text-[12.5px] text-body">{draft.config.endpoint}</span>{auth === 'api_key' && draft.config.header_name && <> · 키를 넣는 헤더 <span className="font-mono text-[12.5px] text-body">{draft.config.header_name}</span></>}</p>}
               {form && <FormFields form={{ ...form, fields: rest }} vals={vals} setVals={setVals} id={id} tried={tried} />}
-              {form && /\{(today|yesterday|hour_ago)[a-z_\-0-9]*\}/.test(buildPath(form, vals)) && <p className="text-[12px]">{'{yesterday}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
+              {form && /\{(today|yesterday|hour_ago|this_month|last_month)[a-z_\-0-9]*\}/.test(buildPath(form, vals)) && <p className="text-[12px]">{'{yesterday}'} 같은 자리표시는 요청할 때 한국 시간 기준 날짜로 채워져요.</p>}
               {(form?.note || i.note) && <p className="text-[12px]">{stripEmoji(form?.note || i.note || '')}</p>}
             </div>
           </details>
@@ -169,7 +168,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare }: { i: Connec
       </form>
     )
   const result = <>
-    {next && <p role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-grey-50 px-3 py-2.5 text-[14px] text-body"><Chip tone={STATE[test!.result][1]}>{STATE[test!.result][0]}</Chip><span className="min-w-0 basis-full">{next}</span></p>}
+    {next && <p role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-grey-50 px-3 py-2.5 text-[14px] text-body"><Chip tone={STATE[test!.result][1]}>{STATE[test!.result][0]}</Chip><span className="min-w-0 basis-full">{next}</span>{(test!.error_code === 'AUTH.KEY_OR_APPROVAL' || test!.error_code === 'PERM.NOT_APPROVED') && <><Ext href={APPROVALS[i.preset] ?? null}>승인 상태 보기</Ext><Ext href={i.signup_url}>활용신청 페이지</Ext></>}</p>}
     {(ok || reuse) && !dataset && !form && <button type="button" className={`${btn('primary', 'sm')} ${TAP} justify-self-start`} onClick={() => onAsk(`${i.source_name}은(는) 연결돼 있어요. 아까 말한 데이터를 여기서 찾아 가져오게 해 줘.`)}><Icon name="spark" className="size-4" />이어서 데이터 찾기</button>}
     <ErrorBox error={error} />
   </>

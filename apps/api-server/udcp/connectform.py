@@ -10,9 +10,12 @@ Field `at`: "path" fills `{name}` in the template (URL-encoded unless raw), "que
 "meta" stays out of the URL (records_path, guide-only values). access: "api" (connect, test, import),
 "crawl" (web_page connection, an HTML table), "guide" (no programmatic read here: what to fetch and how).
 """
+import json
 import re
+from functools import cache
 from urllib.parse import quote, urlsplit
 
+from .config import ROOT
 from .redact import redact
 
 MAX_FIELDS = 12
@@ -192,3 +195,57 @@ def preset_values(key: str, **values: str) -> dict:
     """A curated form with these values in place of its examples (read from the source's own page or directory entry)."""
     spec = OVERRIDES[key]
     return spec | {"fields": [f | {"value": values.get(f["name"], f["value"])} for f in spec["fields"]]}
+
+
+@cache
+def _sigungu() -> list[tuple[str, str, str]]:
+    """(5-digit code, 시·도, 시·군·구) of the official 법정동 file. A city split into 구 is listed by its 구 only.
+    shortcut: as of the date in the file; replace the file when 시·군·구 change (the source updates once a year)."""
+    return [tuple(x) for x in json.loads((ROOT / "packages/shared/regions/sigungu.json").read_text())["items"]]
+
+
+_SIDO_SHORT = {"충청북도": ("충북",), "충청남도": ("충남",), "전북특별자치도": ("전북", "전라북"), "전남광주통합특별시": ("전남", "전라남", "광주"),
+               "경상북도": ("경북",), "경상남도": ("경남",)}
+
+
+def region_codes(want: str) -> tuple[list[list[str]], str]:
+    """(시·군·구 to choose from as [code, name], the code when the words name exactly one). Never a guess: '고성군' or
+    '중구' alone leaves the places of that name to choose from, '서울' leaves its 구, unknown words leave them all."""
+    q = re.sub(r"\s", "", want)
+
+    def hit(name: str) -> int:
+        return len(name) if name and name in q else len(name) - 1 if len(name) > 2 and name[:-1] in q else 0
+    rows = [(code, sido, name, *re.fullmatch(r"(?:(.+?시)(?=.+구$))?(.+)", name).groups()) for code, sido, name in _sigungu()]
+    here = [r for r in rows if any(a in q for a in _SIDO_SHORT.get(r[1], (r[1][:2],)))]
+    found = [r for r in here or rows if hit(r[4])] or [r for r in rows if len(r[4]) > 2 and hit(r[4]) and not here]
+    in_city = [r for r in here or rows if r[3] and hit(r[3])]
+    if both := [r for r in found if r in in_city]:
+        found = both
+    elif in_city and not found:
+        found = in_city
+    best = max((hit(r[4]) for r in found), default=0)  # 강남구 also contains 남구
+    found = [r for r in found if hit(r[4]) == best]
+    return [[r[0], f"{r[1]} {r[2]}"] for r in found or here or rows], found[0][0] if len(found) == 1 else ""
+
+
+def _month(period: str) -> str:
+    m = re.search(r"(20\d\d)\s*[년.\-/]?\s*(0?[1-9]|1[0-2])(?!\d)", period)
+    return f"{m[1]}{int(m[2]):02d}" if m else "{this_month}" if re.search(r"이번\s*달|이달", period) else "{last_month}"
+
+
+def data_go_kr(path: str, records_path: str = "", region: str = "", period: str = "") -> tuple[dict, list[str]]:
+    """(the form of one data.go.kr request, what to tell the person). The real estate APIs take a 시·군·구 code and a
+    contract month: the place comes from the person's words through the official code list, or is asked by name."""
+    service, _, query = path.partition("?")
+    extra, say = [], []
+    if re.search(r"(^|&)LAWD_CD=", query):
+        query = re.sub(r"(^|&)LAWD_CD=[^&]*", r"\1LAWD_CD={LAWD_CD}", query)
+        options, code = region_codes(region)
+        extra.append(field("LAWD_CD", "지역 (시·군·구)", options=options, value=code, help="한 번에 한 곳의 자료를 가져와요."))
+        say.append(f"{options[0][1]} 한 곳의 한 달치만 가져와요" if code else "한 번에 한 시·군·구의 한 달치만 가져와요. 어느 곳인지 골라 주세요")
+    if re.search(r"(^|&)DEAL_YMD=", query):
+        query = re.sub(r"(^|&)DEAL_YMD=[^&]*", r"\1DEAL_YMD={DEAL_YMD}", query)
+        extra.append(field("DEAL_YMD", "계약한 달", raw=True, pattern=r"^(20\d\d(0[1-9]|1[0-2])|\{(this|last)_month\})$", value=_month(period),
+                           help="202511처럼 여섯 자리로 적어요. {last_month}는 가져올 때마다 지난달로 바뀌어요."))
+    spec = preset_values("data_go_kr", service_path=service, query=query, records_path=records_path)
+    return spec | {"fields": spec["fields"] + extra}, say  # after query: build_path fills in this order

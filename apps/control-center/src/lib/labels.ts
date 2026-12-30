@@ -16,6 +16,20 @@ export const RESULT_TEXT: Record<ConnState, string> = {
   CONFIGURED: '아직 확인하지 않았어요.', NOT_CONFIGURED: '키를 입력해 주세요.', DISABLED: '꺼져 있어요.',
 }
 
+// Where the error code says more than the state: what is wrong and what to do about it.
+const CODE_TEXT: Record<string, string> = {
+  'AUTH.KEY_FORMAT': '키가 온전하지 않은 것 같아요. 일부가 빠졌거나 다른 글자가 섞였을 수 있어요. 발급 화면에서 키 전체를 다시 복사해 넣어 주세요.',
+  // data.go.kr answers a wrong key and a missing approval with the same code 30
+  'AUTH.KEY_OR_APPROVAL': '키를 받아 주지 않았어요. 둘 중 하나예요. 이 데이터의 활용신청이 아직 승인되지 않았거나, 키가 잘못 복사됐어요. 승인 상태를 먼저 보고, 승인돼 있다면 키를 다시 복사해 넣어 주세요.',
+  'PERM.NOT_APPROVED': '이 데이터의 활용신청 승인이 확인되지 않아요. 신청했는지, 승인이 났는지 확인해 주세요. 승인된 뒤에는 키를 다시 넣지 않고 시험하면 돼요. 그사이 키를 새로 발급받았다면 새 키를 넣어 주세요.',
+  'AUTH.EXPIRED': '키의 이용 기간이 끝났어요. 발급한 곳에서 기간을 연장하거나 새 키를 받아 넣어 주세요.',
+  'RATE.PROVIDER_DAILY': '제공 기관이 정한 오늘 호출 횟수를 다 썼어요. 키는 그대로 두고 내일 다시 해 주세요. 더 자주 필요하면 발급한 곳에서 한도를 늘려 달라고 신청할 수 있어요.',
+}
+export const resultText = (state: ConnState, code?: string | null) => CODE_TEXT[code ?? ''] ?? RESULT_TEXT[state]
+export const codeText = (code?: string | null): string | undefined => CODE_TEXT[code ?? '']
+// Where a person sees whether an application was approved (sign-in needed)
+export const APPROVALS: Record<string, string> = { data_go_kr: 'https://www.data.go.kr/iim/api/selectAPIAcountView.do' }
+
 export const ACTION_KO: Record<string, string> = {
   'tenant.created': '워크스페이스를 만들었어요', 'tenant.deletion_scheduled': '워크스페이스 삭제를 예약했어요', 'tenant.restored': '워크스페이스를 복구했어요', 'tenant.purged': '워크스페이스 데이터를 파기했어요', 'member.account_deleted': '멤버가 계정을 삭제했어요', 'invitation.created': '팀원을 초대했어요', 'invitation.revoked': '초대를 취소했어요',
   'member.joined': '팀원이 참여했어요', 'member.role_changed': '역할을 바꿨어요', 'member.removed': '팀원을 내보냈어요',
