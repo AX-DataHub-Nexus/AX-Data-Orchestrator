@@ -17,9 +17,10 @@ export type Validation = S['Validation']
 export type Draft = Omit<S['DraftOut'], 'definition' | 'items'> & { definition: Definition; items: Item[] }
 export type Published = Omit<S['OntologyOut'], 'definition'> & { definition: Definition | null }
 export type Binding = S['Binding']
+export type Version = S['VersionOut']
 export type Run = Omit<S['RunOut'], 'result'> & { result: ExtractResult | null }
 export type ExtractResult = {
-  draft_id?: string; proposed?: number; skipped?: { name: string; error_code: string }[]; stale?: boolean
+  draft_id?: string; proposed?: number; skipped?: { name: string; error_code: string; error_message?: string }[]; stale?: boolean
   ai?: { calls: number; error_code: string | null; not_sent: string[] }
 }
 export type Obj = S['ObjectOut']
@@ -122,7 +123,7 @@ export function changes(now: Definition | null, next: Definition): Change[] {
 const subscribe = (f: () => void) => { window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f) }
 export function usePlace() {
   const q = new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search))
-  return { view: q.get('view'), type: q.get('type'), key: q.get('key'), by: q.get('by'), q: q.get('q') }
+  return { view: q.get('view'), type: q.get('type'), key: q.get('key'), by: q.get('by'), q: q.get('q'), issue: q.get('issue') }
 }
 export function go(place: Record<string, string>) {
   const q = new URLSearchParams(place).toString()

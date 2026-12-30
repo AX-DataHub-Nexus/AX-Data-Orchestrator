@@ -43,10 +43,14 @@ export const SETS = [['고객 목록', 1204], ['주문 내역', 48210], ['방문
 
 const version = (definition: Json, version_no = 1) => ({ id: id(400 + version_no), version_no, state: 'PUBLISHED', object_types: definition.object_types.length, link_types: definition.link_types.length,
   created_by: 'google:1', created_at: ago(30), published_by: 'google:1', published_at: ago(3) })
-const binding = (o: Json, row_count: number, more: Json = {}) => ({ object_type_id: o.id, dataset_id: o.dataset_id, dataset_version_id: id(300), row_count, data_at: ago(5), truncated: false, newer_data: false, error_code: null, error_message: null, checked_at: ago(4), ...more })
+const binding = (o: Json, row_count: number, more: Json = {}) => ({ object_type_id: o.id, dataset_id: o.dataset_id, dataset_version_id: id(300), row_count, data_at: ago(5), truncated: false, newer_data: false, error_code: null, error_message: null, checked_at: ago(4), status: 'ok', issues: [], quality: null, ...more })
 export const DEFINITION = { object_types: [CUSTOMER, ORDER], link_types: [LINK] }
-export const PUBLISHED = { version: version(DEFINITION), definition: DEFINITION, bindings: [binding(CUSTOMER, 1204), binding(ORDER, 48210, { truncated: true, newer_data: true, error_code: 'DATA.DUPLICATE', error_message: '같은 키를 가진 데이터가 중복됩니다.' })] }
-const NOTHING = { version: null, definition: null, bindings: [] }
+export const PUBLISHED = { limits: { dataset_rows: 50_000, dataset_cells: 400_000, extracts_per_day: 3, checks_per_day: 60, ai_calls: 4 }, version: version(DEFINITION), definition: DEFINITION, bindings: [binding(CUSTOMER, 1204), binding(ORDER, 48210, { truncated: true, newer_data: true, error_code: 'DATA.DUPLICATE', error_message: '같은 키를 가진 데이터가 중복됩니다.', status: 'refused',
+  issues: [{ code: 'DATA.DUPLICATE', message: '주문번호: 같은 값을 쓰는 행이 12개 있어요', count: 12 }],
+  quality: { checked_at: ago(4), issues: [{ code: 'RULE', message: '금액은 0원보다 커요: 3개가 맞지 않아요', count: 3, rule_id: id(5) }], links: [{ link_id: LINK.id, rows: 48210, matched: 48200, verified: true }] } })] }
+const LIMITS = { dataset_rows: 50_000, dataset_cells: 400_000, extracts_per_day: 3, checks_per_day: 60, ai_calls: 4 }
+const OLD = { object_types: [CUSTOMER], link_types: [] }  // the version before: no orders yet
+const NOTHING = { limits: LIMITS, version: null, definition: null, bindings: [] }
 export const run = (kind: string, state: string, more: Json = {}) => ({ id: id(500), kind: `ontology.${kind}`, state, created_at: ago(0.01), updated_at: ago(0), error_code: null, error_message: null, result: null, ...more })
 export const draft = (more: Json = {}) => structuredClone({ id: id(600), version_no: 1, state: 'DRAFT', row_version: 1, definition: { object_types: [], link_types: [] }, validation: null, items: ITEMS, ...more }) as Json
 
@@ -69,13 +73,16 @@ export async function mockOntology(page: Page, start: Partial<World> = {}, on?: 
     if (c.path === '/datasets') return w.sets
     if (c.path === '/ontology') return w.onto
     if (p === '/runs') return w.runs
+    if (p === '/versions') return [version(DEFINITION, 2), { ...version(OLD, 1), state: 'RETIRED', published_at: ago(200) }]
+    if (p === `/versions/${id(401)}`) return { ...version(OLD, 1), state: 'RETIRED', definition: OLD }
+    if (/^\/bindings\/[^/]+\/check$/.test(p)) { for (const b of w.onto.bindings) if (p.includes(b.dataset_id)) b.status = 'checking'; return { job_id: id(500), already_queued: false } }
     if (p === '/draft' && c.method === 'GET') return w.draft
-    if (p === '/draft' && c.method === 'POST') return (w.draft = draft({ items: [], definition: w.onto.definition }))
+    if (p === '/draft' && c.method === 'POST') return (w.draft = draft({ items: [], definition: c.body?.from_version_id ? OLD : w.onto.definition }))
     if (p === '/draft' && c.method === 'PUT') { d!.definition = c.body!.definition; touch(); return { id: d!.id, state: d!.state, row_version: d!.row_version } }
     if (p === '/draft' && c.method === 'DELETE') { w.draft = null; return {} }
     if (p === '/extract') { w.runs = [run('extract', 'RUNNING')]; return { job_id: id(500), already_queued: false } }
     if (p === '/draft/validate') { w.runs = [run('validate', 'RUNNING'), ...w.runs]; return { job_id: id(500), already_queued: false } }
-    if (p === '/draft/publish') { w.onto = { version: version(d!.definition), definition: d!.definition, bindings: d!.definition.object_types.map((o: Json) => binding(o, 1204)) }; w.draft = null; return w.onto }
+    if (p === '/draft/publish') { w.onto = { limits: LIMITS, version: version(d!.definition), definition: d!.definition, bindings: d!.definition.object_types.map((o: Json) => binding(o, 1204)) }; w.draft = null; return w.onto }
     const m = /^\/draft\/items\/([^/]+)(?:\/(\w+))?$/.exec(p)
     if (m && d) {
       const it = d.items.find((i: Json) => i.id === m[1]), v = c.body!.final ?? it.proposed, def = d.definition
