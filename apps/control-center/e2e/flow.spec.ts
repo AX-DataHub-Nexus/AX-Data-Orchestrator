@@ -102,8 +102,7 @@ test('kinds say what they can become; a failed check is tried again without a se
   await box.getByLabel('서비스 찾기').fill('redis')
   await expect(box.getByRole('button', { name: /Redis.*목록만/ }).first()).toBeVisible()
   await box.getByLabel('서비스 찾기').fill('예시')
-  await box.getByRole('button', { name: /예시 데이터/ }).click()
-  await box.getByRole('button', { name: '저장하고 연결 확인' }).click()
+  await box.getByRole('button', { name: /예시 데이터/ }).click()  // no key: this one press connects it
   await expect(box.getByText('연결은 저장했어요', { exact: false })).toBeVisible()
   await box.getByRole('button', { name: '다시 확인' }).click()
   await expect(box).toHaveCount(0)

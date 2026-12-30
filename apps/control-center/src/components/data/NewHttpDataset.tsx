@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { api, type Connection } from '../../lib/api'
+import { api, type Connection, type Preset } from '../../lib/api'
+import { importData } from '../../lib/connect'
 import { Select } from '../../lib/select'
 import { btn, Card, ErrorBox, Field, input } from '../../lib/ui'
 import { WriteModeField } from './WriteMode'
@@ -14,7 +15,7 @@ const PAGE_RE = /^[A-Za-z0-9_.[\]-]*$/
 
 const EMPTY_HTTP = { conn: '', name: '', path: '', records: '', page: '', next: '', pages: '1', size: '100' }
 
-export function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; conns: Connection[]; onCreated: () => void }) {
+export function NewHttpDataset({ tenant, conns, presets, onCreated }: { tenant: string; conns: Connection[]; presets: Preset[]; onCreated: (id: string) => void }) {
   const [f, setF] = useState(() => ({ ...EMPTY_HTTP, conn: new URLSearchParams(window.location.search).get('connection') ?? '' }))
   const [wm, setWm] = useState(WRITE_REPLACE)
   const [busy, setBusy] = useState(false)
@@ -32,26 +33,49 @@ export function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; c
   const ranged = f.path.includes('{start}') && f.path.includes('{end}')  // ECOS, 식품안전나라: row range in the path
   const conn = conns.some((c) => c.id === f.conn) ? f.conn : conns[0]?.id ?? ''
   const ok = conn && f.name.trim() && f.path && !Object.values(bad).some(Boolean) && !writeModeError(wm)
+  const source = presets.find((p) => p.key === conns.find((c) => c.id === conn)?.preset)
+  const samples = source?.samples?.slice(0, 6) ?? []
+  const take = async (s: (typeof samples)[number]) => {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      onCreated(await importData(tenant, { connection_id: conn, name: `${source!.name} · ${s.title}`, path: s.path, records_path: s.records_path, page_param: s.page_param ?? '', max_pages: s.page_param ? 5 : 1 }))
+    } catch (err) { setError(err) } finally { setBusy(false) }
+  }
   const submit = async () => {
     setBusy(true)
     setError(null)
     try {
       const page = f.page.trim()
-      await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({
+      const made = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({
         connection_id: conn, name: f.name.trim(), path: f.path, records_path: f.records,
         ...(page && { page_param: page, next_path: f.next, max_pages: pages }),
         ...(f.next === '@link' && { next_path: '@link', max_pages: pages }),
         ...(ranged && { page_size: Number(f.size), max_pages: pages }), ...writeModeBody(wm) }) })
       setF(EMPTY_HTTP)
       setWm(WRITE_REPLACE)
-      onCreated()
+      onCreated(made.id)
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
     <Card title="API에서 데이터셋 만들기" className="rise">
-      <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ok) void submit() }}>
-        <ErrorBox error={error} />
-        {conns.length > 1 && <Select label="연결" value={conn} onChange={(v) => setF({ ...f, conn: v })} options={conns.map((c) => ({ value: c.id, label: c.name }))} />}
+      <div className="grid gap-4">
+      <ErrorBox error={error} />
+      {conns.length > 1 && <Select label="연결" value={conn} onChange={(v) => setF({ ...f, conn: v })} options={conns.map((c) => ({ value: c.id, label: c.name }))} />}
+      {samples.length > 0 && (
+        <ul className="grid gap-2 sm:grid-cols-2" aria-label="바로 가져올 수 있는 데이터">
+          {samples.map((x) => (
+            <li key={x.title} className="flex items-center justify-between gap-3 rounded-2xl border border-grey-100 px-4 py-3">
+              <span className="min-w-0"><span className="block text-[15px] font-semibold">{x.title}</span>{x.notes && <span className="block text-[13px] text-sub">{x.notes}</span>}</span>
+              <button type="button" aria-label={`${x.title} 가져오기`} className={`${btn('weak', 'sm')} shrink-0 max-sm:h-11`} disabled={busy} onClick={() => void take(x)}>가져오기</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* keyed by the source: a form left open for one connection does not stay open for the next */}
+      <details key={conn} open={!samples.length || undefined}>
+      <summary className={samples.length ? 'min-h-8 cursor-pointer text-[15px] font-semibold text-body' : 'hidden'}>주소를 직접 적어 가져오기</summary>
+      <form className={`grid gap-4 ${samples.length ? 'mt-4' : ''}`} onSubmit={(e) => { e.preventDefault(); if (ok) void submit() }}>
         <Field label="이름"><input className={input} required maxLength={100} value={f.name} onChange={set('name')} placeholder="예: 주문 목록" /></Field>
         <Field label="GET 경로" hint="연결의 기본 주소 뒤에 붙는 경로예요." error={bad.path || undefined}>
           <input className={input} required maxLength={300} value={f.path} onChange={set('path')} placeholder="예: /v1/orders?status=paid" />
@@ -83,6 +107,8 @@ export function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; c
         </details>
         <div className="flex justify-end"><button className={btn()} disabled={!ok || busy}>{busy ? '만드는 중…' : '만들고 가져오기'}</button></div>
       </form>
+      </details>
+      </div>
     </Card>
   )
 }

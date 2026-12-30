@@ -83,7 +83,7 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
       {tab === 'browse' && (ready
         ? <Browser tenant={tenant} edit={edit} conns={conns.filter((c) => c.preset !== 'webhook_out')} presets={presets} initial={want} />
         : !error && <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]"><Skeleton className="h-64" /><Skeleton className="h-96" /></div>)}
-      {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} onCreated={load} />}
+      {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} presets={presets} onCreated={(id) => { setQ(''); setOpen(id); load() }} />}
       {tab === 'sets' && (
       <Card title="내 데이터셋" className="rise">
         {!sets && !error && <Skeleton className="h-16" count={3} />}

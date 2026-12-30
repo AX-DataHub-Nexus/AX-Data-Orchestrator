@@ -11,12 +11,12 @@ import { buildPath, fieldError, formErrors, pathForm, useLiveValues, type Form }
 import { UploadCard } from './UploadCard'
 import { RunStatus } from './RunStatus'
 
-// What to do next, per test result: the person cannot act on a status name.
+// What to do next, per test result: the person cannot act on a status name. key is empty for a source without one.
 const NEXT: Partial<Record<TestResult['result'], (key: string, approval: boolean) => string>> = {
   AUTH_FAILED: (key, approval) => `${key}가 맞지 않는다고 해요. 발급 페이지에서 값을 다시 복사해 빈칸 없이 붙여 넣어 주세요.${approval ? ' 방금 발급받았다면 쓸 수 있을 때까지 시간이 걸릴 수 있어요.' : ''}`,
   PERMISSION_DENIED: (key) => `이 키로는 아직 이 데이터를 열 수 없다고 해요. 발급 페이지에서 이용 신청을 했는지, 승인이 났는지 확인해 주세요. 승인된 뒤에는 키 칸을 비워 둔 채 다시 시험하면 돼요. 이미 승인됐다면 ${key}를 다시 복사해 넣어 주세요.`,
-  RATE_LIMITED: () => '이 키로 쓸 수 있는 횟수를 다 썼다고 해요. 키는 다시 넣지 않아도 돼요. 잠시 뒤, 하루 한도라면 내일 다시 시험해 주세요.',
-  TIMEOUT: () => '제공 기관이 응답하지 않아요. 키 문제는 아니에요. 몇 분 뒤 다시 시험해 주세요.',
+  RATE_LIMITED: (key) => !key ? '지금은 이 출처가 요청을 더 받지 않는다고 해요. 몇 분 뒤 다시 시도해 주세요.' : '이 키로 쓸 수 있는 횟수를 다 썼다고 해요. 키는 다시 넣지 않아도 돼요. 잠시 뒤, 하루 한도라면 내일 다시 시험해 주세요.',
+  TIMEOUT: (key) => `제공 기관이 응답하지 않아요. ${key && '키 문제는 아니에요. '}몇 분 뒤 다시 시도해 주세요.`,
   CONNECTION_FAILED: () => '제공 기관이 요청을 받지 않았어요. 잠시 뒤 다시 시험하고, 계속 안 되면 공식 안내에서 서비스 상태를 확인해 주세요.',
 }
 
@@ -131,7 +131,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare, quiet, pid, d
     </div>
   )
   const label = busy ?? (test && !ok ? (keyed ? '다시 시험하기' : '다시 시도') : reuse ? '기존 연결로 가져오기' : !form ? '연결하기' : keyed ? '연결하고 가져오기' : '바로 가져오기')
-  const next = test && !ok ? (codeText(test.error_code) ?? (!keyed && /^(AUTH|PERM)/.test(test.result) ? '이 출처가 지금은 키 없이 열리지 않아요. 원문 페이지에서 이용 조건을 확인하거나 다른 출처를 골라 주세요.' : null) ?? NEXT[test.result]?.(keyName, !!i.approval) ?? RESULT_TEXT[test.result]) : null
+  const next = test && !ok ? (codeText(test.error_code) ?? (!keyed && /^(AUTH|PERM)/.test(test.result) ? '이 출처가 지금은 키 없이 열리지 않아요. 원문 페이지에서 이용 조건을 확인하거나 다른 출처를 골라 주세요.' : null) ?? NEXT[test.result]?.(keyed ? keyName : '', !!i.approval) ?? RESULT_TEXT[test.result]) : null
   const body = dataset ? (
     // the pressed button is gone: focus goes to what took its place, unless the person is already typing somewhere
     <div tabIndex={-1} className="outline-none" ref={(el) => { if (el && pressed.current) { pressed.current = false; if (document.activeElement === document.body) el.focus({ preventScroll: true }) } }}>

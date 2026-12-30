@@ -59,7 +59,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
       {!list ? (!error && <Card className="p-4 md:p-4"><Skeleton className="h-[72px]" count={3} /></Card>)
       : list.length === 0 ? (
         <Empty icon="plug" title="아직 연결한 데이터가 없어요"
-          body={canEdit ? '처음이라면 지금 쓰는 DB나 OpenAPI 문서가 있는 서비스부터 연결해 보세요. 읽기 전용 계정이면 충분해요.' : '편집자 이상이 데이터를 연결하면 여기에 보여요.'}
+          body={canEdit ? '환율 같은 공개 데이터는 키 없이 한 번 눌러 연결돼요. 쓰는 DB나 서비스는 읽기 전용 계정이면 충분해요.' : '편집자 이상이 데이터를 연결하면 여기에 보여요.'}
           action={<>{canEdit && <button className={btn()} onClick={() => setAdding(true)}>첫 데이터 연결하기</button>}
             <a className={btn('grey')} href="/docs" target="_blank" rel="noreferrer">연결 가이드 보기</a></>} />
       ) : (
