@@ -2,7 +2,7 @@
 // 운영자가 채울 값: every value in [대괄호] is a placeholder; pages show "준비 중" while any is unset (OPERATOR_DRAFT).
 // The operator is an individual (no business registration), so no 사업자등록번호 / 통신판매업 lines are shown.
 export const OPERATOR = {
-  name: '[운영자 이름]',
+  name: '홍성범',
   email: 'boodev0914@gmail.com',
   effective: '2027-01-06', // 약관·개인정보처리방침 시행일: update on launch day
 }
