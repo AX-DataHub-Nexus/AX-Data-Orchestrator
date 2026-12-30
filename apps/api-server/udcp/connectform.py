@@ -77,6 +77,12 @@ OVERRIDES: dict[str, dict] = {
                             field("split", "분할 (split)", pattern=r"^[A-Za-z0-9_.-]{1,100}$", value="train"),
                             records("rows")],
                         note="한 번에 100행까지 읽어요. parquet로 변환된 데이터셋만 행을 읽을 수 있어요."),
+    "usgs_earthquake": form("규모별 지진 목록", "/query?format=csv&starttime={starttime}&minmagnitude={minmagnitude}&limit=20000", [
+        field("starttime", "시작일", pattern=r"^(19|20)\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$", value="2026-01-01",
+              help="이날부터 지금까지 가져와요. 2026-01-01처럼 적어요."),
+        field("minmagnitude", "규모", options=[[m, f"규모 {m} 이상"] for m in ("4.5", "5", "6", "7")], value="4.5"), records()],
+        note="한 번에 20,000건까지 와요. 그보다 많으면 최근 지진부터 담기니 규모를 올리거나 시작일을 늦춰 주세요. 시각은 세계표준시(UTC)예요.")
+    | {"name_by": ["starttime", "minmagnitude"]},
     # AI Hub: files come as tar/zip archives through aihubshell (https://api.aihub.or.kr/api/aihubshell.do, header apikey)
     "aihub": form("AI Hub", "", [
         field("datasetkey", "데이터셋 키 (datasetkey)", at="meta", pattern=r"^[0-9]{1,7}$",

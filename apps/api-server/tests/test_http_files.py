@@ -13,7 +13,7 @@ import pytest
 from test_datasets import base, client, drain, ws  # noqa: F401  (fixtures)
 from test_finddata import need, run, web  # noqa: F401
 from test_members import h
-from udcp import connectform, egress, filerows, finddata, profile, research, webtable, websearch, xlsx
+from udcp import connectform, egress, filerows, finddata, profile, research, sources, webtable, websearch, xlsx
 from udcp.errors import UdcpError
 
 SHOPS = [{"코드": "00123", "가게": "하늘, 상점", "매출": 1200}, {"코드": "00456", "가게": "바다", "매출": 900}]
@@ -201,6 +201,16 @@ def test_a_data_file_the_search_named_is_one_click(web, monkeypatch):  # noqa: F
     got = run(need(subject="Security", must=[["Security"]]))["items"]
     assert [i["name"] for i in got] == ["listed.txt (files.test)"] and web["opened"] == []
     assert got[0]["description"] == "담긴 항목: Symbol, Security Name, ETF · 2행" and got[0]["connect"]["preset"] == "web_page"
+
+
+def test_the_earthquake_form_makes_the_directorys_own_request():
+    form = connectform.OVERRIDES["usgs_earthquake"]
+    vals = {f["name"]: f["value"] for f in form["fields"]}
+    assert connectform.validate(form, vals) == {} and connectform.validate(form, vals | {"starttime": "지난달"})
+    assert connectform.build_path(form, vals) == sources.SOURCES["usgs_earthquake"]["samples"][0]["path"]
+    c = finddata.judge(need(subject="지진", must=[["지진"]]), next(
+        c for c in finddata._directory(need(subject="지진", must=[["지진"]]), {}) if c["preset"] == "usgs_earthquake"))
+    assert c["form"]["name_by"] and c["needs_key"] is False and "2026년 1월 1일부터" in c["missing"][0]  # the period is said
 
 
 def test_a_monthly_region_import_says_what_names_it():
