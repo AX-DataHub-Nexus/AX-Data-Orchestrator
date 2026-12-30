@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, type Connection, type Preset } from '../../lib/api'
 import { importData } from '../../lib/connect'
 import { Select } from '../../lib/select'
-import { btn, Card, ErrorBox, Field, input } from '../../lib/ui'
+import { btn, ErrorBox, Field, input } from '../../lib/ui'
 import { WriteModeField } from './WriteMode'
 import { WRITE_REPLACE, writeModeBody, writeModeError } from './writeRules'
 
@@ -58,8 +58,7 @@ export function NewHttpDataset({ tenant, conns, presets, onCreated }: { tenant: 
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <Card title="API에서 데이터셋 만들기" className="rise">
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <ErrorBox error={error} />
       {conns.length > 1 && <Select label="연결" value={conn} onChange={(v) => setF({ ...f, conn: v })} options={conns.map((c) => ({ value: c.id, label: c.name }))} />}
       {samples.length > 0 && (
@@ -109,6 +108,5 @@ export function NewHttpDataset({ tenant, conns, presets, onCreated }: { tenant: 
       </form>
       </details>
       </div>
-    </Card>
   )
 }

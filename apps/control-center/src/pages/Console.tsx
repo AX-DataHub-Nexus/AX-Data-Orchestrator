@@ -34,6 +34,9 @@ const TENANT_KEY = 'udcp.tenant'
 const KEEP = ['/app/assistant', '/app/pipelines']
 const PATHS = ['/app', '/app/sources', '/app/data', '/app/pipelines', '/app/ontology', '/app/assistant', '/app/members', '/app/audit', '/app/billing', '/app/security', '/app/api-docs']
 
+// screens of tables and maps use the room a wide monitor has; forms and settings keep a readable measure
+const WIDTH: Record<string, string> = { '/app': 'max-w-[1200px]', '/app/sources': 'max-w-[1200px]', '/app/data': 'max-w-[1200px]', '/app/ontology': 'max-w-[1200px]', '/app/pipelines': 'max-w-[1440px]' }
+
 export type Item = { to?: string; icon: IconName; label: string; hint: string; managers?: boolean }
 export type Section = { title: string; purpose: string; items: Item[] }
 const ACCOUNT: Item[] = [
@@ -57,6 +60,10 @@ const MENU: Section[] = [
     { to: '/app/audit', icon: 'log', label: '활동 기록', hint: '변경·접근 감사 기록', managers: true }] },
 ]
 
+// one row of the side menu, links and buttons alike: 36px with a mouse, 44px on phones
+const navRow = (active = false) => `flex h-9 w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 text-[14px] transition-colors duration-150 max-md:h-11 ${
+  active ? 'bg-white font-semibold text-ink ring-1 ring-inset ring-grey-200 max-md:bg-grey-100 max-md:ring-0' : 'font-medium text-body hover:bg-grey-100 hover:text-ink active:bg-grey-200'}`
+
 function NavLink({ item, path }: { item: Item; path: string }) {
   const active = path === item.to
   if (!item.to) {
@@ -67,15 +74,8 @@ function NavLink({ item, path }: { item: Item; path: string }) {
     )
   }
   return (
-    <a href={appUrl(item.to)} aria-current={active ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(item.to!) }}
-      className={`relative flex min-h-11 shrink-0 items-center gap-3 rounded-lg px-3 py-1.5 transition-colors duration-150 ${
-        active ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink active:bg-grey-100'}`}>
-      {active && <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-[3px] rounded-full bg-primary" />}
-      <Icon name={item.icon} className={`size-[18px] shrink-0 ${active ? 'text-primary' : 'text-sub'}`} />
-      <span className="min-w-0">
-        <span className={`block whitespace-nowrap text-[14px] ${active ? 'font-semibold' : 'font-medium'}`}>{item.label}</span>
-        <span className="block truncate text-[12px] text-sub max-md:hidden">{item.hint}</span>
-      </span>
+    <a href={appUrl(item.to)} aria-current={active ? 'page' : undefined} title={item.hint} onClick={(e) => { e.preventDefault(); navigate(item.to!) }} className={navRow(active)}>
+      <Icon name={item.icon} className={`size-[18px] shrink-0 ${active ? 'text-primary' : 'text-sub'}`} />{item.label}
     </a>
   )
 }
@@ -200,48 +200,48 @@ export function Console({ path }: { path: string }) {
   const side = (
     <>
       {me && me.memberships.length > 0 && (
-        <div className="px-4 pb-2 pt-4">
-          <Select label="워크스페이스" tone="filled" value={membership?.tenant_id ?? ''} onChange={(t) => { setDrawer(false); switchTo(t) }}
+        <div className="px-3 pb-1 pt-3">
+          <Select label="워크스페이스" value={membership?.tenant_id ?? ''} onChange={(t) => { setDrawer(false); switchTo(t) }}
             options={wsOptions(me.memberships)} />
           {membership && <p className="mt-2 px-1 text-[12px] text-sub">내 역할 · <span className="font-semibold text-body">{ROLE_KO[membership.role]}</span></p>}
         </div>
       )}
-      <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-2 overflow-y-auto px-3 py-2 md:gap-5 md:py-3">
+      <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-2 overflow-y-auto px-3 py-2 md:gap-4">
         {menu.map((g) => (
           <div key={g.title}>
-            <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-normal text-sub">{g.title}</p>
+            <p className="px-3 pb-1 text-[12px] font-semibold tracking-normal text-sub">{g.title}</p>
             <ul className="grid gap-0.5">{g.items.map((n) => <li key={n.label}><NavLink item={n} path={here} /></li>)}</ul>
           </div>
         ))}
       </nav>
-      <div className="border-t border-grey-100 p-3 max-md:grid max-md:grid-cols-2">
-        <p className="col-span-2 truncate px-3 py-2 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
+      <div className="border-t border-grey-200 p-3 max-md:grid max-md:grid-cols-2">
+        <p className="col-span-2 truncate px-3 py-1.5 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
         {ACCOUNT.map((n) => (
           <a key={n.to} data-go href={appUrl(n.to!)} aria-current={here === n.to ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(n.to!) }}
-            className={`flex h-11 md:h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors ${here === n.to ? 'bg-grey-100 text-ink' : 'text-body hover:bg-grey-50 hover:text-ink'}`}>
+            className={navRow(here === n.to)}>
             <Icon name={n.icon} className={`size-[18px] ${here === n.to ? 'text-primary' : 'text-sub'}`} />{n.label}
           </a>
         ))}
         {me?.platform_admin && (
           <a href="/admin" onClick={(e) => { e.preventDefault(); navigate('/admin') }}
-            className="flex h-11 md:h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink">
+            className={navRow()}>
             <Icon name="shield" className="size-[18px] text-sub" />운영자 콘솔
           </a>
         )}
-        <button className="flex h-11 md:h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" onClick={() => void logout()}>
+        <button className={navRow()} onClick={() => void logout()}>
           <Icon name="logout" className="size-[18px] text-sub" />로그아웃
         </button>
         <Help onTour={membership ? () => { setDrawer(false); setGuide(true) } : undefined} label={<><Icon name="search" className="size-[18px] text-sub" />도움말 · 문의</>}
-          className="flex h-11 md:h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body transition-colors hover:bg-grey-50 hover:text-ink" />
+          className={navRow()} />
       </div>
     </>
   )
   const chat = here === '/app/assistant' && !inviting && !!membership && (membership.state ?? 'ACTIVE') === 'ACTIVE'
   return (
-    <div className="flex min-h-screen bg-grey-50">
+    <div className="flex min-h-screen bg-white">
       <a href="#main" className={skip}>본문으로 건너뛰기</a>
-      <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 flex-col border-r border-grey-200 bg-white md:flex">
-        <a href="/" className="flex h-16 items-center border-b border-grey-100 px-6" aria-label="Nexus 홈"><Wordmark /></a>
+      <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 flex-col border-r border-grey-200 bg-grey-50 md:flex">
+        <a href="/" className="flex h-14 shrink-0 items-center border-b border-grey-200 px-5" aria-label="Nexus 홈"><Wordmark className="h-7 w-auto" /></a>
         {side}
       </aside>
       <dialog ref={drawerRef} onClose={() => setDrawer(false)} aria-label="메뉴"
@@ -267,7 +267,7 @@ export function Console({ path }: { path: string }) {
         <main id="main" tabIndex={-1} className={`mx-auto px-4 outline-none sm:px-5 md:px-8 ${
           // the chat fills exactly what is left under the header, notices included, so its composer stays at the bottom
           chat ? 'flex h-[calc(100dvh-56px)] max-w-[960px] flex-col gap-3 pt-3 md:h-dvh md:min-h-[32rem]'
-            : `grid grid-cols-[minmax(0,1fr)] gap-6 py-6 md:py-10 ${here === '/app/pipelines' ? 'max-w-[1360px]' : 'max-w-[960px]'}`}`}>
+            : `grid grid-cols-[minmax(0,1fr)] gap-6 py-5 md:py-8 ${WIDTH[here] ?? 'max-w-[960px]'}`}`}>
           {me && <ErrorBox error={error} />}
           {me && !me.consent_required && <NoticeBanner />}
           {me?.legal_updated && <LegalNotice version={me.legal_version ?? ''} onDone={() => void refresh()} />}

@@ -81,8 +81,8 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
           {invites.length > 0 && (
             <ul className="mt-6 divide-y divide-grey-100 border-t border-grey-200 pt-1">
               {invites.map((i) => (
-                <li key={i.id} className="flex items-center gap-3 py-2.5">
-                  <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{i.email}</span>
+                <li key={i.id} className="flex items-center gap-3 py-2.5 max-sm:flex-wrap">
+                  <span className="min-w-0 flex-1 break-all text-[15px] font-medium max-sm:basis-4/5">{i.email}</span>
                   <Chip>{ROLE_KO[i.role]}</Chip>
                   <span className="hidden text-[13px] tabular-nums text-sub sm:inline">{new Date(i.expires_at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}까지</span>
                   <button className={btn('grey', 'sm')} disabled={busy} aria-label={`초대 다시 보내기: ${i.email}`} onClick={() => void invite(i.email, i.role)}>다시 보내기</button>
@@ -106,14 +106,14 @@ export function Members({ tenant, role, me, slug, onChanged }: { tenant: string;
             const self = m.user_sub === me
             const editable = ASSIGNABLE[role].includes(m.role)
             return (
-              <li key={m.user_sub} className="flex items-center gap-3 px-2 py-3">
+              <li key={m.user_sub} className="flex items-center gap-3 px-2 py-3 max-sm:flex-wrap">
                 <Avatar text={m.email ?? '?'} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold">{m.email ?? m.user_sub}{self && <span className="ml-1.5 text-[14px] font-medium text-sub">(나)</span>}</span>
+                <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-48px)]">
+                  <span className="block break-all text-[15px] font-semibold">{m.email ?? m.user_sub}{self && <span className="ml-1.5 text-[14px] font-medium text-sub">(나)</span>}</span>
                   <span className="block text-[13px] tabular-nums text-sub">{new Date(m.created_at).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })} 참여</span>
                 </span>
                 {editable ? (
-                  <Select label={`${m.email} 역할`} size="sm" className="w-28" value={m.role}
+                  <Select label={`${m.email} 역할`} size="sm" className="w-28 max-sm:ml-12 max-sm:flex-1" value={m.role}
                     onChange={async (v) => {
                       // the select keeps showing the current role until this is confirmed
                       if (v === 'owner' && !(await ask({ title: `${m.email}님을 소유자로 바꿀까요?`, body: '소유자는 워크스페이스를 삭제할 수도 있어요.', ok: '소유자로 바꾸기', tone: 'danger' }))) return

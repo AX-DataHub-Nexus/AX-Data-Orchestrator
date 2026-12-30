@@ -7,9 +7,9 @@ import { Icon } from './icons'
 // never clips it or grows a scrollbar), opens upward when there is no room below, and closes on outside scroll.
 export type Option = { value: string; label: string; hint?: string; disabled?: boolean; icon?: React.ReactNode }
 const SIZE = {
-  lg: 'h-14 rounded-2xl px-4 text-[17px]',
-  md: 'h-12 rounded-[14px] px-3.5 text-base',
-  sm: 'h-10 rounded-[12px] px-3 text-[14px]',
+  lg: 'h-12 rounded-xl px-3.5 text-base',
+  md: 'h-10 rounded-xl px-3 text-[15px] max-md:h-11',
+  sm: 'h-9 rounded-lg px-2.5 text-[14px] pointer-coarse:h-11',
 }
 
 export function Select({ value, onChange, options, placeholder = '고르세요', size = 'md', id, label, required, disabled, tone = 'outline', className = '' }: {
