@@ -20,10 +20,10 @@
 
 | 항목 | 문서에 적힌 값 (2026-12-29 확인) | 우리 설정 |
 |---|---|---|
-| 무료 크레딧 | 월 1,000, 카드 불필요, 이월 없음, "resets at the start of each monthly cycle" (docs.firecrawl.dev/billing) | UTC 달마다 450(`UDCP_FREE_FIRECRAWL_CREDITS`, 코드 상한 500). 청구 월 하나가 UTC 달 두 개에 걸치므로 절반 이하로 둔다. 사람·워크스페이스 몫은 각각 1/5. Postgres에 먼저 적고 부르며, 적지 못하면 부르지 않는다 |
+| 무료 크레딧 | 월 1,000, 카드 불필요, 이월 없음, "resets at the start of each monthly cycle" (docs.firecrawl.dev/billing) | UTC 달마다 450(`UDCP_FREE_FIRECRAWL_CREDITS`, 코드 상한 500). 청구 월 하나가 UTC 달 두 개에 걸치므로 절반 이하로 둔다. 사람 몫은 1/20, 워크스페이스 몫은 1/5(2026-12-30 보안 검토). Postgres에 먼저 적고 부르며, 적지 못하면 부르지 않는다 |
 | 소진 시 | 카드가 없으면 HTTP 402. 카드·자동 충전·Smart Upgrade를 켜면 청구될 수 있다 | 카드를 등록하지 않는다 |
 | 비용 | 페이지 1, JSON 형식 +4, PDF는 쪽당 1, LinkedIn·Instagram·TikTok·X는 제공자 단가 | 기본 `markdown`(1). 표가 없는 목록에서 열을 지정할 때만 `json`(합계 5). `parsers: []`, 위 사이트는 보내지 않음 |
-| 속도 | `/scrape` 분당 10회, 동시 브라우저 2 (docs.firecrawl.dev/rate-limits) | 분당 5회 |
+| 속도 | `/scrape` 분당 10회, 동시 브라우저 2 (docs.firecrawl.dev/rate-limits) | 전체 분당 5회, 워크스페이스마다 분당 2회 |
 | robots.txt·캐시 | `webBotAuth: true`면 FirecrawlAgent로 신원을 밝히고 robots.txt를 지키며 캐시를 쓰거나 남기지 않고 우회 프록시를 쓰지 않는다 (docs.firecrawl.dev/features/scrape) | 켠다. 그 전에 우리 robots.txt 검사와 주소 정책을 먼저 통과해야 한다 |
 
 - **왜 모든 페이지에 쓰지 않나**: 월 450이면 서비스 전체에서 하루 약 15쪽이다. 내장 읽기는 비용이 없고 정적 페이지에서 충분하다.
