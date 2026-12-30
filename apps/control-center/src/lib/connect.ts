@@ -24,10 +24,11 @@ export async function connectionFor(tenant: string, body: NewConnection, keyless
 type NewDataset = { connection_id: string; name: string; path: string; records_path: string; page_param?: string; next_path?: string; max_pages?: number; proposal_id?: string }
 
 // Brings the data in and gives the dataset's id: the same request on the same connection refreshes the dataset it made.
-export async function importData(tenant: string, body: NewDataset): Promise<string> {
+// exact: the person saw or wrote the name, so a taken one is said (409) instead of numbered.
+export async function importData(tenant: string, body: NewDataset, exact = false): Promise<string> {
   const all = await api<DatasetSummary[]>('/datasets', { tenant })
   const same = all.find((d) => d.connection_id === body.connection_id && d.source.path === body.path && (d.source.records_path ?? '') === body.records_path)
-  if (!same) return (await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({ ...body, name: freeName(body.name, all.map((d) => d.name)) }) })).id
+  if (!same) return (await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({ ...body, name: exact ? body.name : freeName(body.name, all.map((d) => d.name)) }) })).id
   if (!same.job_state || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(same.job_state)) await api(`/datasets/${same.id}/refresh`, { tenant, method: 'POST' })
   return same.id
 }

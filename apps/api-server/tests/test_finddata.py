@@ -239,6 +239,14 @@ def test_a_choice_by_meaning_finds_what_no_word_matches_and_is_still_checked(web
     assert run(n, pick=finddata.picker(lambda s, u: "모르겠어요", "q", n))["items"] == []  # no answer: back to the words
 
 
+def test_a_ready_request_replaces_the_bare_source_it_belongs_to(web, monkeypatch):
+    base = {"preset": "usgs", "area": "world", "proof": "directory", "kind": "source", "needs_key": True, "path": "/q"}
+    monkeypatch.setattr(finddata, "_directory", lambda need, have, every=False: [
+        base | {"name": "지진", "text": "지진"}, base | {"name": "지진 · 규모 4.5", "text": "지진 규모", "sample": {"title": "x"}}] if every else [])
+    n = need(about=["지진"], subject="지진", queries=["지진"])
+    assert [i["name"] for i in run(n, pick=finddata.picker(lambda s, u: "[1, 2]", "q", n))["items"]] == ["지진 · 규모 4.5"]
+
+
 def test_a_portal_search_that_finds_little_is_asked_again_with_fewer_words(web, monkeypatch):
     asked = []
     monkeypatch.setattr(websearch, "data_go_kr", lambda q: asked.append(q) or ([{"title": q, "page": f"https://www.data.go.kr/data/{len(asked)}"}]

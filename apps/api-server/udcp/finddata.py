@@ -17,7 +17,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
@@ -262,6 +262,8 @@ def _workspace(ctx: TenantCtx) -> tuple[list[dict], dict[str, str]]:
 def _sample_form(key: str, src: dict, sample: dict, path: str, need: Need) -> tuple[dict, list[str]]:
     if key == "data_go_kr":  # its own fields, so a corrected value stays editable
         return connectform.data_go_kr(path, sample["records_path"], need.region, need.period)
+    if key == "usgs_earthquake":  # the start date and the magnitude as fields
+        return connectform.OVERRIDES[key], []
     return connectform.form(src["name"], "{path}", [connectform.path_field(path), connectform.records(sample["records_path"])],
                             page_param=sample.get("page_param") or ""), []
 
@@ -317,14 +319,40 @@ def _live(c: dict) -> dict:
     return c | {"proof": "live", "text": f"{c['text']} {' '.join(rows[0])}"}
 
 
+def _holds_line(columns: list[str], *more: str) -> str:
+    """What a file holds, for the card."""
+    some = ", ".join(columns[:8]) + (f" 외 {len(columns) - 8}개" if len(columns) > 8 else "")
+    return " · ".join(x for x in (f"담긴 항목: {some}" if some else "", *more) if x)[:300]
+
+
+def _portal_file(base: dict, hit: dict) -> dict:
+    """One data.go.kr file, read on its own page: one click when the portal itself hands it out without a sign-in."""
+    base = base | {"needs_key": False, "signup_url": None, "docs_url": hit["page"]}
+    by_hand = "공식 페이지에서 내려받아 대화창의 + 버튼으로 올리면 바로 쓸 수 있어요"
+    try:
+        d = research.data_go_kr_file_page(hit["page"])
+    except UdcpError:
+        return base | {"gaps": [f"파일로 제공해요. {by_hand}"]}
+    base |= {"text": f"{base['text']} {_holds(d['summary'])} {d['keywords']} {d['cycle']} {' '.join(d['columns'])}",
+             "head": f"{base['text']} {d['keywords']}", "proof": "page" if d["columns"] else "guess",
+             "description": _holds_line(d["columns"], d["format"] and f"{d['format']} 파일", d["cycle"] and f"업데이트 {d['cycle']}",
+                                        d["updated"] and f"최근 수정 {d['updated']}", d["license"] and f"이용 조건: {d['license']}")}
+    if not d["ready"]:
+        return base | {"gaps": [f"{d['format'] or '알 수 없는 형식의'} 파일이라 여기서 바로 읽지 못해요. 공식 페이지에서 내려받아 엑셀이나 CSV로 바꿔 올려 주세요"
+                                if d["here"] else f"파일을 제공 기관의 사이트에서 따로 나눠 줘요. {by_hand}"]}
+    form = connectform.for_file(hit["title"], hit["page"], "가져올 때마다 이 페이지의 가장 새 파일을 받아요." +
+                                (f" 이용 조건: {d['license']}" if d["license"] else ""))
+    return base | {"kind": "table", "form": form, "connect": crawl_connect(form, hit["page"]),
+                   "gaps": [] if d["columns"] else ["어떤 항목이 들었는지는 가져온 뒤에 볼 수 있어요"]}
+
+
 def _catalog(hit: dict, have: dict[str, str], need: Need) -> dict:
     """One data.go.kr API, read on its own page: request address, answer columns, approval and cost."""
     base = {"kind": "link", "name": hit["title"], "description": hit.get("summary") or "", "page": hit["page"], "area": "KR",
             "region": title_region(hit["title"]), "fixed_region": True, "needs_key": True, "signup_url": hit["page"], "proof": "guess",
             "text": f"{hit['title']} {_holds(hit.get('summary') or '')}", "gaps": []}
     if hit.get("file"):
-        return base | {"needs_key": False, "signup_url": None, "docs_url": hit["page"],
-                       "gaps": ["파일로 제공해요. 공식 페이지에서 내려받아 대화창의 + 버튼으로 올리면 바로 쓸 수 있어요"]}
+        return _portal_file(base, hit)
     try:
         d = research.data_go_kr_detail(hit["page"])
     except UdcpError:
@@ -342,6 +370,7 @@ def _catalog(hit: dict, have: dict[str, str], need: Need) -> dict:
 
 
 _SPEC_URL = re.compile(r"(openapi|swagger|api-docs)[^/]*(\.(json|ya?ml))?$", re.I)
+_FILE_URL = re.compile(r"\.(csv|tsv|txt|xlsx|json|zip)$", re.I)
 _DATA_PAGE = re.compile(r"open ?api|오픈 ?api|\bapi\b|내려받기|다운로드|download|csv|엑셀|xlsx|데이터셋|dataset|통계표", re.I)
 _KEY_WORD = re.compile(r"인증키|서비스 ?키|api ?key|access ?token|appkey|발급", re.I)
 
@@ -409,6 +438,23 @@ def table_form(got: dict, columns: list[list[str]]) -> tuple[dict | None, list[s
     return connectform.for_page(got | {"tables": tables}), [str(c) for c in tables[0].get("columns", [])]
 
 
+def _file(url: str) -> dict | None:
+    """An address that is itself a data file (CSV, pipes, XLSX, JSON...), with the columns it really has.
+    shortcut: only addresses that end like a file; read others by content type when searches bring them."""
+    body = webtable.fetch(url, PAGE_BYTES)
+    whole = len(body) < PAGE_BYTES
+    if not whole:  # the last line is cut in the middle
+        body = body[:body.rfind(b"\n") + 1]
+    name = f"{unquote(urlsplit(url).path).rsplit('/', 1)[-1][:80]} ({urlsplit(url).hostname})"
+    rows, _ = profile.rows_from(body, None)
+    cols = list(rows[0]) if rows else []
+    form = connectform.for_file(name, url, "가져올 때마다 이 주소의 파일을 새로 받아요. 사이트 이용약관도 확인해 주세요.")
+    if len(cols) < 2 or not form:
+        return None
+    return {"kind": "table", "name": name, "page": url, "text": f"{name} {' '.join(cols)}", "proof": "page", "needs_key": False,
+            "description": _holds_line(cols, f"{len(rows):,}행" if whole else ""), "form": form, "connect": crawl_connect(form, url)}
+
+
 def _page(need: Need, hit: dict, chosen: bool = False) -> dict | None:
     """One web page a search named, read here. What it is comes from the page, never from the model that named it."""
     url = hit["url"]
@@ -419,6 +465,8 @@ def _page(need: Need, hit: dict, chosen: bool = False) -> dict | None:
             return None
     if _SPEC_URL.search(urlsplit(url).path):
         return _spec(need, url)
+    if _FILE_URL.search(urlsplit(url).path):
+        return _file(url)
     got = webtable.page(url, max_body=PAGE_BYTES, js=False)
     md = got["markdown"]
     spec = next((x["url"] for x in got["links"] if https(x["url"]) and _SPEC_URL.search(urlsplit(x["url"]).path)), None)
@@ -567,6 +615,8 @@ def _web(need: Need, have: dict, found: list[dict], until: float, emit, gemini_m
         searched["picked"] = True
         rank = {n: i for i, n in enumerate(order)}
         ready = [(rank[n], c) for n, c in enumerate(pool) if n in rank]
+        exact = {c["preset"] for _, c in ready if c.get("sample")}  # a ready request beats the bare source it belongs to
+        ready = [(n, c) for n, c in ready if c.get("sample") or c.get("preset") not in exact]
         catalog = [(rank[n], h) for n, h in enumerate(portal, len(pool)) if n in rank][:MAX_PAGES // 2]
         pages = [(rank[n], h) for n, h in enumerate(named, len(pool) + len(portal)) if n in rank][:MAX_PAGES - len(catalog)]
     else:

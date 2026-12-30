@@ -185,6 +185,16 @@ SOURCES: dict[str, dict] = {
         "https://frankfurter.dev/", approval="즉시", area="nations",
         samples=[_s("기간별 환율", "/rates?from=2026-01-01&to={yesterday_iso}&base=USD&quotes=KRW,JPY,EUR", "", None,
                     "원달러(달러 환율)·엔·유로. 행: date(날짜), base(기준 통화), quote(상대 통화), rate(환율)", example="1달러 기준 원·엔·유로, 2026년부터")]),
+    # FDSN event service (https://earthquake.usgs.gov/fdsnws/event/1/, read 2026-12-30): without starttime it answers the last
+    # 30 days only; at most 20,000 events a request, newest first. CSV, because its geojson has the time in epoch milliseconds.
+    "usgs_earthquake": _src(
+        "세계 지진 (USGS)", GLOBAL, "https://earthquake.usgs.gov/fdsnws/event/1", "/query?format=csv&minmagnitude=4.5&limit=1",
+        "미국 지질조사국이 모은 전 세계 지진 목록. 키 없이 써요.",
+        ["지진", "규모", "진앙", "진원", "earthquake", "magnitude", "seismic", "USGS"],
+        "https://earthquake.usgs.gov/fdsnws/event/1/", approval="즉시",
+        samples=[_s("규모 4.5 이상 지진", "/query?format=csv&starttime=2026-01-01&minmagnitude=4.5&limit=20000", "", None,
+                    "시작일을 바꿀 수 있어요. 행: time(발생 시각, 세계표준시), latitude(위도), longitude(경도), depth(진원 깊이 km), "
+                    "mag(규모), place(위치, 영어)", example="규모 4.5 이상, 2026년 1월 1일부터 지금까지")]),
     "bls": _src(
         "미국 노동통계국 (BLS)", GLOBAL, "https://api.bls.gov/publicAPI/v2/timeseries/data", "/CUUR0000SA0",
         "미국 소비자물가(CPI), 고용, 임금 시계열. 키 없이 하루 25회까지 써요.",

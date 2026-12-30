@@ -39,6 +39,7 @@ export function SourcesCard({ p, tenant, edit, results, onPick, onEdit }: { p: P
               <div className="grid gap-1 text-[13px] leading-relaxed text-sub">
                 {s.why ? <p><span className="font-semibold">왜 맞는지:</span> {stripEmoji(s.why)}</p> : s.description && <p>{stripEmoji(s.description)}</p>}
                 {!!s.missing?.length && <p><span className="font-semibold">알아 둘 점:</span> {s.missing.map(stripEmoji).join(' · ')}</p>}
+                {s.why && s.connect?.form?.access === 'crawl' && s.description && <p className="break-words">{stripEmoji(s.description)}</p>}
               </div>
               {!direct && form}
               <div className="flex flex-wrap items-center gap-2">
