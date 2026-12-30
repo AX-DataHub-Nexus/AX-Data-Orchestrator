@@ -5,6 +5,7 @@ import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -972,3 +973,23 @@ def test_ai_sql_is_off_by_default(ws):
     out, err = assistant.run_tool(TenantCtx(uuid.UUID(tid), "owner", None), "query_connection",
                                   {"connection_id": str(uuid.uuid4()), "sql": "select 1"}, [])
     assert err and "UDCP_AI_SQL" in out
+
+
+@pytest.mark.parametrize("deltas", [
+    # Gemini: parallel calls, whole, all at index 0
+    [{"index": 0, "id": "a", "function": {"name": "list_connections", "arguments": "{}"}},
+     {"index": 0, "id": "b", "function": {"name": "list_datasets", "arguments": '{"q": 1}'}}],
+    # OpenAI: one index per call, arguments in pieces, the id only on the first
+    [{"index": 0, "id": "a", "function": {"name": "list_connections", "arguments": "{"}},
+     {"index": 1, "id": "b", "function": {"name": "list_datasets", "arguments": '{"q"'}},
+     {"index": 0, "function": {"arguments": "}"}}, {"index": 1, "function": {"arguments": ": 1}"}}],
+])
+def test_streamed_parallel_tool_calls_stay_apart(monkeypatch, deltas):
+    """MOCK stream in the two shapes providers send."""
+    lines = "".join(f"data: {json.dumps({'choices': [{'delta': {'tool_calls': [d]}}]})}\n\n" for d in deltas) + "data: [DONE]\n\n"
+    http = httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, text=lines, headers={"content-type": "text/event-stream"})))
+    monkeypatch.setattr(assistant.httpx, "stream", http.stream)
+    calls = assistant._oa_stream("https://ai.test", {}, {}, lambda *a: None)["choices"][0]["message"]["tool_calls"]
+    assert [(c["id"], c["function"]["name"], c["function"]["arguments"]) for c in calls] == [
+        ("a", "list_connections", "{}"), ("b", "list_datasets", '{"q": 1}')]

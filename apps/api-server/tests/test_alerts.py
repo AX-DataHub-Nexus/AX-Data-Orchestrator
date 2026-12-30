@@ -32,6 +32,8 @@ def clear():
 @pytest.fixture
 def sent(monkeypatch):
     out = []
+    for key in ("OPEN", "COUNT", "GATE"):  # own keys: flush() mails every open alert, also ones other tests left behind
+        monkeypatch.setattr(alerts, key, f"zz_test:{getattr(alerts, key)}")
     monkeypatch.setattr(config, "PLATFORM_ADMINS", frozenset({"ops@example.com"}))
     monkeypatch.setattr(mail, "send", lambda to, subject, body: out.append((to, subject, body)))
     alerts._events.join()

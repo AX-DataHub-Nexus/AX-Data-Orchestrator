@@ -893,7 +893,7 @@ OA_TOOLS = [{"type": "function", "function": {"name": t["name"], "description": 
 def _oa_stream(base: str, headers: dict, body: dict, emit) -> dict:
     """One streamed Chat Completions call: answer text goes to emit as it arrives; tool calls are put back together.
     -> a non-stream shaped response (choices[0].message, finish_reason, usage, model)."""
-    text_, calls, finish, usage, model = "", {}, None, {}, None
+    text_, calls, at, finish, usage, model = "", [], {}, None, {}, None  # at: the call each index is on now
     try:
         with httpx.stream("POST", base + "/chat/completions", headers=headers, timeout=180,
                           json={**body, "stream": True, "stream_options": {"include_usage": True}}) as r:
@@ -915,7 +915,11 @@ def _oa_stream(base: str, headers: dict, body: dict, emit) -> dict:
                         text_ += piece
                         emit("delta", {"text": piece})
                     for tc in d.get("tool_calls") or []:
-                        c = calls.setdefault(tc.get("index", 0), {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
+                        i, c = tc.get("index", 0), at.get(tc.get("index", 0))
+                        # Gemini sends parallel calls all at index 0, told apart by id only
+                        if c is None or (tc.get("id") and c["id"] and tc["id"] != c["id"]):
+                            c = at[i] = {"id": None, "type": "function", "function": {"name": "", "arguments": ""}}
+                            calls.append(c)
                         c["id"] = tc.get("id") or c["id"]
                         if tc.get("extra_content"):  # Gemini 3 thought_signature: without it the next turn is refused (400)
                             c["extra_content"] = tc["extra_content"]
@@ -924,7 +928,7 @@ def _oa_stream(base: str, headers: dict, body: dict, emit) -> dict:
                         c["function"]["arguments"] += fn.get("arguments") or ""
     except httpx.HTTPError as e:
         raise UdcpError("AI.PROVIDER_UNAVAILABLE", type(e).__name__) from None
-    message = {"content": text_, "tool_calls": [calls[i] for i in sorted(calls)] or None}
+    message = {"content": text_, "tool_calls": calls or None}
     return {"choices": [{"message": message, "finish_reason": finish}], "usage": usage, "model": model}
 
 
