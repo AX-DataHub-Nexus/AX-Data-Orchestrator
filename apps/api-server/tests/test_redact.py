@@ -44,3 +44,12 @@ def test_operator_searches_stay_out_of_the_access_log():
         "uvicorn.access", logging.INFO, "f", 1, '%s - "%s %s HTTP/%s" %d',
         ("127.0.0.1:1", "GET", "/api/v1/admin/members?q=hong%40example.com", "1.1", 200), None)
     assert rec.getMessage() == '127.0.0.1:1 - "GET /api/v1/admin/members HTTP/1.1" 200'
+
+
+def test_object_keys_and_filters_stay_out_of_the_access_log():
+    install()
+    for path in ("patient?where=phone:eq:010-1234-5678&sort=phone", "patient/900101-1234567", "patient/900101-1234567/links/visits?limit=5"):
+        rec = logging.getLogger("uvicorn.access").makeRecord(
+            "uvicorn.access", logging.INFO, "f", 1, '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:1", "GET", "/api/v1/ontology/objects/" + path, "1.1", 200), None)
+        assert rec.getMessage() == '127.0.0.1:1 - "GET /api/v1/ontology/objects/patient HTTP/1.1" 200'

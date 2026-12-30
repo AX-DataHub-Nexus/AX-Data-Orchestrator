@@ -27,6 +27,17 @@ def redact(text) -> str:
     return s
 
 
+_OBJECTS = "/api/v1/ontology/objects/"
+
+
+def _access_path(p: str) -> str:
+    """The operator console searches by address, and object keys and filters are a workspace's own data (a phone or resident
+    number): those query strings, and what follows the object type, never reach the log."""
+    if p.startswith(_OBJECTS):
+        return "/".join(p.split("?")[0].split("/")[:6])
+    return p.split("?")[0] if p.startswith("/api/v1/admin/") else p
+
+
 def install() -> None:
     base = logging.getLogRecordFactory()
     if getattr(base, "_udcp_redacting", False):
@@ -35,9 +46,7 @@ def install() -> None:
     def factory(*args, **kwargs):
         rec = base(*args, **kwargs)
         if rec.name == "uvicorn.access" and isinstance(rec.args, tuple):  # its formatter unpacks args: keep the tuple
-            # the operator console searches by address: its query strings never reach the log
-            rec.args = tuple(redact(a.split("?")[0] if a.startswith("/api/v1/admin/") else a) if isinstance(a, str) else a
-                             for a in rec.args)
+            rec.args = tuple(redact(_access_path(a)) if isinstance(a, str) else a for a in rec.args)
         else:
             rec.msg, rec.args = redact(rec.getMessage()), None
         if rec.exc_info:
