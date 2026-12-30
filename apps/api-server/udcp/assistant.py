@@ -127,7 +127,7 @@ TOOLS = [
      "input_schema": {**_obj, "properties": {"url": {"type": "string"}, "wanted_fields": {"type": "array", "items": {"type": "string"}}},
                       "required": ["url", "wanted_fields"]}, "strict": True},
     {"name": "find_data",
-     "description": "필요한 외부 데이터를 깊게 찾는다. 워크스페이스의 데이터 → 공개 데이터 목록 → 공공데이터포털과 웹 순서로 찾고 페이지를 읽어, 조건에 맞는 출처만 최대 3개를 이유와 함께 돌려주고 화면에 카드로 보여 준다. 대화 전체에서 정한 조건을 넣는다. subject: 주제 한 구절. about: 무엇에 대한 자료인지. 대표어 하나와 같은 뜻의 한국어와 영어 말만(예: [\"환율\",\"exchange rate\"]). detail: 그 대상의 여러 자료 가운데 특정한 것만 맞을 때 그것과 같은 뜻의 말(예: 대상이 농산물이면 [\"도매가격\",\"경락가격\"], 아파트면 [\"매매 실거래가\"]). 특정할 것이 없으면 빈 배열. 둘 다 지역, 기간, 항목 이름과 '데이터', '가격', '통계'처럼 어디에나 맞는 말은 넣지 않는다. region·period·purpose: 사용자가 말했을 때만, 아니면 빈 문자열. 전국이면 '전국'. columns: 필요한 항목 묶음 [이름, 같은 뜻의 말…](예: [[\"날짜\",\"일자\",\"date\"],[\"환율\",\"rate\"]]). queries: 검색어 2~4개, 한국어와 필요하면 영어.",
+     "description": "필요한 외부 데이터를 깊게 찾는다. 워크스페이스의 데이터 → 공개 데이터 목록 → 공공데이터포털과 웹 순서로 찾고 페이지를 읽어, 조건에 맞는 출처만 최대 3개를 이유와 함께 돌려주고 화면에 카드로 보여 준다. 대화 전체에서 정한 조건을 넣는다. subject: 주제 한 구절. about: 무엇에 대한 자료인지. 대표어 하나와 같은 뜻의 한국어와 영어 말만(예: [\"환율\",\"exchange rate\"]). detail: 그 대상의 여러 자료 가운데 특정한 것만 맞을 때 그것과 같은 뜻의 말(예: 대상이 농산물이면 [\"도매가격\",\"경락가격\"], 아파트면 [\"매매 실거래가\"]). 특정할 것이 없으면 빈 배열. 둘 다 지역, 기간, 항목 이름과 '데이터', '가격', '통계'처럼 어디에나 맞는 말은 넣지 않는다. region·period·purpose: 사용자가 말했을 때만, 아니면 빈 문자열. 전국이면 '전국'. columns: 필요한 항목 묶음 [이름, 같은 뜻의 말…](예: [[\"날짜\",\"일자\",\"date\"],[\"환율\",\"rate\"]]). queries: 검색어 3~4개. 검색은 낱말이 모두 들어간 것만 찾으므로 하나에 핵심 명사 1~2개만 넣고(예: \"전기차 충전소\", \"출생\"), 자료를 만드는 기관이 쓸 만한 다른 말로도 바꿔 넣는다(예: 배추값 → \"농산물 도매가격\"). '통계', '데이터', '최근', '월별' 같은 말은 넣지 않는다. 해외 자료면 영어도 넣는다.",
      "input_schema": {**_obj, "properties": {
          "subject": {"type": "string"}, "about": {"type": "array", "items": {"type": "string"}},
          "detail": {"type": "array", "items": {"type": "string"}},
@@ -282,7 +282,8 @@ def _find_data(ctx: TenantCtx, args: dict, proposals: list, seen: dict) -> tuple
     seen["need"] = need
     emit = seen.get("emit")
     gemini = FREE_MODEL.split(":", 1)[-1] if FREE_MODEL.startswith("gemini:") else "gemini-3.5-flash-lite"
-    got = finddata.run(ctx, need, until, (lambda t: emit("status", {"text": t})) if emit else (lambda t: None), web, gemini)
+    got = finddata.run(ctx, need, until, (lambda t: emit("status", {"text": t})) if emit else (lambda t: None), web, gemini,
+                       finddata.picker(seen["ask"], seen["user_text"], need) if "ask" in seen else None)
     seen["hosts"] += got["searched"].pop("hosts", [])
     items = [_source_item(c) for c in got["items"]]
     seen["urls"].update(u for i in items for u in (i["page"], i["docs_url"], i["signup_url"]) if u)
@@ -822,6 +823,7 @@ def _chat(ctx: TenantCtx, body: ChatIn, emit, pid: str, model: str, owner, trace
     used: list[str] = []
     seen: dict = {"hosts": [], "datasets": [], "queried": [], "model": f"{pid}:{model}",
                   "urls": _known_urls(body), "trace": trace, "emit": emit,
+                  "ask": lambda system, user: _complete(pid, model, owner, ctx, system, user)[0],
                   "user_text": "\n".join([t.text for t in body.history if t.role == "user"] + [body.message])}
     if pid != "anthropic":
         return _chat_openai(ctx, pid, model, messages, proposals, used, seen, owner, emit)

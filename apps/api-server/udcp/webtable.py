@@ -408,19 +408,20 @@ def _clean(s: str) -> str:
 
 
 def search_data_go_kr(query: str, n: int = 10) -> list[dict]:
-    """The data.go.kr catalog search page (Open API datasets), read like a person would. shortcut: tied to the page's
+    """The data.go.kr catalog search page (the first files and Open APIs), read like a person would. It finds only titles
+    and summaries that hold every word of the query. shortcut: tied to the page's
     markup (apply-result-item); switch to an official catalog API if data.go.kr publishes one."""
-    url = f"https://www.data.go.kr/tcs/dss/selectDataSetList.do?dType=API&keyword={quote_plus(query[:100])}"
+    url = f"https://www.data.go.kr/tcs/dss/selectDataSetList.do?keyword={quote_plus(query[:100])}"
     html = decode(fetch(url))
     out = []
     for block in html.split('class="apply-result-item"')[1:]:
-        m = re.search(r'href="(/data/(\d+)/openapi\.do)"[^>]*>(.*?)</a>', block, re.S)
+        m = re.search(r'href="(/data/(\d+)/(openapi|fileData)\.do)"[^>]*>(.*?)</a>', block, re.S)
         if not m:
             continue
         summary = re.search(r'class="apply-result-summary">(.*?)</span>', block, re.S)
         fmt = re.search(r'data-ext="([A-Z+]+)"', block)
         cats = [_clean(c) for c in re.findall(r'krds-badge small[^"]*">(.*?)</span>', block, re.S)]
-        out.append({"title": _clean(m.group(3))[:150], "page": "https://www.data.go.kr" + m.group(1), "id": m.group(2),
+        out.append({"title": _clean(m.group(4))[:150], "page": "https://www.data.go.kr" + m.group(1), "id": m.group(2), "file": m.group(3) == "fileData",
                     "summary": _clean(summary.group(1))[:300] if summary else "", "format": fmt.group(1) if fmt else "",
                     "categories": cats[:3]})
         if len(out) >= n:
