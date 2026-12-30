@@ -226,7 +226,7 @@ def start_topup(body: TopupIn, request: Request, ctx: TenantCtx = Depends(tenant
     require_role(ctx, MANAGERS)
     _require_enabled()
     if not ratelimit.take(ctx.tenant_id, "topup", 20, 3600):
-        raise UdcpError("RATE.TEST_LIMITED", "20 top-ups per hour per workspace")
+        raise UdcpError("RATE.LIMITED", "20 top-ups per hour per workspace")
     pack = next((p for p in PACKS if p["amount"] == body.amount), None)
     if pack is None:
         raise UdcpError("VAL.INVALID_INPUT", "not a credit pack")
@@ -258,7 +258,7 @@ def confirm_topup(body: ConfirmIn, request: Request, ctx: TenantCtx = Depends(te
     require_role(ctx, MANAGERS)
     _require_enabled()
     if not ratelimit.take(ctx.tenant_id, "topup-confirm", 60, 3600):
-        raise UdcpError("RATE.TEST_LIMITED", "60 confirms per hour per workspace")
+        raise UdcpError("RATE.LIMITED", "60 confirms per hour per workspace")
     failed = None
     with tenant_session(ctx.tenant_id) as s:
         t = s.execute(text("select * from platform.topups where order_id = :o for update"), {"o": body.order_id}).one_or_none()

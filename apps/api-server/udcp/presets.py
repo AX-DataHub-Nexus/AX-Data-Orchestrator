@@ -201,9 +201,19 @@ SLACK_ERRORS = {"invalid_auth": "AUTH_FAILED", "not_authed": "AUTH_FAILED", "tok
                 "account_inactive": "AUTH_FAILED", "missing_scope": "PERMISSION_DENIED", "ratelimited": "RATE_LIMITED"}
 
 
+QUERY_KINDS = {"postgres", "mysql"}  # shortcut: other engines once they have a tested read-only path
+
+
+def dataset_from(p: dict) -> str | None:
+    """How a connection of this preset becomes a dataset: a table ("query"), a GET path ("path"), or not at all.
+    The same rule as datasets._source_spec (test_datasets checks they agree for every preset)."""
+    kind = p.get("kind", "http")
+    return "query" if kind in QUERY_KINDS else "path" if kind in ("http", "sample") and not p.get("method") else None
+
+
 def public(key: str, p: dict) -> dict:
     return {"key": key, **{k: p.get(k) for k in ("name", "category", "auth", "key_label", "key_placeholder", "docs_url",
                                                  "user_label", "defaults", "hints", "note", "signup_url", "approval",
                                                  "description")},
             "kind": p.get("kind", "http"), "custom": p["endpoint"] is None and "kind" not in p and not p.get("endpoint_only"),
-            "endpoint_only": bool(p.get("endpoint_only"))}
+            "endpoint_only": bool(p.get("endpoint_only")), "dataset": dataset_from(p)}

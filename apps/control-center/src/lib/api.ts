@@ -34,6 +34,7 @@ export type Preset = {
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
   signup_url?: string | null; approval?: string | null; description?: string | null
+  dataset: 'query' | 'path' | null  // how it becomes a dataset, decided by the server; null: only its list can be seen
 }
 export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[]; next_before_seq?: number | null }
 
@@ -109,7 +110,7 @@ export type DatasetRun = {
   rows: number | null; unchanged: boolean; truncated: boolean; error_code: string | null; error_message: string | null; cancellable: boolean
 }
 export type DatasetSummary = {
-  id: string; name: string; connection_id: string | null; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string; pipeline_id?: string }
+  id: string; name: string; connection_id: string | null; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string; pipeline_id?: string; upload?: { filename: string } }
   created_at: string; version_id: string | null; row_count: number | null; version_at: string | null
   job_state: string | null; job_error: string | null; job_error_message: string | null; warnings: number
   sync_every_hours: 1 | 6 | 24 | null; next_sync_at: string | null

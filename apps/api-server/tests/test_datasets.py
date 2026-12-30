@@ -447,6 +447,18 @@ def test_a_connection_with_datasets_cannot_be_deleted(ws, base):
     assert r.status_code == 409 and r.json()["error_code"] == "CONFLICT.IN_USE"  # was a 500 (FK violation)
 
 
+def test_presets_say_what_can_become_a_dataset_as_the_server_decides_it():
+    from udcp.datasets import DatasetIn, _source_spec
+    from udcp.presets import PRESETS, dataset_from
+    for key, p in PRESETS.items():
+        body = DatasetIn(connection_id=uuid.uuid4(), name="x", path="/{key}/x" if p.get("key_in_path") else "/x", sql="select 1")
+        try:
+            got = "query" if "sql" in _source_spec(body, p) else "path"
+        except UdcpError:
+            got = None
+        assert dataset_from(p) == got, key
+
+
 def test_example_data_runs_the_whole_flow_without_any_outside_call(ws):
     owner, tid = ws()
     c = client.post("/api/v1/connections", headers=h(owner, tid), json={"preset": "sample", "name": "예시"}).json()
@@ -660,10 +672,12 @@ def test_dataset_count_and_daily_runs_are_capped(ws, base, monkeypatch):
     first = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "a", "path": "/orders"})
     assert first.status_code == 201, first.text
     r = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "b", "path": "/orders"})
-    assert r.status_code == 429 and r.json()["error_code"] == "RATE.QUOTA_EXCEEDED"
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.DATASET_LIMIT"
     monkeypatch.setattr(dsm, "RUNS_PER_DAY", 1)  # the create above was this workspace's one run today
     r = client.post(f"/api/v1/datasets/{first.json()['id']}/refresh", headers=h(u, tid))
-    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.DAILY_RUNS" and r.json()["retryable"] is False
+    r = client.delete(f"/api/v1/datasets/{first.json()['id']}", headers=h(u, tid))
+    assert r.status_code == 409 and r.json()["error_code"] == "CONFLICT.DATASET_BUSY"  # its first run is still queued
     drain(first.json()["job_id"])
 
 
@@ -794,7 +808,7 @@ def test_a_workspace_over_its_storage_quota_cannot_land_a_version(monkeypatch):
         job = SimpleNamespace(id=uuid.uuid4(), owner="test")
         with pytest.raises(UdcpError) as e:
             datasets._store(job, uuid.UUID(tid), uuid.uuid4(), [{"v": os.urandom(150).hex()}], None, b"{}", False, None)  # random: gzip cannot shrink it
-        assert e.value.code == "RATE.QUOTA_EXCEEDED"  # refused before anything is written to storage
+        assert e.value.code == "RATE.STORAGE_FULL"  # refused before anything is written to storage
     finally:
         u.delete()
 

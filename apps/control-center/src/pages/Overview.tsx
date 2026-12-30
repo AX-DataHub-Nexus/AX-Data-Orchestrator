@@ -7,10 +7,8 @@ import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui
 
 type Data = { members: Member[]; conns: Connection[]; sets: DatasetSummary[]; invites: Invitation[] | null; audit: AuditPage | null; pipes: number; tokens: number | null }
 
-// "1분 데모": a key-free World Bank connection (sources.py world_bank, auth none) and one sample dataset, via the same calls
-// as AddDialog and NewHttpDataset. Path and records_path copy the preset's first sample.
-const DEMO = { preset: 'world_bank', name: '세계은행 지표 (데모)', dataset: '한·미·일 GDP (데모)',
-  path: '/country/KR;US;JP/indicator/NY.GDP.MKTP.CD?format=json&date=2000:2025&per_page=1000', records_path: '1' }
+// "1분 데모": the built-in sample data (api udcp/sample.py), so it works without a key or any outside service
+const DEMO = { preset: 'sample', name: '예시 데이터 (데모)', dataset: '가상 주문 (데모)', path: '/orders', records_path: 'data' }
 
 export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: string; name: string; manager: boolean; canEdit: boolean; onTour: () => void }) {
   const [data, setData] = useState<Data | null>(null)
@@ -33,11 +31,13 @@ export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: s
   const demo = async () => {
     setDemoBusy(true); setError(null)
     try {
-      const c = await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: DEMO.preset, name: DEMO.name, auth_type: 'none', config: {} }) })
-      await api(`/connections/${c.id}/test`, { tenant, method: 'POST' })
+      // a try that stopped halfway left its connection: go on from there
+      const c = (await api<Connection[]>('/connections', { tenant })).find((x) => x.preset === DEMO.preset)
+        ?? await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: DEMO.preset, name: DEMO.name, auth_type: 'none', config: {} }) })
+      if (c.state !== 'CONNECTED') await api(`/connections/${c.id}/test`, { tenant, method: 'POST' })
       const d = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({ connection_id: c.id, name: DEMO.dataset, path: DEMO.path, records_path: DEMO.records_path }) })
       navigate(`/app/data?dataset=${d.id}`)
-    } catch (err) { setError(err); setDemoBusy(false); load() }
+    } catch (err) { load(); setError(err); setDemoBusy(false) }
   }
 
   const connected = data?.conns.filter((c) => c.state === 'CONNECTED').length ?? 0
@@ -48,19 +48,20 @@ export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: s
     manager ? ['대기 중인 초대', data?.invites ? `${data.invites.length}건` : '—', '/app/members'] : ['데이터셋', data ? `${data.sets.length}개` : '—', '/app/data'],
   ]
   // the product path: connect -> dataset -> process -> publish as API. Inviting is optional, so a solo user can finish.
-  const steps = [
+  // A viewer can do none of it, and only owners and admins make API tokens.
+  const steps = !canEdit ? [] : [
     { label: '워크스페이스 만들기', done: true },
     { label: '데이터 연결하기', done: connected > 0, to: '/app/sources' },
     { label: '데이터셋 만들기', done: (data?.sets.length ?? 0) > 0, to: '/app/data' },
     { label: '데이터 가공하기 (파이프라인 1개 저장)', done: (data?.pipes ?? 0) > 0, to: '/app/pipelines' },
-    { label: 'API로 공개하기 (API 토큰 만들기)', done: (data?.tokens ?? 0) > 0, to: '/app/api-docs' },
+    ...(manager ? [{ label: 'API로 공개하기 (API 토큰 만들기)', done: (data?.tokens ?? 0) > 0, to: '/app/api-docs' }] : []),
   ]
   const allDone = !!data && steps.every((s) => s.done)
   const go = (to: string) => (e: React.MouseEvent) => { e.preventDefault(); navigate(to) }
 
   return (
     <>
-      <PageTitle title={name} sub="지금 상태와 남은 설정이에요." action={<button className={btn('grey', 'sm')} onClick={onTour}><Icon name="grid" />Nexus 둘러보기</button>} />
+      <PageTitle title={name} sub={canEdit ? '지금 상태와 남은 설정이에요.' : '지금 상태예요. 데이터셋을 열어 보거나 에이전트에게 물어볼 수 있어요.'} action={<button className={btn('grey', 'sm')} onClick={onTour}><Icon name="grid" />Nexus 둘러보기</button>} />
       <ErrorBox error={error} onRetry={data ? undefined : load} />
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
         {stats.map(([label, value, to, note]) => (
@@ -72,16 +73,16 @@ export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: s
         ))}
       </div>
 
-      {canEdit && data && data.conns.length === 0 && (
+      {canEdit && data && !data.sets.length && data.conns.every((c) => c.preset === DEMO.preset) && (
         <Card title="1분 데모">
           <div className="flex flex-wrap items-center gap-3">
-            <p className="min-w-0 flex-1 text-[15px] text-body">키 없이 쓰는 세계은행 공개 API를 연결하고, 한·미·일 GDP 데이터셋을 바로 만들어 볼 수 있어요. 나중에 언제든 지울 수 있어요.</p>
+            <p className="min-w-0 flex-[1_1_16rem] text-[15px] text-body">가상 주문 200건을 연결하고 데이터셋으로 만드는 과정을 바로 해 볼 수 있어요. 키가 필요 없고, 나중에 언제든 지울 수 있어요.</p>
             <button className={btn()} disabled={demoBusy} onClick={() => void demo()}>{demoBusy ? '만드는 중…' : '데모 데이터 만들기'}</button>
           </div>
         </Card>
       )}
 
-      {allDone ? <p className="flex items-center gap-2 rounded-[var(--radius-card)] border border-grey-200 bg-white px-5 py-4 text-[15px] text-body"><Icon name="check" className="size-5 text-primary" />시작하기를 모두 마쳤어요. 연결부터 API 공개까지 준비됐어요.</p> : <Card title="시작하기">
+      {!canEdit ? null : allDone ? <p className="flex items-center gap-2 rounded-[var(--radius-card)] border border-grey-200 bg-white px-5 py-4 text-[15px] text-body"><Icon name="check" className="size-5 text-primary" />시작하기를 모두 마쳤어요. 연결부터 {manager ? 'API 공개' : '가공'}까지 준비됐어요.</p> : <Card title="시작하기">
         <ol className="-mx-2 divide-y divide-grey-100">
           {steps.map((s, i) => {
             const row = (

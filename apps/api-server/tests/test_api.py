@@ -96,6 +96,11 @@ def test_egress_ips_are_public_and_parsed_strictly(monkeypatch):
     assert client.get("/api/v1/meta/egress").json() == {"ips": ["203.0.113.10"]}
 
 
+def test_upload_limit_is_the_servers_own():
+    from udcp.datasets import MAX_RAW
+    assert client.get("/api/v1/meta/limits").json() == {"upload_bytes": MAX_RAW}
+
+
 def test_public_status_names_components_only():
     from udcp import worker
     worker.alive()

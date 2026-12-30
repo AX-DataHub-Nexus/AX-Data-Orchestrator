@@ -1,4 +1,4 @@
-import type { AiModels, Connection, ConnState } from './api'
+import type { AiModels, Connection, ConnState, Preset } from './api'
 import type { Tone } from './ui'
 
 export const STATE: Record<ConnState, [string, Tone]> = {
@@ -23,6 +23,7 @@ export const ACTION_KO: Record<string, string> = {
   'connection.deleted': '연결을 삭제했어요', 'secret.rotated': '키를 바꿨어요', 'secret.expired': '만료된 키를 폐기했어요',
   'connection.catalog_refreshed': '표 목록을 새로 읽었어요', 'connection.tuning_started': '진단 항목 적용을 시작했어요', 'connection.tuning_applied': '진단 항목을 적용했어요', 'connection.sql_started': 'DB 변경 실행을 시작했어요', 'connection.sql_executed': 'DB 변경을 실행했어요', 'ai_key.saved': 'AI 키를 등록했어요', 'ai_key.deleted': 'AI 키를 삭제했어요',
   'assistant.message': '에이전트에게 물었어요', 'brief.created': '필요한 데이터를 정리했어요', 'research.fetched': 'API 문서를 분석했어요',
+  'dataset.deleted': '데이터셋을 지웠어요', 'dataset.run_cancelled': '데이터 가져오기를 취소했어요', 'dataset.schedule_paused': '계속 실패해서 자동 새로고침을 멈췄어요', 'data.exported': '데이터를 내려받았어요', 'api_token.created': 'API 토큰을 만들었어요', 'api_token.revoked': 'API 토큰을 폐기했어요', 'credits.adjusted': '운영자가 크레딧을 조정했어요', 'credits.refunded': '크레딧을 환불했어요', 'account.blocked': '계정 이용이 제한됐어요', 'security.signal': '보안 정책에 어긋나는 요청이 감지됐어요', 'assistant.profanity': '대화에서 욕설이 감지됐어요',
   'dataset.created': '데이터셋을 만들었어요', 'dataset.ingest_queued': '데이터 가져오기를 시작했어요', 'dataset.ingested': '데이터를 가져왔어요', 'dataset.schedule_changed': '자동 새로고침 주기를 바꿨어요',
   'dataset.exported': '데이터를 내보냈어요', 'pipeline.created': '가공 파이프라인을 만들었어요', 'pipeline.updated': '가공 파이프라인을 고쳤어요', 'pipeline.deleted': '가공 파이프라인을 지웠어요', 'pipeline.exported': '가공 결과를 내보냈어요', 'credits.topup_started': '크레딧 충전을 시작했어요', 'credits.topped_up': '크레딧을 충전했어요', 'credits.topup_failed': '크레딧 충전이 실패했어요',
   // kept for audit rows written before credits replaced subscriptions (ADR-0014)
@@ -66,6 +67,9 @@ export const JOB: Record<string, [string, Tone]> = {
   PENDING: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
   COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
 }
+
+// what a kind of connection can give: said the same way in the add dialog and the connection list
+export const usage = (p?: Preset): string => !p ? '' : p.dataset ? '데이터셋 가능' : p.kind === 'webhook_out' ? '알림 보내기' : '목록만'
 
 export const unusable = (c: Connection) => c.state === 'NOT_CONFIGURED' || c.state === 'DISABLED'
 

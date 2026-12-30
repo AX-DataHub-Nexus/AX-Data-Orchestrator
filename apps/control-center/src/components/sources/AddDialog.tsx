@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import { api, type AuthType, type Connection, type Preset, type Research, type TestResult } from '../../lib/api'
 import { Dialog, dialogFooter } from '../../lib/dialog'
-import { Icon } from '../../lib/icons'
-import { btn, Chip, EgressNote, ErrorBox, Field, input } from '../../lib/ui'
+import { btn, Chip, EgressNote, Empty, ErrorBox, Field, input, inputMd } from '../../lib/ui'
+import { usage } from '../../lib/labels'
 import { Select } from '../../lib/select'
 import { type Secret, wire } from '../../lib/secret'
 import { SecretFields } from './SecretFields'
 import { Mark } from './Mark'
 
 const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', oauth2: 'OAuth 2.0 (클라이언트 자격 증명)', none: '인증 없음' }
+
+// a dataset can be made from it, or only its list can be seen: the server decides (presets.py dataset_from)
+const Kind = ({ p }: { p: Preset }) => <Chip tone={p.dataset ? 'blue' : 'grey'}>{usage(p)}</Chip>
 
 export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
   { open: boolean; presets: Preset[]; tenant: string; conns: Connection[]; onClose: () => void
@@ -23,8 +26,10 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
   const [s3, setS3] = useState({ endpoint: '', bucket: '', region: 'ap-northeast-2' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const [made, setMade] = useState<string | null>(null)  // saved, but its test call failed: only the test is tried again
+  const [q, setQ] = useState('')
 
-  function reset() { setPreset(null); setSecret({}); setError(null); setBusy(false) }
+  function reset() { setPreset(null); setSecret({}); setError(null); setBusy(false); setMade(null); setQ('') }
   function pick(p: Preset) {
     const d = p.defaults ?? {}
     setPreset(p); setName(p.name); setAuth(p.auth[0]); setSecret({})
@@ -38,6 +43,7 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
     if (!preset) return
     setBusy(true)
     setError(null)
+    let id = made
     try {
       const config = ['webhook', 'sample'].includes(preset.kind) ? {}
         : preset.kind === 's3'
@@ -47,24 +53,32 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
         : preset.custom
           ? { endpoint: cfg.endpoint, test_path: cfg.test_path, ...(auth === 'api_key' ? { header_name: cfg.header_name } : {}), ...(auth === 'oauth2' ? { token_url: cfg.token_url, scope: cfg.scope } : {}) }
           : preset.endpoint_only ? { endpoint: cfg.endpoint } : {}
-      const c = await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({
-        preset: preset.key, name, auth_type: auth, config, ...(auth !== 'none' ? { secret: wire(secret) } : {}) }) })
+      id ??= (await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({
+        preset: preset.key, name, auth_type: auth, config, ...(auth !== 'none' ? { secret: wire(secret) } : {}) }) })).id
       setSecret({})
-      const r = await api<TestResult>(`/connections/${c.id}/test`, { tenant, method: 'POST' })
+      const r = await api<TestResult>(`/connections/${id}/test`, { tenant, method: 'POST' })
       reset()
-      onDone(c.id, r)
+      onDone(id, r)
     } catch (err) {
+      setMade(id)
       setError(err)
       setBusy(false)
     }
   }
 
-  const groups = [...new Set(presets.map((p) => p.category))]
+  const word = q.trim().toLowerCase()
+  const shown = presets.filter((p) => `${p.name} ${p.category} ${p.description ?? ''}`.toLowerCase().includes(word))
+  const groups = [...new Set(shown.map((p) => p.category))]
   return (
     <Dialog open={open} onClose={() => { reset(); onClose() }} title={preset ? `${preset.name} 연결` : '어떤 서비스를 연결할까요?'}>
       {!preset ? (
         <div className="-mx-3">
-          {presets.filter((p) => p.custom).map((p) => (
+          <div className="mb-4 grid gap-2 px-3">
+            <input className={inputMd} type="search" aria-label="서비스 찾기" placeholder="서비스 이름으로 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
+            <p className="text-[13px] leading-relaxed text-sub">'데이터셋 가능'은 데이터를 가져와 가공할 수 있어요. '목록만'은 연결을 확인하고 무엇이 있는지만 봐요.</p>
+          </div>
+          {presets.length > 0 && !shown.length && <Empty icon="plug" title="찾는 서비스가 없어요" body="찾기 칸을 비우고 맨 위의 REST API를 고르면 주소를 직접 넣어 연결할 수 있어요." />}
+          {shown.filter((p) => p.custom).map((p) => (
             <div key={p.key} className="mb-3">
               <p className="px-3 pb-1 text-[13px] font-semibold text-sub">REST API</p>
               <button onClick={() => pick(p)} className="flex w-full items-center gap-3.5 rounded-2xl px-3 py-3 text-left hover:bg-grey-50">
@@ -73,22 +87,31 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
                   <span className="block text-[16px] font-semibold">{p.name}</span>
                   <span className="block text-[13px] text-sub">주소와 인증 키로 어떤 REST API든 연결해요. OpenAPI(Swagger) 문서가 있으면 자동으로 채워요.</span>
                 </span>
-                <Icon name="chevron" className="size-5 text-grey-400" />
+                <Kind p={p} />
               </button>
             </div>
           ))}
-          {groups.filter((g) => presets.some((p) => p.category === g && !p.custom)).map((g) => (
+          {groups.filter((g) => shown.some((p) => p.category === g && !p.custom)).map((g) => (
             <div key={g} className="mb-3">
               <p className="px-3 pb-1 text-[13px] font-semibold text-sub">{g}</p>
-              {presets.filter((p) => p.category === g && !p.custom).map((p) => (
+              {shown.filter((p) => p.category === g && !p.custom).map((p) => (
                 <button key={p.key} onClick={() => pick(p)} className="flex w-full items-center gap-3.5 rounded-2xl px-3 py-3 text-left hover:bg-grey-50">
-                  <Mark name={p.name} /><span className="flex-1 text-[16px] font-semibold">{p.name}</span>
-                  <Icon name="chevron" className="size-5 text-grey-400" />
+                  <Mark name={p.name} /><span className="min-w-0 flex-1 text-[16px] font-semibold">{p.name}</span>
+                  <Kind p={p} />
                 </button>
               ))}
             </div>
           ))}
         </div>
+      ) : made ? (
+        <form onSubmit={submit} className="grid gap-5">
+          <p className="text-[16px] leading-relaxed text-body">'{name}' 연결은 저장했어요. 연결 확인만 끝나지 않았으니 다시 확인해 주세요.</p>
+          <ErrorBox error={error} />
+          <div className={dialogFooter}>
+            <button type="button" className={btn('grey', 'lg')} disabled={busy} onClick={() => { reset(); onClose() }}>나중에</button>
+            <button className={btn('primary', 'lg')} disabled={busy}>{busy ? '연결 확인 중…' : '다시 확인'}</button>
+          </div>
+        </form>
       ) : (
         <form onSubmit={submit} className="grid gap-5">
           <Field label="이름" hint="워크스페이스 안에서 이 연결을 부를 이름이에요.">

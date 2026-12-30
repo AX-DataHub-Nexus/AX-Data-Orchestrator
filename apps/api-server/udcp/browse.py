@@ -24,7 +24,7 @@ from .auth import TenantCtx, tenant
 from .connections import EDITORS, _take_test_slot, classify, unsealed
 from .db import tenant_session
 from .errors import UdcpError
-from .presets import PRESETS
+from .presets import PRESETS, QUERY_KINDS
 from .profile import pii_column, pii_kind  # noqa: F401 - re-exported for pipelines/tuning
 
 router = APIRouter(prefix="/api/v1")
@@ -413,7 +413,6 @@ def fetch(conn, secret: dict | None) -> tuple[list[dict], bool]:
 # ---- agent read-only query -----------------------------------------------------------------------------------
 QUERY_ROWS = 100
 QUERY_CELL = 200  # characters per value sent back
-QUERY_KINDS = {"postgres", "mysql"}  # shortcut: other engines once they have a tested read-only path
 _QUERY_START = re.compile(r"^\s*(select|with|table|values|explain|show)\b", re.I)
 # MySQL: a read-only transaction still allows these: files (FILE privilege), optimizer hints that lift
 # max_execution_time, and locks that can block the customer's application.

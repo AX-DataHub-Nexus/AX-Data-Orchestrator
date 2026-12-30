@@ -91,7 +91,7 @@ ADVICE = {
     "VAL.SECRET_REQUIRED": ("데이터 연결 화면에서 이 연결이 켜져 있는지 보고 키를 넣어 주세요.", "/sources"),
     "NET.UNEXPECTED_RESPONSE": (_SETUP, "/data"),  # e.g. 404: the address answers, the path is wrong
     "RATE.FREE_TIER_REACHED": ("지금 할 일은 없어요. 다음 달 1일에 다시 열리면 예약된 새로고침이 이어져요.", "/data"),
-    "RATE.QUOTA_EXCEEDED": ("데이터 화면에서 쓰지 않는 데이터셋을 지워 공간을 비워 주세요.", "/data"),
+    "RATE.STORAGE_FULL": ("데이터 화면에서 쓰지 않는 데이터셋을 지워 공간을 비워 주세요.", "/data"),
     "ROTATE_SECRET": ("데이터 연결 화면에서 새 키로 바꿔 주세요.", "/sources"),
     "REAUTHORIZE": ("데이터 연결 화면에서 이 연결을 다시 승인해 주세요.", "/sources"),
     "CHECK_ENDPOINT": ("데이터 연결 화면에서 주소와 접속 설정을 확인해 주세요.", "/sources"),

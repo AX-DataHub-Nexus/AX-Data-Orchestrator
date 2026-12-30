@@ -183,3 +183,11 @@ def test_block_mail_links_to_the_block_list(monkeypatch):
     monkeypatch.setattr(config, "PLATFORM_ADMINS", frozenset({"ops@example.com"}))
     m = notify._blocked_mail(SimpleNamespace(id=1), {"who": "x@example.com", "reason": "security.egress_metadata"})
     assert f"\n{config.CONSOLE_URL}/admin/blocks\n" in m["body"] and "해지했" not in m["body"]
+
+
+def test_every_failure_advice_is_keyed_by_a_real_code_or_action():
+    """A renamed error code must not silently fall back to the generic advice."""
+    from udcp.errors import CATALOG
+    known = set(CATALOG) | {e["recovery_action"] for e in CATALOG.values()}
+    assert set(notify.ADVICE) <= known
+    assert "지워" in notify._advice("RATE.STORAGE_FULL")[1]
