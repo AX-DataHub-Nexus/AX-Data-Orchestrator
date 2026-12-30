@@ -20,7 +20,7 @@ from typing import Annotated, Literal
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import text
 
 from . import config, freetier
@@ -39,6 +39,8 @@ BACKUP_STALE = timedelta(hours=26)  # daily, plus slack for a late GitHub Action
 KST = timezone(timedelta(hours=9))
 PageNo = Annotated[int, Query(ge=1, le=100_000)]
 Size = Annotated[int, Query(ge=1, le=200)]
+Day = Annotated[date | None, Query(ge=date(2020, 1, 1), le=date(2099, 12, 31))]  # until + 1 day must still be a date
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]  # blanks are no reason
 
 
 def is_admin(p: Principal) -> bool:
@@ -94,7 +96,7 @@ def _listed(c, p: Principal, action: str, page: int, size: int, trace_id: str, /
 
 
 def _like(q: str | None) -> str | None:
-    q = (q or "").strip()[:200]
+    q = (q or "").replace("\0", "").strip()[:200]  # Postgres text holds no NUL
     return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") if q else None
 
 
@@ -232,7 +234,7 @@ def overview(p: Principal = Depends(operator)):
 # ---- members ------------------------------------------------------------------------------------------------------
 
 @router.get("/members")
-def members(request: Request, q: str | None = None, since: date | None = None, until: date | None = None,
+def members(request: Request, q: str | None = None, since: Day = None, until: Day = None,
             has_workspace: bool | None = None,
             sort: Literal["signed_up_at", "email", "workspaces"] = "signed_up_at", desc: bool = True,
             page: PageNo = 1, size: Size = 50, p: Principal = Depends(operator)):
@@ -289,11 +291,11 @@ def member(sub: str, request: Request, p: Principal = Depends(operator)):
                      from platform.admin_workspace_members(w.tenant_id) m where m.role = 'owner' and m.user_sub <> :s)""", s=sub)}
     for b in block:  # the address when the block is on another account with it
         b["by_email"] = profile["email"] if b["by_email"] else None
-    return out | {"block": block[0] if block else None, "sessions": _sessions(sub), "sign_in": _sign_in(sub, bool(block))}
+    return out | {"self": sub == p.sub, "block": block[0] if block else None, "sessions": _sessions(sub), "sign_in": _sign_in(sub, bool(block))}
 
 
 class ReasonIn(BaseModel):
-    reason: str = Field(min_length=1, max_length=500)
+    reason: Reason
 
 
 @router.post("/members/{sub}/revoke-sessions")
@@ -339,7 +341,7 @@ def workspace(tid: uuid.UUID, request: Request, p: Principal = Depends(operator)
 
 class StateIn(BaseModel):
     state: str = Field(pattern="^(ACTIVE|SUSPENDED)$")
-    reason: str = Field(min_length=1, max_length=500)
+    reason: Reason
 
 
 @router.post("/workspaces/{tid}/state")
@@ -353,7 +355,7 @@ USAGE_COLS = ("slug", "state", "bytes", "jobs", "ai_messages", "ai_tokens", "egr
 
 
 @router.get("/usage")
-def usage(request: Request, month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+def usage(request: Request, month: str | None = Query(None, pattern=r"^20\d{2}-(0[1-9]|1[0-2])$"),
           sort: Literal["egress_bytes", "bytes", "jobs", "ai_messages", "ai_tokens", "r2_class_a", "r2_class_b"] = "egress_bytes",
           desc: bool = True, page: PageNo = 1, size: Size = 50, format: Literal["json", "csv"] = "json",  # noqa: A002
           p: Principal = Depends(operator)):
@@ -400,11 +402,11 @@ def jobs(group: Literal["failed", "running", "done"] | None = None, kind: str | 
 
 @router.get("/jobs/{jid}")
 def job(jid: uuid.UUID, request: Request, p: Principal = Depends(operator)):
-    audit_op(p, "job.viewed", "job", str(jid), None, request.state.trace_id)
-    with engine.connect() as c:
+    with engine.begin() as c:
         found = _rows(c, "select * from platform.admin_job(:j)", j=jid)
         if not found:
             raise UdcpError("VAL.NOT_FOUND", "no such job")
+        audit_in(c, p, "job.viewed", "job", str(jid), None, request.state.trace_id)
         return _error_ko(found[0]) | {
             "cancellable": found[0]["state"] in WAITING,
             "history": _rows(c, "select * from platform.admin_state_history('job', :j, 50, :t)", j=jid, t=found[0]["tenant_id"])}
@@ -453,16 +455,24 @@ def mail_stats(p: Principal = Depends(operator)):
 
 # ---- audit --------------------------------------------------------------------------------------------------------
 
+MEMBER_TEXT = ("name", "upload", "sql")  # what a member typed; the console needs who, what and when
+
+
+def _hide_member_text(r: dict) -> dict:
+    return r | {"detail": {k: "(가림)" if k in MEMBER_TEXT and v else v for k, v in r["detail"].items()}}
+
+
 @router.get("/audit")
 def audit(request: Request, tenant: uuid.UUID | None = None, action: str | None = Query(None, max_length=60, pattern=r"^[a-z_.]*$"),
-          actor: str | None = Query(None, max_length=255), since: date | None = None, until: date | None = None,
+          actor: str | None = Query(None, max_length=255), since: Day = None, until: Day = None,
           page: PageNo = 1, size: Size = 50, p: Principal = Depends(operator)):
     with engine.begin() as c:
         _listed(c, p, "audit.listed", page, size, request.state.trace_id, tenant=tenant, action=action, actor=actor,
                 since=since, until=until)
-        return _paged(c, "select * from platform.admin_audit(:t, :a, :actor, :since, :until, :limit, :offset)", page, size,
-                      stops=True, t=tenant, a=action or None, actor=actor or None, since=_day(since),
-                      until=_day(until + timedelta(days=1)) if until else None)
+        out = _paged(c, "select * from platform.admin_audit(:t, :a, :actor, :since, :until, :limit, :offset)", page, size,
+                     stops=True, t=tenant, a=action or None, actor=(actor or "").replace("\0", "") or None, since=_day(since),
+                     until=_day(until + timedelta(days=1)) if until else None)
+    return out | {"items": [_hide_member_text(r) for r in out["items"]]}
 
 
 @router.get("/operator-log")

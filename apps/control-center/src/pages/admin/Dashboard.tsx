@@ -18,8 +18,8 @@ type Overview = {
   alerts: Alert[]
 }
 const COUNTER_KO: Record<string, string> = {
-  egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량', firecrawl_credits: 'Firecrawl 크레딧', mail: '오늘 보낸 메일 (Brevo)',
-  neon_compute_seconds: 'Neon 컴퓨트 (CU-시간)', neon_transfer_bytes: 'Neon 송신량', neon_storage_bytes: 'Neon DB 크기',
+  egress_bytes: 'Render 송신량', r2_class_a: 'R2 쓰기 요청 (A)', r2_class_b: 'R2 읽기 요청 (B)', r2_storage_bytes: 'R2 저장 용량 (현재)', firecrawl_credits: 'Firecrawl 크레딧', mail: '오늘 보낸 메일 (Brevo, 받는 사람 수)',
+  neon_compute_seconds: 'Neon 컴퓨트 (CU-시간)', neon_transfer_bytes: 'Neon 송신량', neon_storage_bytes: 'Neon DB 크기 (현재)',
 }
 // where to look when a meter is high; the rest open the usage table on its default order
 const COUNTER_TO: Record<string, string> = {
@@ -53,13 +53,13 @@ function Trend({ days }: { days: Overview['signups_daily'] }) {
   const top = days.reduce((a, d) => (d.n > a.n ? d : a), days[0])
   return (
     <Card title="일별 가입 (최근 30일)" action={<span className="text-[13px] text-sub">합계 {num(total)}명</span>}>
-      <svg role="img" aria-label={`최근 30일 가입 ${total}명, 가장 많은 날 ${top?.day ?? ''} ${top?.n ?? 0}명`} viewBox={`0 0 ${days.length * 10} 60`} preserveAspectRatio="none" className="h-20 w-full md:h-24">
+      {days.length === 0 ? <p className="text-[14px] text-sub">기록이 없어요.</p> : <><svg role="img" aria-label={`최근 30일 가입 ${total}명, 가장 많은 날 ${top?.day ?? ''} ${top?.n ?? 0}명`} viewBox={`0 0 ${days.length * 10} 60`} preserveAspectRatio="none" className="h-20 w-full md:h-24">
         {days.map((d, i) => {
           const h = (d.n / max) * 56
           return <rect key={d.day} x={i * 10 + 1} y={60 - Math.max(h, 1)} width={8} height={Math.max(h, 1)} rx={1.5} className={d.n ? 'fill-primary' : 'fill-grey-200'}><title>{`${d.day} ${d.n}명`}</title></rect>
         })}
       </svg>
-      <div className="mt-1 flex justify-between text-[12px] text-sub"><span>{days[0]?.day.slice(5)}</span><span>오늘</span></div>
+      <div className="mt-1 flex justify-between text-[12px] text-sub"><span>{days[0]?.day.slice(5)}</span><span>오늘</span></div></>}
     </Card>
   )
 }
@@ -99,21 +99,22 @@ function Alerts({ alerts, at }: { alerts: Alert[]; at: string }) {
 export function Dashboard() {
   const get = useGet<Overview>('/admin/overview')
   const tiles = ({ kpis: k, mail }: Overview): [string, ReactNode, string?, boolean?][] => [
-    ['누적 가입', num(k.members), '/admin/members'], ['7일 신규', num(k.new_7d), `/admin/members?since=${kstDay(7)}`],
-    ['활성 워크스페이스', num(k.workspaces_active), '/admin/workspaces?state=ACTIVE'], ['7일 내 작업한 곳', num(k.workspaces_used_7d)],
+    ['누적 가입', num(k.members), '/admin/members'], ['최근 7일 가입', num(k.new_7d), `/admin/members?since=${kstDay(7)}`],
+    ['사용 중 워크스페이스', num(k.workspaces_active), '/admin/workspaces?state=ACTIVE'], ['7일 내 작업이 생긴 곳', num(k.workspaces_used_7d)],
     ['24시간 실패 작업', num(k.failed_24h), '/admin/jobs?group=failed', !!k.failed_24h], ['오늘 메일 (UTC)', mail ? num(mail.sent_today) : '알 수 없음', '/admin/mail'],
   ]
   return (
     <>
-      <Title h1="대시보드" sub="열 때 한 번 읽어요. 저절로 새로 고치지 않아요." action={<Refresh get={get} />} />
+      <Title h1="대시보드" sub="저절로 새로 고치지 않아요." action={<Refresh get={get} />} />
       <Load get={get}>{(data) => (
         <>
           <Alerts alerts={data.alerts} at={data.status.at} />
-          <ul className="grid grid-cols-3 gap-2 md:gap-3 lg:grid-cols-6">
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             {tiles(data).map(([label, v, to, bad]) => (
-              <li key={label} className="flex flex-col justify-between gap-1 rounded-[var(--radius-card)] border border-grey-200 bg-white p-3 md:p-4">
-                <p className="text-[12px] font-semibold text-sub md:text-[13px]">{to ? <A to={to} className="underline decoration-grey-300 underline-offset-4 hover:text-ink">{label}</A> : label}</p>
-                <p className={`font-bold tabular-nums ${v === '알 수 없음' ? 'text-[14px] text-sub' : 'text-[20px] md:text-[26px]'} ${bad ? 'text-err' : ''}`}>{v}</p>
+              <li key={label} className="relative flex flex-col justify-between gap-1 rounded-[var(--radius-card)] border border-grey-200 bg-white p-3 md:p-4">
+                {/* the link covers the tile: a full-size target for a thumb */}
+                <p className="text-[12px] font-semibold text-sub md:text-[13px]">{to ? <A to={to} className="underline decoration-grey-300 underline-offset-4 after:absolute after:inset-0 after:rounded-[inherit] hover:text-ink">{label}</A> : label}</p>
+                <p className={`break-all font-bold tabular-nums ${v === '알 수 없음' ? 'text-[14px] text-sub' : 'text-[20px] md:text-[24px]'} ${bad ? 'text-err' : ''}`}>{v}</p>
               </li>
             ))}
           </ul>

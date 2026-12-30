@@ -472,3 +472,36 @@ def test_each_read_uses_one_connection(people):
             assert len(opened) == 1, path
     finally:
         event.remove(engine, "checkout", checkout)
+
+
+def test_odd_input_is_refused_and_a_missing_job_leaves_no_trail(people):
+    op, make = people
+    tid = workspace(make())
+    for bad in ["members?until=9999-12-31", "members?since=0002-12-01", "audit?until=9999-12-31", "usage?month=0000-01"]:
+        r = client.get(f"/api/v1/admin/{bad}", headers=h(op))
+        assert r.status_code == 422 and r.json()["error_code"] == "VAL.INVALID_INPUT", bad
+    for odd in ["members?q=%00", "workspaces?q=a%00b", "audit?actor=x%00y"]:
+        assert client.get(f"/api/v1/admin/{odd}", headers=h(op)).status_code == 200, odd
+    assert client.post(f"/api/v1/admin/workspaces/{tid}/state", headers=h(op), json={"state": "SUSPENDED", "reason": "  "}).status_code == 422
+    gone = "00000000-0000-0000-0000-000000000000"
+    assert client.get(f"/api/v1/admin/jobs/{gone}", headers=h(op)).status_code == 404
+    assert ("job.viewed", gone) not in _ops(op)
+
+
+def test_the_console_marks_the_operator_and_hides_what_members_typed(people):
+    from udcp.audit import record
+    op, make = people
+    owner = make()
+    tid = workspace(owner)
+    with tenant_session(tid) as s:
+        record(s, tid, owner.id, "connection.sql_executed", "connection", "c1", {"sql": "select secret_col from t", "verb": "select"})
+        record(s, tid, owner.id, "dataset.created", "dataset", "d1", {"name": "급여표", "upload": "pay.xlsx"})
+    r = client.get(f"/api/v1/admin/audit?tenant={tid}", headers=h(op))
+    details = {e["action"]: e["detail"] for e in r.json()["items"]}
+    assert details["connection.sql_executed"] == {"sql": "(가림)", "verb": "select"}
+    assert details["dataset.created"] == {"name": "(가림)", "upload": "(가림)"}
+    assert "secret_col" not in r.text and "급여표" not in r.text
+    mine = client.get("/api/v1/audit-events", headers=h(owner, tid)).json()["events"]
+    assert any(e["detail"].get("name") == "급여표" for e in mine)  # the workspace's own log is untouched
+    assert client.get(f"/api/v1/admin/members/{op.id}", headers=h(op)).json()["self"] is True
+    assert client.get(f"/api/v1/admin/members/{owner.id}", headers=h(op)).json()["self"] is False

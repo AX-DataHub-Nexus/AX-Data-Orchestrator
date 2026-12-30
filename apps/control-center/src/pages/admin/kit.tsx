@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { api } from '../../lib/api'
+import { Component, useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { api, ApiError, errorCode } from '../../lib/api'
 import { Dialog, dialogFooter } from '../../lib/dialog'
 import { navigate } from '../../lib/nav'
 import { toast } from '../../lib/toast'
@@ -10,8 +10,9 @@ import { btn, Card as BaseCard, Chip, CopyButton, Empty, ErrorBox, Field, inputM
 // capped: counting stopped at 10,000, the real total is higher
 export type Paged<T> = { items: T[]; total: number; page: number; size: number; capped?: boolean }
 
-export const bytes = (n: number) => n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`
-export const when = (iso: string | number | null | undefined) => iso == null ? '—' : new Date(typeof iso === 'number' ? iso * 1000 : iso).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Seoul' })
+export const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n < 1024 ** 4 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${num(Math.round(n / 1024 ** 3) / 1024)} TB`
+/** 2026-12-30 21:27, always KST: one width, so columns line up. A number is Unix seconds. */
+export const when = (iso: string | number | null | undefined) => iso == null ? '—' : new Date(typeof iso === 'number' ? iso * 1000 : iso).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Seoul' })
 /** The KST calendar day n days ago, as the date filters take it (the API reads them in KST too). */
 export const kstDay = (ago = 0) => new Date(Date.now() - ago * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
 export const num = (n: number) => n.toLocaleString('ko-KR')
@@ -43,36 +44,82 @@ export function useSearch(): [URLSearchParams, (patch: Record<string, string | n
 
 /** GET path once per change of path. reload() keeps what is shown until the answer arrives; another path never shows
  * the last one's data (a member's facts under someone else's name, rows under a filter they do not match). */
-export type Got<T> = { data: T | null; error: unknown; busy: boolean; reload: () => void }
+export type Got<T> = { data: T | null; error: unknown; busy: boolean; at: number | null; reload: () => void }  // at: when data was read (Unix s)
 export function useGet<T>(path: string): Got<T> {
-  const [got, setGot] = useState<{ path: string; data: T | null; error: unknown } | null>(null)
+  const [got, setGot] = useState<{ path: string; data: T | null; error: unknown; at: number | null } | null>(null)
   const [busy, setBusy] = useState(true)
   const [n, setN] = useState(0)
   useEffect(() => {
     let live = true
     setBusy(true)
-    api<T>(path).then((data) => { if (live) setGot({ path, data, error: null }) },
-      (error) => { if (live) setGot((g) => ({ path, data: g?.path === path ? g.data : null, error })) })
+    api<T>(path).then((data) => { if (live) setGot({ path, data, error: null, at: Date.now() / 1000 }) },
+      (error) => { if (live) setGot((g) => ({ path, data: g?.path === path ? g.data : null, error, at: g?.path === path ? g.at : null })) })
       .finally(() => { if (live) setBusy(false) })
     return () => { live = false }
   }, [path, n])
   const mine = got?.path === path ? got : null
-  return { data: mine?.data ?? null, error: mine?.error ?? null, busy, reload: () => setN((x) => x + 1) }
+  return { data: mine?.data ?? null, error: mine?.error ?? null, busy, at: mine?.at ?? null, reload: () => setN((x) => x + 1) }
+}
+
+/** Placeholder while a GET runs. Says so when it takes long: the free host sleeps, and waking it takes up to a minute. */
+export function Loading({ className = 'h-28', count = 3 }: { className?: string; count?: number }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 6000); return () => clearTimeout(t) }, [])
+  return (
+    <div role="status" aria-label="불러오는 중이에요">
+      <Skeleton className={className} count={count} />
+      {slow && <p className="mt-3 text-[14px] text-sub">응답이 늦어지고 있어요. 서버가 막 깨어나는 중이면 1분쯤 걸릴 수 있어요.</p>}
+    </div>
+  )
+}
+
+/** A GET's failure. Refused address: 다시 시도 cannot help, so offer the page without its filters. missing: a detail
+ * page's list, for a target that is gone. With older data still on the page, says when that was read. */
+function Failed({ get, missing }: { get: Got<unknown>; missing?: string }) {
+  if (!get.error) return null
+  const code = errorCode(get.error), refused = code === 'VAL.INVALID_INPUT'
+  if (missing && !get.data && (refused || code === 'VAL.NOT_FOUND')) {
+    return <Empty icon="search" title="찾을 수 없어요" body="지워졌거나 주소가 잘못됐어요." action={<button className={btn('grey')} onClick={() => navigate(missing)}>목록으로</button>} />
+  }
+  return (
+    <div className="grid gap-2">
+      <ErrorBox error={get.error} onRetry={refused ? undefined : get.reload}
+        action={refused && <button className={btn('grey', 'sm')} onClick={() => navigate(window.location.pathname, true)}>필터 지우기</button>} />
+      {!!get.data && <p className="text-[13px] text-sub">새로 읽지 못해서 {when(get.at)}에 읽은 내용을 보여 주고 있어요.</p>}
+    </div>
+  )
 }
 
 /** The page body of one GET: placeholder, error with retry, then the content (still shown while it reloads). */
-export function Load<T>({ get, children }: { get: Got<T>; children: (data: T) => ReactNode }) {
+export function Load<T>({ get, missing, children }: { get: Got<T>; missing?: string; children: (data: T) => ReactNode }) {
   return (
     <>
-      <ErrorBox error={get.error} onRetry={get.reload} />
-      {get.data ? <div aria-busy={get.busy} className="grid grid-cols-[minmax(0,1fr)] gap-4 md:gap-5">{children(get.data)}</div>
-        : !get.error && <div role="status" aria-label="불러오는 중이에요"><Skeleton className="h-28" count={3} /></div>}
+      <Failed get={get} missing={missing} />
+      {get.data ? <div aria-busy={get.busy} className="grid grid-cols-[minmax(0,1fr)] gap-4">{children(get.data)}</div> : !get.error && <Loading />}
     </>
   )
 }
 
+/** Read again, and when the page was read: nothing here refreshes by itself. */
 export function Refresh({ get }: { get: Got<unknown> }) {
-  return <button type="button" className={btn('grey', 'sm')} aria-disabled={get.busy} onClick={() => { if (!get.busy) get.reload() }}>{get.busy ? '읽는 중…' : '새로 고침'}</button>
+  return (
+    <span className="flex items-center gap-2.5 max-md:flex-col-reverse max-md:items-end max-md:gap-1">
+      {get.at && <span className="whitespace-nowrap text-[12px] tabular-nums text-sub"><span className="max-md:hidden">{when(get.at).slice(0, 10)} </span>{when(get.at).slice(11)} KST</span>}
+      <button type="button" className={btn('grey', 'sm')} aria-disabled={get.busy} onClick={() => { if (!get.busy) get.reload() }}>{get.busy ? '읽는 중…' : '새로 고침'}</button>
+    </span>
+  )
+}
+
+/** A page that crashes while drawing (an answer of another API version during a release) must not blank the console. */
+export class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: unknown) { console.error('admin page crashed', error) }
+  render() {
+    return this.state.failed
+      ? <Empty icon="x" title="화면을 그리지 못했어요" body="배포 직후라면 화면과 서버의 버전이 잠시 다를 수 있어요. 페이지를 새로 열어 주세요." action={<button className={btn()} onClick={() => window.location.reload()}>새로 열기</button>} />
+      : this.props.children
+  }
 }
 
 /** Page heading. title: a detail page's own name. h1: a list page's, which the phone's top bar already shows.
@@ -82,9 +129,9 @@ export function Title({ title, h1, sub, action }: { title?: string; h1?: string;
     <div className={`flex items-start justify-between gap-x-4 gap-y-3 md:items-end ${title ? 'flex-wrap' : ''}`}>
       <div className="min-w-0">
         {(title || h1) && <h1 className={`text-[20px] font-bold leading-tight tracking-tight text-ink md:text-[26px] ${title ? 'break-all' : 'max-md:sr-only'}`}>{title ?? h1}</h1>}
-        {sub && <div className="max-w-[64ch] text-[13px] leading-relaxed text-sub md:mt-1.5 md:text-[15px]">{sub}</div>}
+        {sub && <div className="max-w-[64ch] text-[13px] leading-relaxed text-sub md:mt-1.5 md:text-[14px]">{sub}</div>}
       </div>
-      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+      {action && <div className="flex shrink-0 flex-wrap items-start gap-2 md:items-center">{action}</div>}
     </div>
   )
 }
@@ -94,62 +141,87 @@ export function qs(p: Record<string, string | number | boolean | null | undefine
   return s ? `?${s}` : ''
 }
 
-export const th = 'px-3 md:px-4 py-2.5 text-left text-[13px] font-semibold text-sub whitespace-nowrap'
-export const td = 'px-3 py-2.5 md:px-4 md:py-3 text-[14px] tabular-nums align-top'
+// right: numbers, lined up on a desktop. wide: takes the full width of a phone's row.
+export type Col<T> = { label: string; sort?: string; render: (r: T) => ReactNode; className?: string; right?: boolean; wide?: boolean }
 
-export type Col<T> = { label: string; sort?: string; render: (r: T) => ReactNode; className?: string }
+/** The house card with less air on a phone; unbroken long values wrap. */
+export const Card = ({ className = '', ...p }: ComponentProps<typeof BaseCard>) => <BaseCard className={`[overflow-wrap:anywhere] max-md:p-4 max-md:[&>header]:mb-2 ${className}`} {...p} />
 
-/** The house card with less air on a phone. */
-export const Card = ({ className = '', ...p }: ComponentProps<typeof BaseCard>) => <BaseCard className={`max-md:p-4 max-md:[&>header]:mb-2 ${className}`} {...p} />
+export const nowrap = 'md:whitespace-nowrap max-md:break-all'
+/** A column of free text or ids: wraps anywhere, but never down to one letter a line. */
+export const long = '[overflow-wrap:anywhere] md:min-w-[200px]'
+const cell = 'max-md:min-w-0 max-md:text-[13px] max-md:before:mr-1.5 max-md:before:text-[12px] max-md:before:text-sub max-md:before:content-[attr(data-label)] max-md:empty:hidden md:px-4 md:py-2 text-[14px] tabular-nums'
 
-export const nowrap = 'whitespace-nowrap'
-
-/** A paged, sortable table. Sorting and paging live in the address (sort, desc, page); sort is the API's default column. */
+/** A paged, sortable table. Sorting and paging live in the address (sort, desc, page); sort is the API's default column.
+ * On a phone each row is a small block with labelled values, so nothing hides off to the side; roles are spelled out
+ * because display:flex would drop the table's own. */
 export function Table<T>({ cols, get, rowKey, empty, search, set, sort: byDefault, minWidth = 720 }: {
   cols: Col<T>[]; get: Got<Paged<T>>; rowKey: (r: T) => string; empty: ReactNode; sort?: string
   search: URLSearchParams; set: (p: Record<string, string | null>) => void; minWidth?: number
 }) {
-  const { data, error, busy, reload } = get
+  const { data, error, busy } = get
+  // While another page or order loads, the last answer's head and foot stay (focus stays on the pressed button), never its rows.
+  const [last, setLast] = useState(data)
+  if (data && data !== last) setLast(data)
   const sort = search.get('sort') ?? byDefault, desc = search.get('desc') !== 'false'
-  if (error) return <ErrorBox error={error} onRetry={reload} />
-  if (!data) return <Card><div role="status" aria-label="불러오는 중이에요"><Skeleton className="h-11" count={6} /></div></Card>
-  if (data.items.length === 0) {
-    return data.page > 1
+  if (error && !data) return <Failed get={get} />
+  if (data?.items.length === 0) {
+    return <><Failed get={get} />{data.page > 1
       ? <Empty title="이 페이지에는 항목이 없어요" action={<button className={btn('grey')} onClick={() => set({ page: null })}>첫 페이지로</button>} />
-      : <>{empty}</>
+      : empty}</>
   }
-  const pages = Math.max(data.page, Math.ceil(data.total / data.size)), more = data.capped ? '+' : ''
-  const first = (data.page - 1) * data.size + 1
-  const last = data.capped ? data.items.length < data.size : data.page >= pages
+  const foot = data ?? last
   return (
-    <Card className="p-0! md:p-0!">
-      <div className="relative overflow-x-auto" aria-busy={busy}>
-        <table className="w-full" style={{ minWidth }}>
-          <thead><tr className="border-b border-grey-100">
-            {cols.map((c) => (
-              <th key={c.label} scope="col" className={th} aria-sort={c.sort && sort === c.sort ? (desc ? 'descending' : 'ascending') : undefined}>
-                {c.sort ? (
-                  <button type="button" className="inline-flex items-center gap-1 rounded hover:text-ink" onClick={() => set({ sort: c.sort!, desc: sort === c.sort && desc ? 'false' : 'true' })}>
-                    {c.label}<span aria-hidden="true">{sort === c.sort ? (desc ? '↓' : '↑') : '↕'}</span>
-                  </button>
-                ) : c.label}
-              </th>
-            ))}
-          </tr></thead>
-          <tbody className="divide-y divide-grey-100">
-            {data.items.map((r) => <tr key={rowKey(r)} className="hover:bg-grey-50">{cols.map((c) => <td key={c.label} className={`${td} ${c.className ?? ''}`}>{c.render(r)}</td>)}</tr>)}
-          </tbody>
-        </table>
-      </div>
-      <nav aria-label="페이지" className="flex flex-wrap items-center justify-between gap-2 border-t border-grey-100 px-3 py-2.5 md:px-4 text-[13px] text-sub">
-        <span>총 {num(data.total)}{more}개 · {num(first)}–{num(first + data.items.length - 1)}</span>
-        {(data.page > 1 || !last) && <span className="flex items-center gap-2">
-          <button type="button" className={btn('grey', 'sm')} disabled={data.page <= 1} onClick={() => set({ page: String(data.page - 1) })}>이전</button>
-          <span aria-current="page" className="tabular-nums">{num(data.page)} / {num(pages)}{more}</span>
-          <button type="button" className={btn('grey', 'sm')} disabled={last} onClick={() => set({ page: String(data.page + 1) })}>다음</button>
-        </span>}
-      </nav>
-    </Card>
+    <>
+      <Failed get={get} />
+      <Card className="p-0! md:p-0!">
+        <div className="relative md:overflow-x-auto" aria-busy={busy}>
+          <table role="table" className="w-full [overflow-wrap:normal] max-md:block md:min-w-(--w)" style={{ '--w': `${minWidth}px` } as object}>
+            <thead role="rowgroup" className={cols.some((c) => c.sort) ? 'max-md:block' : 'max-md:hidden'}>
+              <tr role="row" className="border-b border-grey-200 max-md:flex max-md:flex-wrap max-md:gap-x-4 max-md:px-3">
+                {cols.map((c) => (
+                  <th key={c.label} role="columnheader" scope="col" aria-sort={c.sort && sort === c.sort ? (desc ? 'descending' : 'ascending') : undefined}
+                    className={`whitespace-nowrap text-left text-[13px] font-semibold text-sub md:px-4 md:py-2.5 ${c.right ? 'md:text-right' : ''} ${c.sort ? '' : 'max-md:hidden'}`}>
+                    {c.sort ? (
+                      <button type="button" className="inline-flex items-center gap-1 rounded hover:text-ink max-md:h-11" onClick={() => set({ sort: c.sort!, desc: sort === c.sort && desc ? 'false' : 'true' })}>
+                        {c.label}<span aria-hidden="true">{sort === c.sort ? (desc ? '↓' : '↑') : '↕'}</span>
+                      </button>
+                    ) : c.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody role="rowgroup" className="divide-y divide-grey-100 max-md:block">
+              {data ? data.items.map((r) => (
+                <tr key={rowKey(r)} role="row" className="hover:bg-grey-50 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:px-3 max-md:py-2.5">
+                  {cols.map((c, i) => <td key={c.label} role="cell" data-label={c.label} className={`${cell} ${i === 0 ? 'max-md:w-full max-md:text-[14px]! max-md:before:hidden' : c.wide ? 'max-md:w-full' : 'max-md:max-w-full'} ${c.right ? 'md:text-right' : ''} ${c.className ?? ''}`}>{c.render(r)}</td>)}
+                </tr>
+              )) : <tr role="row" className="max-md:block"><td role="cell" colSpan={cols.length} className="p-3 max-md:block"><Loading className="h-9" count={6} /></td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {foot && foot.items.length > 0 && <Pages of={foot} busy={!data} go={(page) => set({ page: String(page) })} />}
+      </Card>
+    </>
+  )
+}
+
+function Pages({ of: d, busy, go }: { of: Paged<unknown>; busy: boolean; go: (page: number) => void }) {
+  const pages = Math.max(d.page, Math.ceil(d.total / d.size)), more = d.capped ? '+' : ''
+  const first = (d.page - 1) * d.size + 1
+  const last = d.capped ? d.items.length < d.size : d.page >= pages
+  const step = (text: string, page: number, end: boolean) => (
+    <button type="button" aria-disabled={end || busy} className={`${btn('grey', 'sm')} aria-disabled:opacity-40`} onClick={() => { if (!end && !busy) go(page) }}>{text}</button>
+  )
+  return (
+    <nav aria-label="페이지" className="flex flex-wrap items-center justify-between gap-2 border-t border-grey-200 px-3 py-2.5 text-[13px] tabular-nums text-sub md:px-4">
+      <span>총 {num(d.total)}{more}개{busy ? '' : ` · ${num(first)}–${num(first + d.items.length - 1)}`}</span>
+      {(d.page > 1 || !last) && <span className="flex items-center gap-2">
+        {step('이전', d.page - 1, d.page <= 1)}
+        <span aria-current="page">{num(d.page)} / {num(pages)}{more}</span>
+        {step('다음', d.page + 1, last)}
+      </span>}
+    </nav>
   )
 }
 
@@ -176,10 +248,27 @@ export const filters = 'grid grid-cols-2 items-end gap-x-2 gap-y-3 md:flex md:fl
 export const filterLabel = 'grid min-w-0 gap-1 text-[13px] font-semibold text-sub'
 export const filterInput = 'h-12 w-full min-w-0 rounded-[14px] border border-field bg-white px-3 text-[15px] md:w-auto'
 
+/** A date or month reaches the address (one DB read each) only when it is whole: browsers report a half-typed year as
+ * 0002-12-01, and a browser without a month picker reports every key. */
+export function DateInput({ value, onDate, ...p }: { value: string; onDate: (v: string) => void } & Omit<ComponentProps<'input'>, 'value' | 'onChange'>) {
+  const [v, setV] = useSynced(value)
+  return <input {...p} value={v} onBlur={() => setV(value)} onChange={(e) => {
+    const x = e.target.value
+    setV(x)
+    if (x ? /^20\d\d-(0[1-9]|1[0-2])(-\d\d)?$/.test(x) : !e.target.validity.badInput) onDate(x)
+  }} />
+}
+
 export function DateRange({ search, set, label = '' }: { search: URLSearchParams; set: (p: Record<string, string | null>) => void; label?: string }) {
-  return <>{([['since', '부터'], ['until', '까지']] as const).map(([k, text]) => (
-    <label key={k} className={filterLabel}>{label}{text}<input type="date" className={filterInput} value={search.get(k) ?? ''} onChange={(e) => set({ [k]: e.target.value })} /></label>
-  ))}</>
+  const since = search.get('since') ?? '', until = search.get('until') ?? ''
+  return (
+    <>
+      {([['since', '부터', since], ['until', '까지', until]] as const).map(([k, text, v]) => (
+        <label key={k} className={filterLabel}>{label}{text}<DateInput type="date" className={filterInput} value={v} onDate={(d) => set({ [k]: d })} /></label>
+      ))}
+      {since && until && since > until && <p role="status" className="col-span-2 self-center text-[13px] text-err">시작일이 종료일보다 늦어요.</p>}
+    </>
+  )
 }
 
 /** Search box that applies on Enter or 검색 (not on every key: each search is one DB read). */
@@ -230,12 +319,16 @@ export const JobChip = ({ state }: { state: string }) => <Chip tone={jobTone(sta
 
 export type Action = { title: string; body: ReactNode; ok: string; tone: 'danger' | 'primary'; run: (reason: string) => Promise<unknown>; done: string | ((result: unknown) => string) }
 
-/** Confirm with a required reason (kept in the audit trail). Native dialog: focus trap and Esc. Success is a toast, a failure stays in the dialog. */
-export function ReasonDialog({ action, onClose }: { action: Action | null; onClose: (changed: boolean) => void }) {
+/** What went wrong, for a toast. */
+export const why = (e: unknown) => e instanceof ApiError ? e.problem.error_message : '연결을 확인해 주세요.'
+
+/** Confirm with a required reason (kept in the audit trail). Native dialog: focus trap and Esc. Success is a toast, a
+ * failure stays in the dialog. The page is read again either way: a refusal often means another tab changed it first. */
+export function ReasonDialog({ action, onClose, onChanged }: { action: Action | null; onClose: () => void; onChanged: () => void }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const changed = useRef(false), shown = useRef(action)
+  const changed = useRef(false), shown = useRef(action), running = useRef(false)
   useEffect(() => {
     setReason(''); setError(null); shown.current = action
     if (action) changed.current = false
@@ -243,21 +336,25 @@ export function ReasonDialog({ action, onClose }: { action: Action | null; onClo
     else if (changed.current) document.getElementById('main')?.focus({ preventScroll: true })
   }, [action])
   const go = async () => {
-    if (!action) return
-    setBusy(true); setError(null)
-    try { const r = await action.run(reason.trim()); toast(typeof action.done === 'string' ? action.done : action.done(r)); changed.current = true; onClose(true) }
-    catch (e) { if (shown.current === action) setError(e); else toast(`${action.title}: 하지 못했어요`, 'err') }
-    finally { setBusy(false) }
+    if (!action || running.current) return
+    running.current = true; setBusy(true); setError(null)
+    try {
+      const r = await action.run(reason.trim())
+      toast(typeof action.done === 'string' ? action.done : action.done(r))
+      if (shown.current === action) { changed.current = true; onClose() }  // else: closed meanwhile, maybe for another one
+    } catch (e) { if (shown.current === action) setError(e); else toast(`${action.title}: 하지 못했어요. ${why(e)}`, 'err') }
+    finally { running.current = false; setBusy(false); onChanged() }
   }
+  const lost = !!error && [null, 'NET.UNREACHABLE'].includes(errorCode(error))  // no answer: it may have been done
   return (
-    <Dialog open={!!action} onClose={() => onClose(false)} title={action?.title ?? ''}>
+    <Dialog open={!!action} onClose={onClose} title={action?.title ?? ''}>
       <div className="text-[15px] leading-relaxed text-body">{action?.body}<p className="mt-2 text-[14px] text-sub">사유는 내 조치 기록에 남아요.</p></div>
-      {error ? <div className="mt-4"><ErrorBox error={error} /></div> : null}
+      {error ? <div className="mt-4 grid gap-2"><ErrorBox error={error} />{lost && <p className="text-[14px] text-body">서버가 처리했는지 알 수 없어요. 창을 닫고 지금 상태를 확인한 뒤 다시 해 주세요.</p>}</div> : null}
       <form id="reason-form" className="mt-4" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) void go() }}>
         <Field label="사유"><input className={inputMd} value={reason} maxLength={500} required onChange={(e) => setReason(e.target.value)} autoFocus /></Field>
       </form>
       <div className={dialogFooter}>
-        <button type="button" className={btn('grey', 'lg')} onClick={() => onClose(false)}>닫기</button>
+        <button type="button" className={btn('grey', 'lg')} onClick={onClose}>닫기</button>
         <button type="submit" form="reason-form" className={btn(action?.tone ?? 'danger', 'lg')} disabled={busy || !reason.trim()}>{busy ? '처리 중…' : action?.ok}</button>
       </div>
     </Dialog>
