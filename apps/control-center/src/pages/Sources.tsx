@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type Connection, type Preset, type Role, type TestResult } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Icon } from '../lib/icons'
-import { ago, RESULT_TEXT, STATE } from '../lib/labels'
-import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { ago, RESULT_TEXT, STATE, usage } from '../lib/labels'
+import { navigate } from '../lib/nav'
+import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton } from '../lib/ui'
 import { type Secret, wire } from '../lib/secret'
 import { SecretFields } from '../components/sources/SecretFields'
 import { Mark } from '../components/sources/Mark'
@@ -17,6 +18,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [rotating, setRotating] = useState<Connection | null>(null)
+  const [editing, setEditing] = useState<Connection | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
   const [delBusy, setDelBusy] = useState(false)
   const [delErr, setDelErr] = useState<unknown>(null)
@@ -31,7 +33,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
     api<Preset[]>('/connection-presets').then(setPresets, setError)
   }, [load])
 
-  const presetName = (k: string) => presets.find((p) => p.key === k)?.name ?? k
+  const preset = (k: string) => presets.find((p) => p.key === k)
+  const presetName = (k: string) => preset(k)?.name ?? k
 
   async function check(c: Connection) {
     setTesting(c.id)
@@ -74,7 +77,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-semibold">{c.name}</span>
                       <span className="block truncate text-[13px] tabular-nums text-sub">
-                        {presetName(c.preset)}{c.secret_hint && ` · ${c.secret_hint}`}
+                        {[presetName(c.preset), usage(preset(c.preset))].filter(Boolean).join(' · ')}{c.secret_hint && ` · ${c.secret_hint}`}
                         {c.secret_expires_at && ` · ${expiryText(c.secret_expires_at, now)}`}
                         {c.last_test && ` · ${ago(c.last_test.at)} 확인`}
                       </span>
@@ -97,15 +100,21 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                       </p>
                       <SshPanel c={c} r={r ?? c.last_test} canEdit={canEdit} tenant={tenant} onPinned={() => void check(c)} onError={setError} />
                       {c.preset === 'webhook' && <HookPanel id={c.id} waiting={(r ?? c.last_test)?.error_code === 'NET.NO_EVENTS'} />}
-                      {canEdit ? (
-                        <div className="flex flex-wrap gap-2">
-                          <button className={btn('weak', 'sm')} disabled={testing === c.id || c.state === 'NOT_CONFIGURED'} onClick={() => void check(c)}>
-                            {testing === c.id ? '확인하는 중…' : '연결 확인'}
-                          </button>
-                          {c.auth_type !== 'none' && <button className={btn('grey', 'sm')} onClick={() => setRotating(c)}>키 바꾸기</button>}
-                          <button className={btn('danger', 'sm')} onClick={() => setDeleting(c)}>삭제</button>
-                        </div>
-                      ) : <p className="text-[14px] text-sub">뷰어는 연결을 볼 수만 있어요.</p>}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {c.state === 'CONNECTED' && preset(c.preset)?.kind !== 'webhook_out' && (
+                          <button className={btn('primary', 'sm')} onClick={() => navigate(`/app/data?connection=${c.id}`)}>데이터 보기</button>
+                        )}
+                        {canEdit ? (
+                          <>
+                            <button className={btn('weak', 'sm')} disabled={testing === c.id || c.state === 'NOT_CONFIGURED'} onClick={() => void check(c)}>
+                              {testing === c.id ? '확인하는 중…' : '연결 확인'}
+                            </button>
+                            <button className={btn('grey', 'sm')} onClick={() => setEditing(c)}>정보 고치기</button>
+                            {c.auth_type !== 'none' && <button className={btn('grey', 'sm')} onClick={() => setRotating(c)}>키 바꾸기</button>}
+                            <button className={btn('danger', 'sm')} onClick={() => setDeleting(c)}>삭제</button>
+                          </>
+                        ) : <p className="text-[14px] text-sub">뷰어는 연결을 볼 수만 있어요.</p>}
+                      </div>
                     </div>
                   )}
                 </li>
@@ -115,9 +124,18 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
         </Card>
       )}
 
-      <AddDialog open={adding} presets={presets} tenant={tenant} conns={list ?? []} onClose={() => setAdding(false)}
+      <AddDialog open={adding} presets={presets} tenant={tenant} conns={list ?? []} onClose={() => { setAdding(false); void load() }}
         onDone={(id, r) => { setAdding(false); setOpen(id); setResults((m) => ({ ...m, [id]: r })); void load() }}
         />
+      <EditDialog key={editing?.id} conn={editing} tenant={tenant} onClose={() => setEditing(null)}
+        onDone={(c, moved) => {
+          setEditing(null)
+          if (!moved) { void load(); return }
+          setResults((m) => { const { [c.id]: _, ...rest } = m; return rest })
+          void load()
+          if (c.state === 'NOT_CONFIGURED') setRotating(c)
+          else void check(c)
+        }} />
       <RotateDialog conn={rotating} tenant={tenant} onClose={() => setRotating(null)}
         onDone={() => { const id = rotating?.id; setRotating(null); setResults((m) => { const { [id ?? '']: _, ...rest } = m; return rest }); void load() }} />
       <Dialog open={!!deleting} onClose={() => { if (!delBusy) { setDeleting(null); setDelErr(null) } }} title={`${deleting?.name ?? ''} 연결을 삭제할까요?`}>
@@ -143,6 +161,62 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
 function expiryText(iso: string, now: number) {
   const days = Math.ceil((new Date(iso).getTime() - now) / 86_400_000)
   return days <= 0 ? '키 만료됨' : `키 만료 D-${days}`
+}
+
+// The address part of a connection's config. Everything else (login, database, TLS) is set when the connection is made.
+const ADDRESS: { key: string; label: string; pattern?: string }[] = [
+  { key: 'endpoint', label: '주소' },
+  { key: 'host', label: '호스트', pattern: '^[A-Za-z0-9](?:[A-Za-z0-9.\\-]*[A-Za-z0-9])?$' },
+  { key: 'port', label: '포트', pattern: '^[0-9]{1,5}$' },
+  { key: 'bucket', label: '버킷 이름', pattern: '^[a-z0-9][a-z0-9.\\-]{1,61}[a-z0-9]$' },
+  { key: 'region', label: '리전', pattern: '^[a-z0-9\\-]{2,30}$' },
+]
+
+function EditDialog({ conn, tenant, onClose, onDone }: { conn: Connection | null; tenant: string; onClose: () => void; onDone: (c: Connection, moved: boolean) => void }) {
+  const config = conn?.config ?? {}
+  const fields = ADDRESS.filter((f) => config[f.key] != null && !(f.key === 'port' && config.srv))
+  const [name, setName] = useState(conn?.name ?? '')
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, String(config[f.key])])))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const changed = fields.filter((f) => values[f.key].trim() !== String(config[f.key]))
+  // same rule as the server's: the key goes when it would be sent somewhere else. With its own endpoint, a bucket is not an address.
+  const needsKey = conn?.auth_type !== 'none' && changed.some((f) => !(['bucket', 'region'].includes(f.key) && config.endpoint))
+  return (
+    <Dialog open={!!conn} onClose={onClose} title="연결 정보 고치기">
+      {conn && (
+        <form className="grid gap-5" onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true); setError(null)
+          try {
+            const { port, ...rest } = config
+            const next = { ...rest, ...(port != null && !config.srv ? { port } : {}), ...Object.fromEntries(changed.map((f) => [f.key, f.key === 'port' ? Number(values.port) : values[f.key].trim()])) }
+            const c = await api<Connection>(`/connections/${conn.id}`, { tenant, method: 'PATCH', body: JSON.stringify({ name: name.trim(), ...(changed.length ? { config: next } : {}) }) })
+            onDone(c, changed.length > 0)
+          } catch (err) { setError(err); setBusy(false) }
+        }}>
+          <Field label="이름"><input className={input} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></Field>
+          {fields.map((f) => (
+            <Field key={f.key} label={f.label}>
+              <input className={input} type={f.key === 'endpoint' ? 'url' : 'text'} inputMode={f.key === 'port' ? 'numeric' : undefined} spellCheck={false} required pattern={f.pattern}
+                value={values[f.key]} onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))} />
+            </Field>
+          ))}
+          {fields.length > 0 && conn.auth_type !== 'none' && (
+            <p role="status" className={`rounded-2xl px-4 py-3 text-[14px] leading-relaxed ${needsKey ? 'bg-warn-weak font-medium text-warn' : 'bg-grey-50 text-body'}`}>
+              {needsKey ? '저장하면 지금 키를 바로 파기해요. 키가 새 주소로 새어 나가지 않게 하려는 거예요. 저장한 다음 키를 다시 넣어 주세요.'
+                : '주소를 바꾸면 키를 다시 넣어야 해요. 이름만 바꾸면 키는 그대로예요.'}
+            </p>
+          )}
+          <ErrorBox error={error} />
+          <div className={dialogFooter}>
+            <button type="button" className={btn('grey', 'lg')} disabled={busy} onClick={onClose}>취소</button>
+            <button className={btn('primary', 'lg')} disabled={busy || !name.trim() || (name.trim() === conn.name && !changed.length)}>{busy ? '저장하는 중…' : '저장하기'}</button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  )
 }
 
 function RotateDialog({ conn, tenant, onClose, onDone }: { conn: Connection | null; tenant: string; onClose: () => void; onDone: () => void }) {
