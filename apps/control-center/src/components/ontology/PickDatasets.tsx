@@ -9,7 +9,7 @@ const MAX_ROWS = 50_000  // objindex.MAX_ROWS on the server, which still decides
 
 /** Which datasets to build a draft from. Nothing is ticked beforehand. */
 export function PickDatasets({ tenant, open, sets, known, onClose, onStarted }: {
-  tenant: string; open: boolean; sets: DatasetSummary[]; known: Set<string>; onClose: () => void; onStarted: () => void
+  tenant: string; open: boolean; sets: DatasetSummary[]; known: Set<string>; onClose: () => void; onStarted: () => Promise<void>
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [ai, setAi] = useState(true)
@@ -21,7 +21,8 @@ export function PickDatasets({ tenant, open, sets, known, onClose, onStarted }: 
     setBusy(true); setError(null)
     try {
       await api('/ontology/extract', { tenant, method: 'POST', body: JSON.stringify({ dataset_ids: picked, ai }) })
-      setPicked([]); onStarted()
+      await onStarted()  // closes once the progress is on screen
+      setPicked([])
     } catch (e) { setError(e) } finally { setBusy(false) }
   }
   return (

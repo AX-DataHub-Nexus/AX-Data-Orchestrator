@@ -130,7 +130,10 @@ test('no key: the person picks the column first; the server\'s refusal stays in 
   await page.getByRole('button', { name: '구분하는 열 고르기' }).click()
   const d = page.getByRole('dialog')
   await expect(d.getByRole('button', { name: '고쳐서 승인' })).toBeDisabled()
-  await d.getByRole('combobox', { name: '구분하는 열' }).click()
+  const column = d.getByRole('combobox', { name: '구분하는 열' })
+  await column.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(300)  // the list closes on scroll, and that includes Playwright's own scroll before a click
+  await column.click()
   await d.getByRole('option', { name: /방문 항목 1(?!\d)/ }).first().click()
   await d.getByRole('button', { name: '고쳐서 승인' }).click()
   await expect(d.getByText('같은 영문 이름이 이미 있어요')).toBeVisible()
@@ -206,7 +209,7 @@ test('nothing to start from, a daily limit, a failed run, a page that does not l
   await expect(page).toHaveURL(/\/app\/w\/sky\/data$/)
   await page.unrouteAll()
   await mockOntology(page, { runs: [run('extract', 'FAILED', { error_code: 'TIMEOUT.JOB_DEADLINE', error_message: '작업이 제한 시간을 넘었습니다.' })] },
-    (route, c) => c.path === '/ontology/extract' ? problem(route, 429, 'RATE.QUOTA_EXCEEDED', '사용 할당량을 모두 사용했습니다.') : undefined)
+    (route, c) => c.path === '/ontology/extract' ? problem(route, 429, 'RATE.DAILY_ONTOLOGY', '사용 할당량을 모두 사용했습니다.') : undefined)
   await page.goto(HOME)
   await expect(page.getByRole('alert').filter({ hasText: '초안을 만들지 못했어요' })).toContainText('작업이 제한 시간을 넘었습니다.')
   await page.getByRole('button', { name: '다시 만들기' }).click()

@@ -51,7 +51,7 @@ export const run = (kind: string, state: string, more: Json = {}) => ({ id: id(5
 export const draft = (more: Json = {}) => structuredClone({ id: id(600), version_no: 1, state: 'DRAFT', row_version: 1, definition: { object_types: [], link_types: [] }, validation: null, items: ITEMS, ...more }) as Json
 
 const customer = (n: number) => ({ key: `C-${n}`, title: n === 1 ? '김하늘' : `고객 ${n}`, properties: { id: `C-${n}`, name: n === 1 ? '김하늘' : `고객 ${n}`, grade: n === 2 ? null : '우수' }, violations: n === 2 ? [{ rule_id: id(14), label: '등급: 비어 있지 않음', severity: 'warn' }] : [] })
-const order = (n: number) => ({ key: `A/${n}`.replace('/', '~2'), title: `A/${n}`, properties: { id: `A/${n}`, customer_id: 'C-1', amount: 1_250_000 + n, ordered_at: '2026-12-01' }, violations: [] })
+const order = (n: number) => ({ key: `A~2${n}`, title: `A~2${n}`, properties: { id: `A/${n}`, customer_id: 'C-1', amount: 1_250_000 + n, ordered_at: '2026-12-01' }, violations: [] })
 const stamp = (type: string, truncated: boolean | null) => ({ object_type: type, ontology_version: 1, dataset_version_id: id(300), truncated })
 
 export type World = { role: string; onto: Json; draft: Json | null; runs: Json[]; sets: Json[] }

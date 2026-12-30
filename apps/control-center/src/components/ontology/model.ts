@@ -29,6 +29,9 @@ export type LinkRef = S['LinkRef']
 export type LinkedPage = S['LinkedPage']
 export type Kind = Item['kind']
 
+/** Without a name property the API's title is the key as it goes in a URL (A~21 for A/1): shown as people wrote it. */
+export const titleOf = (x: Obj) => x.title !== x.key ? x.title : x.key.split('|').map((k) => k.replaceAll('~2', '/').replaceAll('~1', '|').replaceAll('~0', '~')).join(' · ')
+
 export const num = (n: number) => n.toLocaleString('ko-KR')
 export const active = (r: Run) => !['COMPLETED', 'FAILED', 'CANCELLED'].includes(r.state)
 
@@ -127,4 +130,4 @@ export function go(place: Record<string, string>) {
 }
 
 // Phones swipe a row of cards sideways (the next one peeks in); from sm on they stack or sit in a grid.
-export const swipe = 'no-scrollbar grid gap-3 max-sm:-mx-4 max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-px-4 max-sm:auto-cols-[86%] max-sm:grid-flow-col max-sm:items-start max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:*:snap-start'
+export const swipe = 'no-scrollbar grid gap-3 max-sm:-mx-4 max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-px-4 max-sm:auto-cols-[86%] max-sm:has-[>:only-child]:auto-cols-[100%] max-sm:grid-flow-col max-sm:items-start max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:*:snap-start'

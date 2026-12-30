@@ -6,7 +6,7 @@ import { appUrl } from '../../lib/nav'
 import { Select } from '../../lib/select'
 import { btn, Card, Chip, Empty, ErrorBox, inputMd, Skeleton } from '../../lib/ui'
 import { ValueCell } from '../data/ValueCell'
-import { go, num, SEVERITY, type LinkedPage, type LinkRef, type Obj, type ObjDetail, type ObjectType, type ObjPage, type Property, type Published, type usePlace } from './model'
+import { go, num, SEVERITY, titleOf, type LinkedPage, type LinkRef, type Obj, type ObjDetail, type ObjectType, type ObjPage, type Property, type Published, type usePlace } from './model'
 
 const PAGE = 20
 const path = (type: string, key?: string) => `/ontology/objects/${type}${key === undefined ? '' : `/${encodeURIComponent(key)}`}`
@@ -110,7 +110,7 @@ function Objects({ items, o }: { items: Obj[]; o: ObjectType }) {
             <a href={appUrl(`/app/ontology?${new URLSearchParams(to)}`)} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); go(to) } }}
               className="flex min-h-14 items-center gap-3 rounded-2xl border border-grey-100 px-4 py-2.5 hover:bg-grey-50">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[16px] font-semibold">{x.title}</span>
+                <span className="block truncate text-[16px] font-semibold">{titleOf(x)}</span>
                 <span className="block truncate text-[13px] text-sub">{about.filter((p) => x.properties[p.api_name] != null).map((p, i) => <span key={p.id}>{i > 0 && ' · '}{p.label} <Val p={p} v={x.properties[p.api_name]} id={isKey(o, p)} /></span>)}</span>
               </span>
               {x.violations.length > 0 && <Chip tone="warn">확인 {x.violations.length}</Chip>}
@@ -139,7 +139,7 @@ function Detail({ tenant, o, objKey, kinds }: { tenant: string; o: ObjectType; o
       {x && <>
         <Card>
           <p className="text-[14px] font-semibold text-primary-text">{o.label}</p>
-          <h2 ref={head} tabIndex={-1} className="break-words text-[22px] font-bold outline-none">{x.title}</h2>
+          <h2 ref={head} tabIndex={-1} className="break-words text-[22px] font-bold outline-none">{titleOf(x)}</h2>
           {x.violations.length > 0 && <div className="mt-3 rounded-xl bg-warn-weak px-4 py-3"><p className="text-[14px] font-semibold text-warn">규칙과 맞지 않는 점</p>
             <ul className="mt-1.5 grid gap-1.5 text-[14px]">{x.violations.map((r) => <li key={r.rule_id} className="flex flex-wrap items-center gap-2"><Chip tone={SEVERITY[r.severity][1]}>{SEVERITY[r.severity][0]}</Chip>{r.label}</li>)}</ul></div>}
           <dl className="mt-4 grid gap-x-8 sm:grid-cols-2">

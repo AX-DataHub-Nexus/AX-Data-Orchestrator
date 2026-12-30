@@ -6,7 +6,7 @@ import { Select } from '../lib/select'
 import { btn, CopyButton, Card, Chip, Empty, ErrorBox, Field, input, ROLE_KO, Skeleton } from '../lib/ui'
 
 // Workspace API tokens for scripts and servers (owners and admins). The token itself is shown once, right after making it.
-const SCOPE_KO: Record<string, string> = { datasets: '데이터셋', pipelines: '가공', connections: '연결', briefs: '니즈', assistant: '에이전트' }
+const SCOPE_KO: Record<string, string> = { datasets: '데이터셋', pipelines: '가공', connections: '연결', briefs: '니즈', assistant: '에이전트', ontology: '온톨로지' }
 
 export function ApiTokens({ tenant }: { tenant: string }) {
   const [list, setList] = useState<ApiToken[] | null>(null)
@@ -72,7 +72,8 @@ export function ApiTokens({ tenant }: { tenant: string }) {
             options={[{ value: '', label: form.ids.length ? '고른 데이터셋만' : '워크스페이스 API 전체' },
               { value: 'datasets', label: '데이터셋만', hint: form.ids.length ? '데이터셋을 고르면 쓸 수 없어요' : '목록·행·내보내기', disabled: form.ids.length > 0 },
               { value: 'datasets,pipelines', label: '데이터셋과 데이터 가공', hint: form.ids.length ? '데이터셋을 고르면 쓸 수 없어요' : undefined, disabled: form.ids.length > 0 },
-              { value: 'connections', label: form.ids.length ? '연결과 고른 데이터셋' : '연결만' }]} />
+              { value: 'connections', label: form.ids.length ? '연결과 고른 데이터셋' : '연결만' },
+              { value: 'ontology', label: form.ids.length ? '온톨로지와 고른 데이터셋' : '온톨로지만', hint: '게시한 객체와 관계 읽기' }]} />
           {datasets.length > 0 && (
             <fieldset className="grid gap-2" disabled={allDatasets}>
               <legend className="mb-2 text-[15px] font-semibold text-body">특정 데이터셋만 (선택, 최대 20개)</legend>

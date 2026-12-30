@@ -75,7 +75,7 @@ export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
           </div>
         </figure>
         {!edit ? <p className="text-[15px] leading-relaxed text-sub">아직 만들어진 온톨로지가 없어요. 초안은 편집자, 관리자, 소유자가 만들 수 있어요.</p>
-          : ready ? <div><button className={btn()} disabled={!!making && active(making)} onClick={pick}>데이터셋 골라 초안 만들기</button></div>
+          : ready ? <div><button className={btn()} onClick={pick}>데이터셋 골라 초안 만들기</button></div>
           : <div className="grid justify-items-start gap-3">
               <p className="text-[15px] leading-relaxed text-body">먼저 데이터가 든 데이터셋이 하나 이상 있어야 해요.</p>
               <button className={btn()} onClick={() => navigate('/app/data')}>데이터셋 추가하러 가기</button>
@@ -93,7 +93,7 @@ export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
       <ErrorBox error={error} onRetry={() => void load()} />
       {!all && !error && <div role="status" aria-label="불러오는 중이에요"><Skeleton className="h-28" count={3} /></div>}
       {making && <Making run={making} draft={draft ?? null} edit={edit} onAgain={pick} />}
-      {all && onto && !version && (draft ? review : start)}
+      {all && onto && !version && (draft ? review : !(making && active(making)) && start)}
       {all && onto && version && (
         <Tabs label="온톨로지 보기" tabs={VIEWS} value={view} onChange={(v) => go(v === 'find' ? {} : { view: v })}>
           {view === 'find' && <Explore key={version.id} tenant={tenant} onto={onto} place={place} />}
@@ -106,7 +106,7 @@ export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
           ))}
         </Tabs>
       )}
-      <PickDatasets tenant={tenant} open={picking} sets={sets} known={known} onClose={() => setPicking(false)} onStarted={() => { setPicking(false); void load() }} />
+      <PickDatasets tenant={tenant} open={picking} sets={sets} known={known} onClose={() => setPicking(false)} onStarted={async () => { await load(); setPicking(false) }} />
       <Toaster />
     </>
   )

@@ -162,7 +162,7 @@ function EntryCard({ entry: e, draft, edit, busy, picked, canApprove, onPick, on
         </div>
         <Chip tone={tone}>{label}</Chip>
       </div>
-      {isRule(v) ? <p className="text-[14px] text-body">{objectName(draft, v.object_type_id)}에 적용해요 · 맞지 않으면 '{SEVERITY[v.rule.severity][0]}'(으)로 표시</p>
+      {isRule(v) ? <p className="text-[14px] text-body">{objectName(draft, v.object_type_id)}에 적용해요 · 맞지 않을 때 표시: {SEVERITY[v.rule.severity][0]}</p>
         : isLink(v) ? <p className="text-[14px] leading-relaxed text-body">{sentence(v, objectName(draft, v.from_id), objectName(draft, v.to_id))}</p>
         : <ObjectSummary o={v} />}
       {(why.length > 0 || check) && (
