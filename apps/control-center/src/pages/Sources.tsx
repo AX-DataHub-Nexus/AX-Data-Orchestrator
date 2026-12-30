@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type Connection, type Preset, type Role, type TestResult } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Icon } from '../lib/icons'
-import { ago, RESULT_TEXT, STATE, usage } from '../lib/labels'
+import { ago, resultText, STATE, usage } from '../lib/labels'
 import { navigate } from '../lib/nav'
 import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton } from '../lib/ui'
 import { type Secret, wire } from '../lib/secret'
@@ -87,7 +87,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                   </button>
                   {!expanded && tone === 'err' && (
                     <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-3.5 md:pl-[76px]">
-                      <span className="text-[14px] text-err">{RESULT_TEXT[c.state]}</span>
+                      <span className="text-[14px] text-err">{resultText(c.state, c.last_test?.error_code)}</span>
                       {canEdit && <button className={btn('grey', 'sm')} disabled={testing === c.id} onClick={() => void check(c)}>
                         {testing === c.id ? '확인하는 중…' : '다시 확인'}</button>}
                     </div>
@@ -95,7 +95,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                   {expanded && (
                     <div className="px-5 pb-5 md:pl-[76px]">
                       <p role="status" className={`text-[15px] font-medium ${r ? 'mb-4' : ''} ${r?.result === 'CONNECTED' ? 'text-ok' : 'text-err'}`}>
-                        {r && (r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : RESULT_TEXT[r.result])}
+                        {r && (r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : resultText(r.result, r.error_code))}
                         {r?.result === 'CONNECTED' && ` · ${r.latency_ms}ms`}
                       </p>
                       <SshPanel c={c} r={r ?? c.last_test} canEdit={canEdit} tenant={tenant} onPinned={() => void check(c)} onError={setError} />

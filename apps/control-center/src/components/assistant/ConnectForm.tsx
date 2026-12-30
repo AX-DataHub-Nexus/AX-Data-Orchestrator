@@ -20,7 +20,7 @@ export function FormFields({ form, vals, setVals, id, tried, disabled }: { form:
             <label htmlFor={fid} className="text-[12px] font-semibold text-sub">{stripEmoji(f.label)}{!f.required && <span className="font-normal"> (선택)</span>}</label>
             {f.options ? (
               <select {...common} className={`${input} h-10 text-[14px]`} value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })}>
-                {!f.required && <option value="">선택 안 함</option>}
+                {(!f.required || !vals[f.name]) && <option value="">{f.required ? '골라 주세요' : '선택 안 함'}</option>}
                 {f.options.map(([v, l]) => <option key={v} value={v}>{stripEmoji(l)}</option>)}
               </select>
             ) : (
