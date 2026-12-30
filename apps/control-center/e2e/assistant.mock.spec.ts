@@ -117,6 +117,21 @@ test('an import that failed is tried again without a second connection', async (
   expect(posts(calls, '/connections')).toHaveLength(1)
 })
 
+test('one press keeps names unique, and asks for a name only when the server refuses it', async ({ page }) => {
+  let n = 0
+  const calls = await chat(page, { 'GET /datasets': [{ ...DATASET, id: 'other', connection_id: 'other', name: '환율 (Frankfurter) · 기간별 환율' }],
+    'POST /datasets': () => ++n === 1 ? oops('CONFLICT.ALREADY_EXISTS', '이미 있습니다.', 409) : { id: DID, job_id: 'j1' } })
+  await send(page, '환율')
+  await say(page, 'done', done(REPLY, [sources(FX)]))
+  await expect(page.getByLabel('데이터 이름')).toBeHidden()
+  await page.getByRole('button', { name: '바로 가져오기' }).click()
+  await expect(page.getByText('같은 이름의 데이터가 이미 있어요. 다른 이름으로 바꿔 주세요.')).toBeVisible()
+  await page.getByLabel('데이터 이름').fill('올해 환율')
+  await page.getByRole('button', { name: '바로 가져오기' }).click()
+  await expect(page.getByText('1,089행')).toBeVisible()
+  expect(posts(calls, '/datasets').map((c) => c.body!.name)).toEqual(['환율 (Frankfurter) · 기간별 환율 (2)', '올해 환율'])
+})
+
 test('a reopened chat shows what its cards made, and says when they are gone', async ({ page }) => {
   const c = { id: 'c1', title: '환율', updated_at: '2026-12-30T01:00:00Z' }
   const calls = await chat(page, { 'GET /assistant/conversations': [c], 'GET /assistant/conversations/c1': { ...c, results: { [FX.id]: DID }, messages: [
