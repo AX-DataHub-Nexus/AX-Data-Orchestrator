@@ -2,6 +2,30 @@
 
 상태: **온톨로지(ADR-0019) 채택, 나머지 모듈은 제안** (2026-12-29). 사용자가 정한 제품 목표를 지금 코드와 무료 플랜에 맞춰 나눈 설계다. 구현된 것은 "지금 있는 것"에 적은 것뿐이다. 단계와 완료 조건은 [roadmap](roadmap.md), 온톨로지 설계는 [ADR-0019](../adr/ADR-0019-ontology-manager.md)에 있다.
 
+## 0. 온톨로지 화면 작업의 출발점: API 계약
+계약 커밋: `09951ef`(브랜치 `feat/ontology-core`). 요청·응답 형식은 `packages/types/api.ts`에 있다. 경로 앞에는 모두 `/api/v1/ontology`가 붙는다.
+
+| 경로 | 누가 | 하는 일 → 응답 |
+|---|---|---|
+| `GET /` (경로 없이 `/ontology`) | 멤버, 토큰 | 게시본, 정의, 객체 종류별로 읽는 데이터 버전 → `OntologyOut`(게시 전이면 `version: null`) |
+| `POST /extract` `{dataset_ids?, ai}` | editor 이상 | 자동 추출을 예약(하루 3회) → 202 `JobOut` |
+| `GET /runs` | 사람 | 최근 작업 20개의 상태와 결과 → `RunOut[]` |
+| `GET /draft` | 사람 | 열린 초안과 제안 목록 → `DraftOut` 또는 `null` |
+| `POST /draft` `{from_version_id?}` · `PUT /draft` `{row_version, definition}` · `DELETE /draft` | editor 이상 | 초안 만들기(게시본이나 이전 버전 복사) · 정의 통째로 바꾸기 · 버리기 |
+| `POST /draft/items/{id}/accept` · `reject` · `reset` `{row_version}` | editor 이상 | 제안 하나를 승인 · 거절 · 되돌리기 → `ItemResult` |
+| `PUT /draft/items/{id}` `{row_version, final}` | editor 이상 | 고쳐서 승인 → `ItemResult` |
+| `POST /draft/validate` | editor 이상 | 전체 행 검사를 예약. 통과하면 초안이 `READY` → 202 `JobOut`, 결과는 `GET /draft`의 `validation` |
+| `POST /draft/publish` `{row_version}` | owner, admin | 게시 → `OntologyOut` |
+| `GET /versions` · `GET /versions/{id}` | 사람 | 버전 목록 · 정의 하나 |
+| `GET /objects/{type}?where=속성:연산자:값&sort=-속성&limit&cursor` | 멤버, 토큰 | 객체 한 쪽 → `ObjectPage` |
+| `GET /objects/{type}/{key}` | 멤버, 토큰 | 객체 하나, 규칙 위반, 따라갈 수 있는 관계 → `ObjectDetail` |
+| `GET /objects/{type}/{key}/links/{link}?direction=to\|from` | 멤버, 토큰 | 이어진 객체. `verified: false`면 화면에 "미검증" → `LinkedPage` |
+| `GET /openapi.json` | 멤버, 토큰 | 게시본에서 만든 OpenAPI 3.1 |
+
+- 화면 흐름: `/extract` → `/runs`로 진행 확인 → `/draft`의 제안을 **객체 먼저**, 그다음 관계와 규칙 순으로 승인 → `/draft/validate` → `/draft/publish`.
+- `row_version`이 어긋나면 409 `CONFLICT.CONCURRENT_UPDATE`다. 새로 읽고 다시 시도한다. 제안에는 제안의, 초안에는 초안의 `row_version`을 보낸다.
+- `truncated`는 `true` 잘림, `false` 전부, `null` 모름이다. 오류의 한국어 문구는 `packages/shared/errors/catalog.json`에 있다.
+
 ## 1. 요약
 | 모듈 | 첫 버전 한 줄 | 무료 플랜에서 | 앞에 필요한 것 |
 |---|---|---|---|
