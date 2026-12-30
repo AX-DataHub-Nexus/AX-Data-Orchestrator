@@ -149,3 +149,32 @@ def test_legal_pages_match_the_code():
     assert default == re.search(r"effective: '([^']+)'", (web / "lib/operator.ts").read_text())[1]
     row = re.search(r"\['([^']+)', '[^']*무료 등급", (web / "pages/site/Legal.tsx").read_text())[1].lower()
     assert [name for name, *_ in freechain.CHAIN if name not in row] == []
+
+
+def test_a_per_minute_limit_is_waited_out_once_and_is_not_a_billing_problem(monkeypatch):
+    """The body is what Gemini's free tier really answered on 2026-12-30; it used to rest the provider for ten minutes."""
+    from udcp.assistant import _status_error
+    limit = ('{"error":{"message":"You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: '
+             'generate_content_free_tier_requests, limit: 15, Generate content requests per minute limit exceeded","details":[{"quotaId":'
+             '"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},{"retryDelay": "21s"}]}}')
+    e = _status_error(429, limit)
+    assert e.code == "AI.RATE_LIMITED" and e.retry_after == "21"
+    assert _status_error(429, limit.replace("PerMinute", "PerDay").replace("per minute", "per day")).code == "AI.KEY_BILLING_INACTIVE"
+
+    calls, slept, told = [], [], []
+
+    def once(body, emit=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise assistant.UdcpError("AI.RATE_LIMITED", "x")
+        return {"ok": True}
+    monkeypatch.setattr(assistant, "_free_try", once)
+    monkeypatch.setattr(assistant.time, "sleep", slept.append)
+    monkeypatch.setattr(assistant.freechain, "wakes_in", lambda: 21.0)
+    assert assistant._free_call({}, lambda ev, d: told.append(d["text"])) == {"ok": True}
+    assert slept == [21.5] and "21초" in told[0]
+    calls.clear()
+    monkeypatch.setattr(assistant.freechain, "wakes_in", lambda: 600.0)
+    with pytest.raises(assistant.UdcpError):
+        assistant._free_call({})
+    assert len(slept) == 1

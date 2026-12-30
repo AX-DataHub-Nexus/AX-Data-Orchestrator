@@ -1007,3 +1007,21 @@ def test_streamed_parallel_tool_calls_stay_apart(monkeypatch, deltas):
     calls = assistant._oa_stream("https://ai.test", {}, {}, lambda *a: None)["choices"][0]["message"]["tool_calls"]
     assert [(c["id"], c["function"]["name"], c["function"]["arguments"]) for c in calls] == [
         ("a", "list_connections", "{}"), ("b", "list_datasets", '{"q": 1}')]
+
+
+@pytest.mark.parametrize("said, again", [("관련 데이터를 찾아보겠습니다.", True), ("아래 출처 카드의 연결 버튼을 눌러 주세요.", True),
+                                         ("세계은행에 있습니다. 아래 출처 카드에서 불러올 수 있습니다.", True),
+                                         ("어느 지역인지 알려주시면 바로 찾아보겠습니다.", False), ("대여소별 정보를 찾아 연결해 드리겠습니다. 잠시만 기다려 주세요.", True),
+                                         ("안녕하세요. 무엇이든 물어보세요.", False)])
+def test_an_answer_that_only_announces_a_search_is_made_to_do_it(monkeypatch, said, again):
+    """MOCK model. Real gemini-3.5-flash-lite stopped at such sentences on 2026-12-30."""
+    from udcp.auth import TenantCtx
+    sent, ran = [], []
+    answers = [chat_msg(said), chat_msg(calls=[{"id": "c", "type": "function", "function": {"name": "find_data", "arguments": "{}"}}]),
+               chat_msg("찾았어요.")]
+    monkeypatch.setattr(assistant, "_call", lambda owner, pid, body, emit=None: sent.append(body | {"messages": list(body["messages"])}) or answers[len(sent) - 1])
+    monkeypatch.setattr(assistant, "run_tool", lambda ctx, name, *a: ran.append(name) or ("ok", False))
+    monkeypatch.setattr(assistant.billing, "add_tokens", lambda *a: None)
+    out = assistant._chat_openai(TenantCtx(uuid.uuid4(), "editor", None), "openai", "m", [{"role": "user", "content": "q"}], [], [], {}, None)
+    assert ran == (["find_data"] if again else []) and out["reply"] == ("찾았어요." if again else said)
+    assert [b.get("tool_choice") for b in sent] == ([None, "required", None] if again else [None])

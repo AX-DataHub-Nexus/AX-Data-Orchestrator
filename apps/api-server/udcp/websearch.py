@@ -43,6 +43,16 @@ _ASK = ("아래 데이터를 실제로 내려받을 수 있는 공식 출처(기
         '"key_url":"https://... 키 발급 페이지 또는 빈 문자열"}]}. 모르는 주소는 지어내지 말고 빼라.\n데이터: ')
 
 
+def suggested(answer: str) -> list[dict]:
+    """The sources in an answer to _ASK; nothing when it is not that JSON."""
+    try:
+        doc = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
+        return [{"title": str(x.get("name") or "")[:150], "url": x.get("url"), "summary": str(x.get("holds") or "")[:300]}
+                for x in doc.get("sources", []) if isinstance(x, dict) and https(x.get("url"))][:6]
+    except (ValueError, TypeError, AttributeError):
+        return []
+
+
 def _router_ask(provider: tuple, query: str) -> list[dict]:
     _, base, key, model = provider
     try:
