@@ -615,6 +615,8 @@ def _web(need: Need, have: dict, found: list[dict], until: float, emit, gemini_m
         searched["picked"] = True
         rank = {n: i for i, n in enumerate(order)}
         ready = [(rank[n], c) for n, c in enumerate(pool) if n in rank]
+        exact = {c["preset"] for _, c in ready if c.get("sample")}  # a ready request beats the bare source it belongs to
+        ready = [(n, c) for n, c in ready if c.get("sample") or c.get("preset") not in exact]
         catalog = [(rank[n], h) for n, h in enumerate(portal, len(pool)) if n in rank][:MAX_PAGES // 2]
         pages = [(rank[n], h) for n, h in enumerate(named, len(pool) + len(portal)) if n in rank][:MAX_PAGES - len(catalog)]
     else:
