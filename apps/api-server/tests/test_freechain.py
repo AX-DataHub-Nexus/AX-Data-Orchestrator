@@ -2,11 +2,13 @@
 import contextlib
 import json
 import logging
+import re
 
 import httpx
 import pytest
 
 from udcp import assistant, freechain
+from udcp.config import ROOT
 from udcp.errors import UdcpError
 
 KEYS = {"GROQ_API_KEY": "gsk_SECRET_groq_0001", "CEREBRAS_API_KEY": "csk_SECRET_cerebras_0002",
@@ -138,3 +140,12 @@ def test_status_shows_rest_and_last_error_without_calling_or_leaking(monkeypatch
 def test_model_ids_are_overridable(monkeypatch):
     monkeypatch.setenv("UDCP_AI_FREE_GROQ_MODEL", "llama-x")
     assert freechain.configured()[0] == ("groq", "https://api.groq.com/openai/v1", KEYS["GROQ_API_KEY"], "llama-x")
+
+
+def test_legal_pages_match_the_code():
+    """The consent version is the date the legal pages show, and the privacy table names every free AI provider."""
+    web = ROOT / "apps/control-center/src"
+    default = re.search(r'"UDCP_LEGAL_VERSION", "([^"]+)"', (ROOT / "apps/api-server/udcp/config.py").read_text())[1]
+    assert default == re.search(r"effective: '([^']+)'", (web / "lib/operator.ts").read_text())[1]
+    row = re.search(r"\['([^']+)', '[^']*무료 등급", (web / "pages/site/Legal.tsx").read_text())[1].lower()
+    assert [name for name, *_ in freechain.CHAIN if name not in row] == []

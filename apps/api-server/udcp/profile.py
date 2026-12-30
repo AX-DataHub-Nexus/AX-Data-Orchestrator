@@ -6,26 +6,83 @@ inventing its own. Messages are Korean, for operators.
 """
 import json
 import re
+import unicodedata
 
 from .errors import UdcpError
 
-PII = re.compile(r"(^|_)(e?mail|phone|mobile|tel|(first|last|full|real|given|family|person|customer|member|user|"
-                 r"employee|contact|patient|student|recipient|holder)_?name|address|birth|birthday|ssn|rrn|resident|passport|"
-                 r"ip(_?addr)?)($|_)", re.I)
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+PHONE = re.compile(r"^\+?[\d\s().-]{9,20}$")
+RRN = re.compile(r"^\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(-?)[1-8*][\d*]{6}$")  # resident or foreigner number, tail may be starred
+CARD = re.compile(r"^\d{4}([ -]?)[\d*]{4}\1[\d*]{4}\1[\d*]{4}$|^\d{4}([ -])[\d*]{6}\2[\d*]{5}$")
+
+# Column names. English rules see snake_case, Korean ones the name without separators and digits.
+_WHO = (r"(고객|회원|사원|직원|임원|조합원|상담원|학생|교사|강사|교수|의사|가족|예금주|본인|신청인|수취인|수령인|수신인|발신인|대리인|"
+        r"보증인|임차인|임대인|의뢰인|(?<!사업)(?<!공급)(?<!제조)자)")
+PII_NAMES = [(kind, re.compile(en), re.compile(ko)) for kind, en, ko in (
+    ("email", r"email|(^|_)(e_)?mail($|_)", r"이메일|메일주소|전자우편"),
+    ("rrn", r"(^|_)(ssn|rrn|resident)($|_)", r"주민(등록)?번호|외국인(등록)?번호"),
+    ("card", r"(^|_)card_?(no|num|number)($|_)", r"카드번호"),
+    ("phone", r"phone|mobile|(^|_)tel($|_)", r"(전화|휴대폰|핸드폰)(번호|$)|연락처"),
+    ("personal", r"(^|_)((first|last|full|real|given|family|person|customer|member|user|employee|contact|patient|student|"
+                 r"recipient|holder)_?name|address|birth(day|date)?|dob|passport|ip(_?addr)?)($|_)",
+     r"^(한글|영문)?(이름|성명|성함)(한글|영문)?$|" + _WHO + r"(이름|성명|성함|명)|주소|(?<![발학재위파평민])생(년|일)|여권번호|운전면허번호|"
+     r"계좌번호|^(담당자|대표자|작성자|신청자|신청인|예금주|보호자|수령인|수취인|계약자)$"),
+)]
+NOT_PII = re.compile(r"(수|율|률|여부|_(count|cnt|rate|ratio))$")  # a count, a share or a yes/no about people
+WEB_ADDRESS = re.compile(r"(web|site|url|homepage)_?address|(ip|아이피|웹|홈페이지|사이트|url|인터넷|mac|도메인|링크|이미지|서버)_?주소")
 PEOPLE = re.compile(r"(^|_)(users?|customers?|members?|employees?|people|persons?|contacts?|patients?|students?|staff)($|_)", re.I)
+
+
+def _name_kind(col: str) -> str | None:
+    col = unicodedata.normalize("NFKC", col)
+    en = re.sub(r"[\W_]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", col)).lower()
+    ko = re.sub(r"(필수|선택)$", "", re.sub(r"[\W\d_]+", "", col).lower())
+    if NOT_PII.search(en) or NOT_PII.search(ko):
+        return None
+    en, ko = WEB_ADDRESS.sub("", en), WEB_ADDRESS.sub("", ko)
+    return next((kind for kind, rx_en, rx_ko in PII_NAMES if rx_en.search(en) or rx_ko.search(ko)), None)
 
 
 def pii_column(col: str, table: str = "") -> bool:
     """A bare `name` is a person's name only in a table of people (a product or workspace name is not personal data)."""
-    return bool(PII.search(col)) or (col.lower() == "name" and bool(PEOPLE.search(table)))
+    return bool(_name_kind(col)) or (col.lower() == "name" and bool(PEOPLE.search(table)))
+
+
+def _is_rrn(v: str) -> bool:
+    """Without the hyphen a barcode or a millisecond timestamp looks the same, so the check digit decides (numbers issued
+    since October 2020 have none: those need the hyphen or a telling column name)."""
+    m = RRN.match(v)
+    if not m or m[3] or "*" in v:
+        return bool(m)
+    return (11 - sum(int(d) * w for d, w in zip(v, (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5))) % 11) % 10 == int(v[12])
+
+
+def _is_card(v: str) -> bool:
+    if not CARD.match(v) or not v.isdigit():  # grouped or starred: the shape is enough; bare digits need the Luhn check
+        return bool(CARD.match(v))
+    return sum(int(d) if i % 2 else sum(divmod(int(d) * 2, 10)) for i, d in enumerate(v)) % 10 == 0
+
+
+def pii_kind(col: str, vals: list) -> str | None:
+    """email, rrn, card, phone or personal, by the shape of the non-empty values and then the column name."""
+    vals = [v for v in vals if isinstance(v, (str, int))]
+    strs = [v for v in vals if isinstance(v, str)]
+
+    def share(test, of) -> float:
+        return sum(bool(test(str(v).strip())) for v in of) / len(of) if of else 0
+    if share(EMAIL.match, strs) > 0.5:
+        return "email"
+    if share(_is_rrn, vals) > 0.8:
+        return "rrn"
+    if share(_is_card, vals) > 0.8:
+        return "card"
+    return _name_kind(col) or ("phone" if share(lambda v: PHONE.match(v) and not DATE.match(v), strs) > 0.8 else None)
 
 
 MAX_ROWS = 100_000
 MAX_FIELDS = 200
 DISTINCT_CAP = 10_000
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
-EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
-PHONE = re.compile(r"^\+?[\d\s().-]{9,20}$")
 PAGE_KEYS = {"next", "next_page", "nextpage", "next_cursor", "cursor", "next_page_token", "nextpagetoken",
              "has_more", "hasmore", "more", "continuation"}
 
@@ -209,20 +266,14 @@ def analyze(rows: list[dict], doc=None, wanted: list[str] | None = None) -> tupl
             f |= {"min": min(nums), "max": max(nums)}
         if strs and sum(bool(DATE.match(s)) for s in strs) / len(strs) > 0.9:
             f |= {"format": "date", "min": min(strs), "max": max(strs)}
-        lname = name.lower()
-        if (strs and sum(bool(EMAIL.match(s)) for s in strs) / len(strs) > 0.5) or "email" in lname:
-            f["pii"] = "email"
-        elif "phone" in lname or "mobile" in lname or (strs and not f.get("format")
-                                                       and sum(bool(PHONE.match(s)) for s in strs) / len(strs) > 0.8):
-            f["pii"] = "phone"
-        elif pii_column(name, "") and not nums:
-            f["pii"] = "personal"
-        if f.get("pii"):  # sample policy: a personal-data column shows its shape, never its values (min/max too)
-            f["sample"] = [_shape(str(v)) for v in present[:3]]
-            if f.get("format") != "date":
-                f.pop("min", None), f.pop("max", None)
+        if kind := pii_kind(name, present):  # sample policy: a personal-data column shows its shape, never its values (min/max too)
+            f |= {"pii": kind, "sample": [_shape(str(v)) for v in present[:3]]}
+            f.pop("min", None), f.pop("max", None)
         fields.append(f)
     return fields, {"rows": n, "columns": len(fields)}, suggest(fields, n, doc, wanted or [])
+
+
+PII_LABEL = {"email": "이메일", "phone": "전화번호", "rrn": "주민등록번호", "card": "카드번호", "personal": "이름·주소·생년월일 등"}
 
 
 def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
@@ -239,7 +290,7 @@ def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
     key = next((f for f in keys if _norm(f["name"]) in ("id", "uuid", "key") or _norm(f["name"]).endswith("id")),
                keys[0] if keys else None)
     if key and n > 1:
-        add("info", "KEY", f"'{key['name']}' 열은 모든 행에서 값이 달라요. 키로 쓰면 다음 적재부터 바뀐 행만 반영할 수 있어요.", key["name"])
+        add("info", "KEY", f"'{key['name']}' 열은 모든 행에서 값이 달라요. 행을 구분하는 키로 쓸 수 있어요. 바뀐 행만 반영하려면 데이터셋을 새로 만들 때 이 열을 키로 고르세요.", key["name"])
     elif n > 1:
         add("warn", "NO_KEY", "모든 행을 구분하는 열이 없어요. 중복 확인과 변경분 적재가 어려워요.")
     if _more_pages(doc, n):
@@ -252,9 +303,10 @@ def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
         if f["type"] == "array":
             add("info", "NESTED_LIST", f"'{f['name']}' 열에는 목록이 들어 있어요. 별도 표로 나누면 집계하기 쉬워요.", f["name"])
         if f.get("format") == "date":
-            add("info", "DATE", f"'{f['name']}'은 날짜 열이에요({f['min'][:10]} ~ {f['max'][:10]}). 기간별 집계나 변경분 적재 기준으로 쓸 수 있어요.", f["name"])
+            span = f"({f['min'][:10]} ~ {f['max'][:10]})" if "min" in f else ""  # personal dates keep no range
+            add("info", "DATE", f"'{f['name']}'은 날짜 열이에요{span}. 기간별 집계나 변경분 적재 기준으로 쓸 수 있어요.", f["name"])
         if f.get("pii"):
-            add("warn", "PII", f"'{f['name']}' 열은 개인정보({'이메일' if f['pii'] == 'email' else '전화번호'})로 보여요. 공유하기 전에 가리는 걸 권해요.", f["name"])
+            add("warn", "PII", f"'{f['name']}' 열은 개인정보({PII_LABEL[f['pii']]})로 보여요. 공유하기 전에 가리는 걸 권해요.", f["name"])
     if wanted:
         c = coverage(wanted, fields)
         add("info" if not c["missing"] else "warn", "BRIEF_COVERAGE",

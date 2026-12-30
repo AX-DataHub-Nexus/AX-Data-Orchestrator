@@ -299,12 +299,12 @@ If the steps cannot do it, answer {"steps": [], "summary": "<Korean: why, and wh
 
 
 def _fields(rows: list[dict]) -> list[dict]:
-    from .browse import _kind_of, pii_column
+    from .browse import _kind_of, pii_kind
     out = []
     for name in column_names(rows):
         vals = [r.get(name) for r in rows if r.get(name) not in (None, "")]
         kinds = {_kind_of(v) for v in vals}
-        out.append({"name": name, "type": kinds.pop() if len(kinds) == 1 else "string", "pii": pii_column(name),
+        out.append({"name": name, "type": kinds.pop() if len(kinds) == 1 else "string", "pii": pii_kind(name, vals),
                     "format": "date" if vals and all(_kind_of(v) == "date" for v in vals) else None,
                     "distinct": len({str(v) for v in vals}), "distinct_capped": False})
     return out
