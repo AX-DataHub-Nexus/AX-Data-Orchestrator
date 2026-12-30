@@ -5,6 +5,7 @@ a key). The last test makes the same trip for REAL and is SKIPPED without DATA_G
 import json
 import os
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -138,7 +139,7 @@ def test_each_refusal_has_its_own_reason(gateway, path, result, code):
     assert try_(u, tid, connect(u, tid), path) == (result, code)
 
 
-def test_a_key_that_works_elsewhere_means_the_approval_is_missing(gateway):
+def test_a_key_that_works_elsewhere_means_the_approval_is_missing(gateway, monkeypatch):
     """MOCK gateway: the same code 30, told apart by what this workspace already knows."""
     u, tid = gateway()
     good = connect(u, tid)
@@ -149,6 +150,11 @@ def test_a_key_that_works_elsewhere_means_the_approval_is_missing(gateway):
     assert try_(u, tid, encoded, "/1/NotMine/get") == ("PERMISSION_DENIED", "PERM.NOT_APPROVED")
     other = connect(u, tid, "Zz+/" * 22, "다른 키")
     assert try_(u, tid, other, "/1/NotMine/get") == ("PERMISSION_DENIED", "AUTH.KEY_OR_APPROVAL")
+    real, broken = connections.vault.unseal, connections.vault.aad(uuid.UUID(str(tid)), uuid.UUID(str(good)), 1)
+    hit = []
+    with monkeypatch.context() as m:  # a sibling whose secret cannot be opened does not decide this test
+        m.setattr(connections.vault, "unseal", lambda s_, ad, *a: hit.append(1) or 1 / 0 if ad == broken else real(s_, ad, *a))
+        assert try_(u, tid, other, "/1/NotMine/get") == ("PERMISSION_DENIED", "AUTH.KEY_OR_APPROVAL") and hit
     v, vid = gateway()  # another workspace's working key says nothing here
     assert try_(v, vid, connect(v, vid), "/1/NotMine/get") == ("PERMISSION_DENIED", "AUTH.KEY_OR_APPROVAL")
     d = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": good, "name": "x", "path": "/1/NotMine/get"}).json()

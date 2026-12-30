@@ -944,6 +944,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
                 body = body.replace(k, b"[REDACTED]")
             try:
                 got, doc = profile.rows_from(body, rp, MAX_RAW)
+                if scrub and body[:2] == b"PK" and filerows.holds(body, scrub, got, MAX_RAW):
+                    raise UdcpError("VAL.UNSUPPORTED_FILE", "the packed file repeats the key; not stored")
                 capped |= doc is None and filerows.full(got)
             except UdcpError as e:
                 if not bodies:

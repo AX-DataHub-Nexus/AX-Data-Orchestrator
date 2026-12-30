@@ -1,6 +1,7 @@
 """Data files over HTTP (CSV, pipes, XLSX, ZIP) and the file entries of data.go.kr. MOCK: a local HTTP server and a fake
 portal with the addresses and answers recorded from the real one on 2026-12-30; nothing leaves the machine."""
 import io
+import tracemalloc
 import json
 import threading
 import uuid
@@ -41,7 +42,7 @@ def test_a_file_becomes_rows_and_codes_keep_their_zeros(body):
     (b"\n" * 300 + b"<!doctype html><html><body>a,b\n1,2\n3,4</body></html>", None),  # blank lines first, as JSP pages have
     (b"Notice: x, y\nmore, text\n<html><body>a,b</body></html>", None),
     ("서비스 점검 중입니다, 잠시 뒤 다시 시도해 주세요\n문의: 02-000-0000".encode(), None),
-    (b"Unauthorized", None), (b'{"a": 1, "b": [1, 2\n{"a": 2, "b": 3', None), (b"%PDF-1.7\n\xff\xfe\x00", None), (b"", None),
+    (b"Unauthorized", None), (b"Sorry, the service is down.\nPlease, try again later.\n", None), (b'{"a": 1, "b": [1, 2\n{"a": 2, "b": 3', None), (b"%PDF-1.7\n\xff\xfe\x00", None), (b"", None),
     (CSV.encode(), "response.body.items.item")])  # an API whose list sits in a document answered with text
 def test_an_error_page_or_prose_is_never_a_row(body, path):
     with pytest.raises(UdcpError) as e:
@@ -56,6 +57,49 @@ def test_a_cut_file_says_so_and_a_zip_bomb_is_refused(monkeypatch):
     with pytest.raises(UdcpError) as e:
         profile.rows_from(zipped("a.csv", b"a,b\n" + b"1,2\n" * 50_000), None, cap=1000)
     assert e.value.code == "VAL.FILE_TOO_LARGE"
+
+
+def workbook(sheet: str, strings: str = "") -> bytes:
+    ns, r = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/workbook.xml", f'<workbook {ns} xmlns:r="{r}"><sheets><sheet name="s" r:id="r1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<R><Relationship Id="r1" Target="s.xml"/></R>')
+        z.writestr("xl/sharedStrings.xml", f"<sst {ns}>{strings}</sst>")
+        z.writestr("xl/s.xml", f"<worksheet {ns}><sheetData>{sheet}</sheetData></worksheet>")
+    return buf.getvalue()
+
+
+def test_a_sheet_is_read_without_a_tree_of_it():
+    """Every kind of cell, a gap, a split text; then millions of empty tags in a few KB must not become memory."""
+    got = profile.rows_from(workbook(
+        '<row><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>b</t></is></c><c t="s"><v>1</v></c></row>'
+        '<row><c r="A2"><v>1.5</v></c><c r="B2"/><c r="C2" t="b"><v>1</v></c><c r="D2" t="str"><f>1</f><v>x&amp;y</v></c></row>',
+        "<si><t>a</t></si><si><r><t>c</t></r><r><t>d</t></r></si>"), None)[0]
+    assert [list(got[0]), *map(lambda r: list(map(str, r.values())), got)] == [["a", "col_2", "b", "cd"], ["1.5", "None", "True", "x&y"]]
+    with pytest.raises(UdcpError) as e:
+        profile.rows_from(workbook('<row><c t="s"><v>x</v></c></row>'), None)
+    assert e.value.code == "VAL.UNSUPPORTED_FILE"
+    bomb = workbook("<a/>" * 1_000_000)
+    tracemalloc.start()
+    with pytest.raises(UdcpError):
+        profile.rows_from(bomb, None)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 20 * 1024 * 1024, peak
+
+
+def test_a_zip_called_json_inside_a_zip_is_not_opened():
+    with pytest.raises(UdcpError) as e:
+        profile.rows_from(zipped("a.json", zipped("b.csv", CSV.encode())), None)
+    assert e.value.code == "VAL.UNSUPPORTED_FILE"
+
+
+def test_a_key_repeated_inside_a_packed_file_is_found():
+    rows = [{"url": "https://x.test/?key=SECRETKEY1"}]
+    assert filerows.holds(zipped("a.csv", b"a,b\n1,SECRETKEY1\n"), [b"SECRETKEY1"], [], 10_000)
+    assert filerows.holds(zipped("a.csv", b""), [b"SECRETKEY1"], rows, 10_000)
+    assert not filerows.holds(zipped("a.csv", b"a,b\n1,2\n"), [b"SECRETKEY1"], [{"a": "1"}], 10_000)
 
 
 class Site(BaseHTTPRequestHandler):

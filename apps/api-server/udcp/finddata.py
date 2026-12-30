@@ -446,7 +446,7 @@ def _file(url: str) -> dict | None:
     if not whole:  # the last line is cut in the middle
         body = body[:body.rfind(b"\n") + 1]
     name = f"{unquote(urlsplit(url).path).rsplit('/', 1)[-1][:80]} ({urlsplit(url).hostname})"
-    rows, _ = profile.rows_from(body, None)
+    rows, _ = profile.rows_from(body, None, 4 * PAGE_BYTES)  # several run at once
     cols = list(rows[0]) if rows else []
     form = connectform.for_file(name, url, "가져올 때마다 이 주소의 파일을 새로 받아요. 사이트 이용약관도 확인해 주세요.")
     if len(cols) < 2 or not form:
