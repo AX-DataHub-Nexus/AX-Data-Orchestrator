@@ -4955,6 +4955,80 @@
     }
    }
   },
+  "/api/v1/ontology/bindings/{dataset_id}/check": {
+   "post": {
+    "summary": "Check Binding",
+    "description": "Check the newest data of a dataset that published object types read, again: after a job that died, or to count\nproblems in what is served. It moves to that data only if it passes.",
+    "operationId": "check_binding_api_v1_ontology_bindings__dataset_id__check_post",
+    "parameters": [
+     {
+      "name": "dataset_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Dataset Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/ontology/versions": {
    "get": {
     "summary": "List Versions",
@@ -5982,7 +6056,7 @@
   "/api/v1/ontology/objects/{object_type}": {
    "get": {
     "summary": "List Objects",
-    "description": "where=property:operator:value (repeatable, all must hold; operators eq ne gt gte lt lte contains empty not_empty,\nthe last two take no value). sort=property or -property.",
+    "description": "where=property:operator:value (repeatable, all must hold; operators eq ne gt gte lt lte contains empty not_empty,\nthe last two take no value). sort=property or -property. issue=rule:<rule id> keeps the objects that break a rule,\nissue=link:<name> those that name an object which is not there.",
     "operationId": "list_objects_api_v1_ontology_objects__object_type__get",
     "parameters": [
      {
@@ -6023,6 +6097,24 @@
         }
        ],
        "title": "Sort"
+      }
+     },
+     {
+      "name": "issue",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 70,
+         "pattern": "^(rule|link):"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Issue"
       }
      },
      {
@@ -8323,6 +8415,33 @@
       "type": "string",
       "format": "date-time",
       "title": "Checked At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "checking",
+       "refused",
+       "waiting"
+      ],
+      "title": "Status"
+     },
+     "issues": {
+      "items": {
+       "$ref": "#/components/schemas/Issue"
+      },
+      "type": "array",
+      "title": "Issues"
+     },
+     "quality": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Quality"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -8336,7 +8455,10 @@
      "newer_data",
      "error_code",
      "error_message",
-     "checked_at"
+     "checked_at",
+     "status",
+     "issues",
+     "quality"
     ],
     "title": "Binding",
     "description": "What one published object type reads. error_code: the newest data did not pass, so an earlier version is served."
@@ -9582,6 +9704,18 @@
        }
       ],
       "title": "Count"
+     },
+     "rule_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rule Id"
      }
     },
     "type": "object",
@@ -9756,6 +9890,38 @@
      "key"
     ],
     "title": "KeyIn"
+   },
+   "Limits": {
+    "properties": {
+     "dataset_rows": {
+      "type": "integer",
+      "title": "Dataset Rows",
+      "default": 50000
+     },
+     "dataset_cells": {
+      "type": "integer",
+      "title": "Dataset Cells",
+      "default": 400000
+     },
+     "extracts_per_day": {
+      "type": "integer",
+      "title": "Extracts Per Day",
+      "default": 3
+     },
+     "checks_per_day": {
+      "type": "integer",
+      "title": "Checks Per Day",
+      "default": 60
+     },
+     "ai_calls": {
+      "type": "integer",
+      "title": "Ai Calls",
+      "default": 4
+     }
+    },
+    "type": "object",
+    "title": "Limits",
+    "description": "What this server takes, so a screen need not copy the numbers."
    },
    "LinkCheck": {
     "properties": {
@@ -10274,6 +10440,16 @@
    },
    "OntologyOut": {
     "properties": {
+     "limits": {
+      "$ref": "#/components/schemas/Limits",
+      "default": {
+       "dataset_rows": 50000,
+       "dataset_cells": 400000,
+       "extracts_per_day": 3,
+       "checks_per_day": 60,
+       "ai_calls": 4
+      }
+     },
      "version": {
       "anyOf": [
        {
@@ -10432,6 +10608,37 @@
      "type"
     ],
     "title": "Property"
+   },
+   "Quality": {
+    "properties": {
+     "checked_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Checked At"
+     },
+     "issues": {
+      "items": {
+       "$ref": "#/components/schemas/Issue"
+      },
+      "type": "array",
+      "title": "Issues"
+     },
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/LinkCheck"
+      },
+      "type": "array",
+      "title": "Links"
+     }
+    },
+    "type": "object",
+    "required": [
+     "checked_at",
+     "issues",
+     "links"
+    ],
+    "title": "Quality",
+    "description": "The data an object type serves, checked over every row. Empty and repeated keys never get this far: they refuse the\nversion. GET /objects/{type}?issue=link:<api_name> lists the objects of a broken link."
    },
    "ReasonIn": {
     "properties": {

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from . import ontology_names as names
 from .errors import UdcpError
 from .objindex import connect
-from .ontology_model import MAX_LINKS, MAX_PROPERTIES, NUMERIC, Definition, Derived, ObjectType, Property, Rule, check_object
+from .ontology_model import AI_CALLS, MAX_LINKS, MAX_PROPERTIES, NUMERIC, Definition, Derived, ObjectType, Property, Rule, check_object
 from .ontology_sql import View, inclusion, key_problems
 from .profile import pii_column
 
@@ -24,7 +24,7 @@ ALLOWED_MAX = 20  # a text column with at most this many different values is a c
 INCLUDED = 0.9  # share of rows that find their object before a link is proposed on names alone
 VALUE_LINKS = 200  # shortcut: links tried on values alone per extraction, first found first; rank by distinct counts if it bites
 MAX_COLUMN = 300  # characters of a column name a property can hold
-AI_CALLS, AI_CHARS = 4, 50_000  # per extraction; assistant._untrusted cuts silently at 60,000
+AI_CHARS = 50_000  # per AI call; assistant._untrusted cuts silently at 60,000
 AI_WRONG = 0.2  # an AI rule that more than this share of rows breaks contradicts the data
 
 

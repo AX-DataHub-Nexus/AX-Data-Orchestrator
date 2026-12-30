@@ -8,7 +8,7 @@ import re
 import sqlite3
 
 from .errors import UdcpError
-from .ontology_model import NUMERIC, ObjectType, Property, Rule
+from .ontology_model import NUMERIC, LinkType, ObjectType, Property, Rule
 
 _SQL_OP = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 PAGE_BYTES = 4 * 1024 * 1024  # of JSON in one answer; a 512 MB process serves several at once
@@ -142,6 +142,18 @@ class View:
         o, _ = self.prop(r.other)
         return f"({e} is not null and {o} is not null and not ({e} {_SQL_OP[r.op]} {o}))", []
 
+    def unlinked(self, x: LinkType, there: list[str]) -> tuple[str, list]:
+        """SQL that is true when the object names one at the other end of x that is not there. Needs the other index
+        attached as b (objindex.attach), with these columns."""
+        on = [(self.column(c.from_column), f"c{there.index(c.to_column)}") for c in x.on]
+        return (f"rid in (select a.rowid from main.t a where {' and '.join(f'a.{m} is not null' for m, _ in on)} "
+                f"and not exists (select 1 from b.t x where {' and '.join(f'x.{y} = a.{m}' for m, y in on)}))"), []
+
+    def _where(self, where, only) -> tuple[str, list]:
+        """' where ...' over the object's properties; only: one more ready-made (sql, args)."""
+        tests = [compare(*self.prop(name), op, want) for name, op, want in where] + ([only] if only else [])
+        return (" where " + " and ".join(sql for sql, _ in tests) if tests else ""), [a for _, args in tests for a in args]
+
     def _from(self, eq: list[tuple[str, object]]) -> tuple[str, list]:
         """eq: source column = value, applied inside so the column's index is used."""
         tests, args = [], []
@@ -151,16 +163,11 @@ class View:
             args += a
         return f"from (select {self.select} from t{' where ' + ' and '.join(tests) if tests else ''})", self.args + args
 
-    def fetch(self, con: sqlite3.Connection, *, eq=(), where=(), sort: str | None = None, limit: int = 50,
+    def fetch(self, con: sqlite3.Connection, *, eq=(), where=(), only=None, sort: str | None = None, limit: int = 50,
               offset: int = 0) -> tuple[list[dict], int]:
         """(objects, total matching). where: (property, op, value); sort: 'property' or '-property'."""
         src, args = self._from(list(eq))
-        tests, targs = [], []
-        for name, op, want in where:
-            sql, a = compare(*self.prop(name), op, want)
-            tests.append(sql)
-            targs += a
-        cond = f" where {' and '.join(tests)}" if tests else ""
+        cond, targs = self._where(where, only)
         total = con.execute(f"select count(*) {src}{cond}", args + targs).fetchone()[0]
         order = ""
         if sort:
@@ -184,6 +191,30 @@ class View:
                 raise UdcpError("VAL.ONTOLOGY_PAGE_TOO_BIG", f"over {PAGE_BYTES} bytes")
         return [got[rid] for rid in rids], total
 
+    def summary(self, con: sqlite3.Connection, *, where=(), group: list[tuple[str, str]] = (), how: str = "count",
+                measure: str | None = None, limit: int = 20) -> tuple[list[tuple], int]:
+        """([(group values..., objects, result)], groups in all), largest result first. group: (property, part) with part
+        '' | 'month' | 'year'. how: count, or sum | avg | min | max of `measure`. Cells of another type are left out."""
+        by = []
+        for name, part in group:
+            e, ptype = self.prop(name)
+            if part and ptype not in ("date", "datetime"):
+                raise UdcpError("VAL.INVALID_INPUT", "month and year are parts of a date")
+            by.append({"": e, "month": f"substr({e}, 1, 7)", "year": f"substr({e}, 1, 4)"}[part])
+        value = "count(*)"
+        if how != "count":
+            e, ptype = self.prop(measure or "")
+            if ptype not in NUMERIC and not (how in ("min", "max") and ptype in ("date", "datetime")):
+                raise UdcpError("VAL.INVALID_INPUT", f"{how} takes a number")
+            cell = f"case when typeof({e}) in ('integer', 'real') then {e} end" if ptype in NUMERIC else e
+            value = f"{({'sum': 'total'}).get(how, how)}({cell})"  # total(): a float, it cannot overflow
+        src, args = self._from([])
+        cond, targs = self._where(where, None)
+        rows = con.execute(f"select {''.join(b + ', ' for b in by)}count(*), {value} {src}{cond}"
+                           + (f" group by {', '.join(by)} order by {len(by) + 2} desc limit {int(limit)}" if by else ""), args + targs).fetchall()
+        groups = con.execute(f"select count(*) from (select 1 {src}{cond} group by {', '.join(by)})", args + targs).fetchone()[0] if by else 1
+        return [(*r[:-1], int(r[-1]) if isinstance(r[-1], float) and r[-1].is_integer() else r[-1]) for r in rows], groups
+
     def raw(self, con: sqlite3.Connection, eq: list[tuple[str, object]], columns: list[str]) -> tuple | None:
         """Source cells of the first row where every eq holds, None when there is no such row."""
         src, args = self._from(eq)
@@ -192,8 +223,7 @@ class View:
     def _object(self, vals, key, viol) -> dict:
         props = {p.api_name: _value(v, p.type) for p, v in zip(self.o.properties, vals)}
         title = props.get(self.o.title_property) if self.o.title_property else None
-        k = key_text(key)
-        return {"key": k, "title": k if title is None else str(title), "properties": props,
+        return {"key": key_text(key), "title": " · ".join(map(str, key)) if title is None else str(title), "properties": props,
                 "violations": [{"rule_id": r.id, "label": r.label, "severity": r.severity} for r, v in zip(self.o.rules, viol) if v]}
 
     def count_violations(self, con: sqlite3.Connection, r: Rule) -> int:

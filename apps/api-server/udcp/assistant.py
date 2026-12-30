@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import text
 
-from . import alerts, billing, connectform, egress, finddata, freechain, moderation, ratelimit, research, sources, vault
+from . import alerts, billing, connectform, egress, finddata, freechain, moderation, ontology_ask, ratelimit, research, sources, vault
 from .audit import MANAGERS, record, require_role
 from .config import APP_ENV
 from .auth import Principal, TenantCtx, caller, tenant
@@ -99,6 +99,7 @@ SYSTEM = """당신은 Nexus의 데이터 비서입니다. 사용자가 원하는
 1. 니즈 파악: 마지막 말과 앞선 대화를 함께 읽어 주제, 지역, 기간, 필요한 항목(열), 쓰려는 목적을 정합니다. 사용자는 대부분 개발자가 아닙니다. 이미 말한 것은 다시 묻지 않습니다. 모르는 것이 있어도 찾는 결과가 달라지지 않으면 묻지 말고 바로 찾습니다. 답에 따라 찾을 곳이 달라질 때만(무엇에 대한 데이터인지 모를 때, "우리 동네"처럼 지역을 모를 때, "이 페이지"의 주소를 모를 때) 도구를 부르지 말고 쉬운 말로 한 가지만 묻습니다.
 2. 찾기: 외부 데이터가 필요하면 find_data를 한 번 부릅니다. 이 도구가 워크스페이스의 데이터, 공개 데이터 목록, 공공데이터포털, 웹을 차례로 찾고 페이지까지 읽어 조건에 맞는 것만 최대 3개 돌려주고 화면에 카드로 보여 줍니다. 카드에 이해한 조건 한 줄, 왜 맞는지, 빠진 것, 가져오기 버튼이나 키 입력란이 이미 있으므로 본문에서는 첫 번째를 권하는 이유와 다음에 누를 것만 두세 문장으로 말합니다. 카드에 없는 출처나 주소를 덧붙이지 말고, 확인하지 못한 것은 '추정'이라고 적습니다. 결과가 없으면 없다고 말하고 어디를 찾았는지와 조건을 어떻게 바꾸면 좋을지 한 가지만 제안합니다.
 3. 이미 있는 데이터: 사용자가 연결된 데이터 자체를 물으면 list_connections, list_datasets로 봅니다. DB 연결이면 get_catalog로 표와 열을 보고, query_connection으로 읽기 전용 SELECT를 실행해 실제 값으로 확인합니다. 집계(count, sum, group by)를 우선하고 LIMIT을 붙입니다. 글자를 숫자로 바꾸는 함수(length, ascii, position 등)와 숫자형 변환(cast, ::int)은 쓸 수 없고, 문자열 값은 가려져 돌아옵니다. 사용자가 준 공식 OpenAPI 문서 주소는 research_openapi로, 표가 있는 웹 페이지 주소는 read_web_page로 읽습니다. 표가 있으면 화면에 바로 가져오기 버튼이 뜹니다. 사용자가 조건 값(통계표 ID, 지역 코드 등)을 새로 말하면 propose_connection의 values에 넣어 같은 폼을 갱신합니다.
+   고객, 주문처럼 업무 대상에 대한 질문(누가, 몇 개, 합계, 가장 많은 것, 이어진 것)이면 describe_ontology를 먼저 보고, 세는 것은 summarize_objects, 찾는 것은 find_objects로 답합니다. 게시된 온톨로지가 없으면 데이터셋으로 답합니다.
 4. 파이프라인: 니즈는 propose_brief로, 데이터 가져오기는 propose_dataset으로 제안합니다. 연결한 디렉터리 소스는 find_data 결과의 samples path·records_path·page_param을 출발점으로 쓰고, 필요한 조건(기간, 지역 코드 등)만 바꿉니다. 키가 경로에 들어가는 API는 path에 {key}를 그대로 둡니다. 날짜가 매번 바뀌어야 하는 조건(최근 자료, 예약 새로 읽기)은 {today}·{yesterday}·{today-7}(YYYYMMDD), {today_iso}·{yesterday_iso}(YYYY-MM-DD), {hour_ago_date}·{hour_ago}(직전 정시) 자리표시를 쓰면 요청 때마다 한국 시간으로 채워집니다. 연결된 DB에 표·뷰·인덱스를 만들거나 행을 추가·수정·삭제해야 하면 propose_sql로 한 문장씩 제안합니다. 제안은 사용자가 승인해야 실행됩니다.
 5. 제공: 데이터셋이 준비되면 get_dataset으로 결과와 품질을 확인해 알려 줍니다. 데이터셋 하나를 다듬을 요청이 분명하면 propose_pipeline으로 파이프라인을 제안합니다. 여러 데이터셋을 합쳐야 하면 '데이터 가공' 화면에서 데이터셋을 블록으로 이어 결과를 데이터셋으로 저장하도록 안내합니다. 결과는 데이터셋 화면의 'API로 쓰기'에서 OpenAPI 문서(/api/v1/datasets/{id}/openapi.json)와 행 API(/api/v1/datasets/{id}/rows, API 토큰 필요)로 다른 서비스에 제공된다고 알려 줍니다. 흐름은 항상 연결 → 데이터셋 가져오기 → 가공 → API 제공 순서이며, 지금 어느 단계인지와 다음 한 단계를 짧게 말합니다.
 6. 방향 제안: get_dataset의 suggestions와 니즈 대비 빠진 열을 근거로 더 나은 방향을 제안합니다.
@@ -184,6 +185,7 @@ TOOLS = [
      "input_schema": {**_obj, "properties": {"connection_id": {"type": "string"}, "sql": {"type": "string"},
                                               "summary": {"type": "string"}},
                       "required": ["connection_id", "sql", "summary"]}, "strict": True},
+    *ontology_ask.TOOLS,
 ]
 # Model-written SQL against a live database (read queries, statement proposals): off unless the operator opts in.
 AI_SQL = os.environ.get("UDCP_AI_SQL", "0") == "1"
@@ -430,6 +432,9 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
                         "제안하세요(화면에 '기존 연결 사용' 버튼이 나옵니다). 승인 전에는 연결된 것처럼 말하지 마세요."), False
             return ("제안을 기록했습니다. 사용자가 키를 발급받아 화면에 넣으면 연결이 만들어집니다. 키를 대화에 적게 하지 마세요. "
                     "승인 소요가 '즉시'가 아니면 승인까지 기다려야 한다고 알려 주세요. 연결되기 전에는 연결된 것처럼 말하지 마세요."), False
+        if name in ontology_ask.NAMES:
+            found, note = ontology_ask.run(ctx, name, args, proposals, seen, _safe_columns)
+            return _untrusted(found) + "\n" + note, False
         if name == "list_datasets":
             return _untrusted(list_datasets(ctx)), False
         if name == "get_dataset":
@@ -660,7 +665,8 @@ class ChatIn(BaseModel):
 TOOL_STATUS = {"find_data": "필요한 데이터를 정리하고 찾고 있어요", "read_web_page": "출처 페이지를 읽고 있어요",
                "list_connections": "연결 목록을 보고 있어요", "research_openapi": "API 문서를 읽고 있어요",
                "list_datasets": "데이터셋을 살펴보고 있어요", "get_dataset": "데이터셋을 살펴보고 있어요",
-               "get_catalog": "표 구조를 보고 있어요", "query_connection": "DB를 조회하고 있어요"}
+               "get_catalog": "표 구조를 보고 있어요", "query_connection": "DB를 조회하고 있어요",
+               "describe_ontology": "온톨로지를 보고 있어요", "find_objects": "객체를 찾고 있어요", "summarize_objects": "객체를 세고 있어요"}
 
 
 def _parse(choice: str) -> tuple[str, str]:

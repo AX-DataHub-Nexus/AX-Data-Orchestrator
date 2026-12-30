@@ -177,3 +177,12 @@ def connect(path: str) -> sqlite3.Connection:
         return con
     except sqlite3.OperationalError as e:
         raise UdcpError("RES.CPU_THROTTLED", type(e).__name__) from None
+
+
+def attach(con: sqlite3.Connection, path: str) -> None:
+    """A second index file as schema b of a connection of connect()."""
+    try:
+        con.execute("attach ? as b", (f"file:{path}?mode=ro",))
+        con.execute("select 1 from b.t limit 1")
+    except sqlite3.OperationalError as e:
+        raise UdcpError("RES.CPU_THROTTLED", type(e).__name__) from None
