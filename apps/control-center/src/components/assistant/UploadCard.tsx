@@ -49,7 +49,7 @@ export function UploadCard({ tenant, edit, name, onAsk, onDone }: { tenant: stri
   return (
     <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); void send() }}>
       <label htmlFor={`${uid}-f`} className="text-[12px] font-semibold text-sub">파일 (CSV, XLSX, JSON, JSONL 또는 ZIP)</label>
-      <input id={`${uid}-f`} type="file" accept={ACCEPT} aria-describedby={`${uid}-h`} className="text-[13px] file:mr-3 file:rounded-lg file:border-0 file:bg-grey-100 file:px-3 file:py-2 file:text-[13px] file:font-semibold"
+      <input id={`${uid}-f`} type="file" accept={ACCEPT} aria-describedby={`${uid}-h`} className="min-h-11 text-[13px] file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-grey-100 file:px-3 file:py-2 file:text-[13px] file:font-semibold"
         onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null) }} />
       {ext === 'zip' && (
         <div className="grid gap-1">

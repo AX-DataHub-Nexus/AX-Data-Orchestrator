@@ -72,7 +72,7 @@ export function Audit({ tenant }: { tenant: string }) {
           <Card className="p-0 md:p-0">
             <ul className="divide-y divide-grey-100">
               {events.map((e) => {
-                const detail = Object.entries(e.detail).filter(([k, v]) => DETAIL_KO[k] && v != null)
+                const detail = Object.entries(e.detail).filter(([k, v]) => DETAIL_KO[k] && v != null && (k !== 'version' || typeof v === 'number'))  // a dataset's version is an id, not a key's number
                 return (
                   <li key={e.seq} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 px-5 py-3">
                     <div className="min-w-0">

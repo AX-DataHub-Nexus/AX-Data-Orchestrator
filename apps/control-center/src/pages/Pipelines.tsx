@@ -382,12 +382,11 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       <p role="status" className="sr-only">{busy ? '실행 중이에요' : result ? (result.result ? `실행 완료, 전체 ${result.result.total}행` : "실행 실패, '오류'가 표시된 블록의 설정을 확인하세요") : ''}</p>
 
       <div role="status">{stored && stored.pipeline === current && (
-        <p className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">
+        <p className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body last:mb-0">
           {stored.again ? '이미 만든 결과 데이터셋을 새로 채우고 있어요.' : '결과를 데이터셋으로 만들고 있어요.'}
           <button className={btn('grey', 'sm')} onClick={() => navigate(`/app/data?dataset=${stored.dataset}`)}>데이터셋 보기</button>
         </p>
-      )}</div>
-      <div role="status">{recipe && (
+      )}{recipe && (
         <p className="rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">
           {recipe === 'opened' ? '링크로 받은 레시피를 열었어요. 아직 저장되지 않았어요. 블록과 SQL을 확인한 뒤 실행하거나 저장해 주세요. 이 워크스페이스에 없는 데이터를 쓰는 블록은 실행할 때 찾을 수 없다고 나와요.'
             : recipe === 'bad' ? '레시피 링크를 읽지 못했어요. 링크가 잘렸는지 확인해 주세요.'

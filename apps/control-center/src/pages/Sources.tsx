@@ -77,7 +77,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-semibold">{c.name}</span>
                       <span className="block truncate text-[13px] tabular-nums text-sub">
-                        {[presetName(c.preset), usage(preset(c.preset))].filter(Boolean).join(' · ')}{c.secret_hint && ` · ${c.secret_hint}`}
+                        {[usage(preset(c.preset)), presetName(c.preset)].filter(Boolean).join(' · ')}{c.secret_hint && ` · ${c.secret_hint}`}
                         {c.secret_expires_at && ` · ${expiryText(c.secret_expires_at, now)}`}
                         {c.last_test && ` · ${ago(c.last_test.at)} 확인`}
                       </span>
@@ -100,7 +100,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                       </p>
                       <SshPanel c={c} r={r ?? c.last_test} canEdit={canEdit} tenant={tenant} onPinned={() => void check(c)} onError={setError} />
                       {c.preset === 'webhook' && <HookPanel id={c.id} waiting={(r ?? c.last_test)?.error_code === 'NET.NO_EVENTS'} />}
-                      <div className="flex flex-wrap items-center gap-2">
+                      {/* phones: one row to swipe instead of three lines of buttons */}
+                      <div className="-mx-5 flex items-center gap-2 overflow-x-auto px-5 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
                         {c.state === 'CONNECTED' && preset(c.preset)?.kind !== 'webhook_out' && (
                           <button className={btn('primary', 'sm')} onClick={() => navigate(`/app/data?connection=${c.id}`)}>데이터 보기</button>
                         )}
