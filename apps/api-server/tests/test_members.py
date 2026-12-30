@@ -223,6 +223,15 @@ def test_workspace_creation_has_a_service_wide_daily_cap(user, monkeypatch):
     assert r.status_code == 429 and r.json()["error_code"] == "RATE.DAILY_WORKSPACES"
 
 
+def test_a_taken_slug_does_not_use_up_the_service_wide_cap(user, monkeypatch):
+    import udcp.tenants as tenants
+    took = []
+    monkeypatch.setattr(tenants.ratelimit, "take", lambda *a: took.append(a) or True)
+    slug = "zz_test_" + uuid.uuid4().hex[:12]
+    got = [client.post("/api/v1/tenants", headers=h(user()), json={"slug": slug, "name": "팀"}).status_code for _ in range(3)]
+    assert got == [201, 409, 409] and sum(a[1] == "tenant_create" for a in took) == 1
+
+
 def test_parallel_creates_cannot_pass_the_workspace_cap(user, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 

@@ -22,6 +22,7 @@ export function Login({ signedIn, signup = false }: SiteProps & { signup?: boole
   const raw = new URLSearchParams(window.location.search).get('next') ?? ''
   const next = /^\/app(\/[\w/-]*)?$/.test(raw) ? raw : '/app'
   const blocked = new URLSearchParams(window.location.search).get('blocked') === '1' // the sign-in callback refused a blocked account (ADR-0018)
+  const failed = new URLSearchParams(window.location.search).get('failed') === '1' // sign-in did not finish (main.problem)
   const [busy, setBusy] = useState(false)
   useEffect(() => { document.title = `${c.tab} — Nexus` }, [c.tab])
   // back from Google (bfcache): the button must not stay disabled
@@ -57,6 +58,7 @@ export function Login({ signedIn, signup = false }: SiteProps & { signup?: boole
           <h1 className="text-[32px] font-bold leading-[1.25] tracking-[-0.035em] md:text-[36px]">{c.title}</h1>
           <p className="mt-3 text-[17px] leading-[1.7] text-body">{c.lead}</p>
           {blocked && <p role="alert" className="mt-6 rounded-2xl bg-grey-50 p-4 text-[15px] leading-relaxed text-err">{BLOCKED_MESSAGE}</p>}
+          {failed && <p role="alert" className="mt-6 rounded-2xl bg-grey-50 p-4 text-[15px] leading-relaxed text-err">로그인을 마치지 못했어요. 잠시 후 다시 시도해 주세요. 계속되면 이메일 인증을 마친 Google 계정인지 확인해 주세요.</p>}
 
           <button type="button" disabled={busy} onClick={() => { setBusy(true); void login(next).catch(() => setBusy(false)) }}
             className="mt-10 flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-white text-[17px] font-semibold text-ink ring-1 ring-grey-300 transition-[background-color,box-shadow] hover:bg-grey-50 hover:ring-grey-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:bg-grey-100 disabled:cursor-progress disabled:opacity-70">

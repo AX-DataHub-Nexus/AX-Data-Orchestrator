@@ -118,7 +118,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
   const [allCols, setAllCols] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [ask, confirmEl] = useConfirm()
-  // only a finished run brings a new version: in-flight state changes (PENDING -> RUNNING ...) share one key
+  // only a finished run brings a new version: in-flight state changes (QUEUED -> RUNNING ...) share one key
   const settled = jobState && !TERMINAL.has(jobState) ? 'busy' : jobState
   useEffect(() => {
     api<Dataset>(`/datasets/${id}`, { tenant }).then(setD, setError)

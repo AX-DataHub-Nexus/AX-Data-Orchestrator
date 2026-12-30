@@ -1,4 +1,4 @@
-import { CSRF, SIGNED_OUT } from './auth'
+import { awake, CSRF, SIGNED_OUT } from './auth'
 import { BLOCKED_MESSAGE } from './operator'
 
 // Common error model (docs/architecture/05): operators see error_message (Korean) and the trace id.
@@ -46,7 +46,7 @@ export async function api<T>(path: string, init: RequestInit & { tenant?: string
   if (init.poll) headers.set('X-Poll', '1')
   if (init.tenant) headers.set('X-Tenant-Id', init.tenant)
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')  // file parts send octet-stream
-  const r = await fetch(`/api/v1${path}`, { ...init, headers })
+  const r = await reach(`/api/v1${path}`, { ...init, headers })
   if (r.status === 204) return undefined as T
   const NOT_JSON = Symbol()
   const body = await r.json().catch(() => NOT_JSON)
@@ -62,21 +62,27 @@ function fail(r: Response, body: { error_code?: string; trace_id?: string } | nu
   traceSeen = body?.trace_id || r.headers.get('x-trace-id') || traceSeen
   if (body?.error_code === 'AUTH.UNAUTHENTICATED') window.dispatchEvent(new Event(SIGNED_OUT))
   if (body?.error_code === 'AUTH.ACCOUNT_BLOCKED') (body as Problem).error_message = BLOCKED_MESSAGE
-  throw new ApiError(body?.error_code ? body as never : {
-    error_code: 'NET.UNREACHABLE', error_message: 'API 서버에 연결할 수 없습니다.',
-    recovery_action: 'RETRY_BACKOFF', trace_id: r.headers.get('x-trace-id') ?? '',
-  })
+  throw body?.error_code ? new ApiError(body as Problem) : unreachable(r.headers.get('x-trace-id') ?? '')
 }
+
+const unreachable = (trace_id = '') => new ApiError({
+  error_code: 'NET.UNREACHABLE', recovery_action: 'RETRY_BACKOFF', trace_id,
+  error_message: navigator.onLine ? '서버에 연결하지 못했어요. 서버가 쉬고 있었다면 깨어나는 데 1분쯤 걸려요. 잠시 후 다시 시도해 주세요.'
+    : '인터넷 연결이 끊겼어요. 연결을 확인하고 다시 시도해 주세요.',
+})
+// fetch and the stream reader reject with a bare TypeError when the network drops; stopping on purpose stays as it is
+function lost(e: unknown): never { throw e instanceof TypeError ? unreachable() : e }
+const reach = (url: string, init: RequestInit) => awake(url, init).catch(lost)
 
 // Server-sent events over a POST (EventSource can only GET): on() gets each event; resolves with the `done` body.
 export async function stream<T>(path: string, tenant: string, body: unknown, on: (event: string, data: { text?: string }) => void, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: 'POST', body: JSON.stringify(body), signal,
+  const r = await reach(`/api/v1${path}`, { method: 'POST', body: JSON.stringify(body), signal,
     headers: { ...CSRF, 'X-Tenant-Id': tenant, 'Content-Type': 'application/json' } })
   if (!r.ok || !r.body) fail(r, await r.json().catch(() => null))
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
   let buf = ''
   for (;;) {
-    const { value, done } = await reader.read()
+    const { value, done } = await reader.read().catch(lost)
     if (done) break
     buf += value
     for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
@@ -135,7 +141,7 @@ export type AiModels = {
 export type AiKey = { provider: string; name: string; set: boolean; hint: string | null; updated_at: string | null }
 
 export async function download(path: string, tenant: string | null, filename: string) {
-  const r = await fetch(`/api/v1${path}`, { headers: tenant ? { 'X-Tenant-Id': tenant } : {} })
+  const r = await reach(`/api/v1${path}`, { headers: tenant ? { 'X-Tenant-Id': tenant } : {} })
   if (!r.ok) {
     fail(r, await r.json().catch(() => null)) // same handling as api(): a lost session signs the console out
   }

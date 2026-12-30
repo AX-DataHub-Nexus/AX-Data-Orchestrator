@@ -38,7 +38,7 @@ export default function App() {
       navigate('/app', true)
     }
     if (window.location.pathname === '/callback') navigate('/app', true) // old SPA callback links: the API finishes login now
-    currentUser().then(setUser, (err) => { setError(err); setUser(null) })
+    currentUser().then(setUser, setError) // not known is not signed out: the console says so instead of asking for a login
     const onGone = () => setUser(null) // the API said the session ended: back to the login page
     window.addEventListener(SIGNED_OUT, onGone)
     return () => window.removeEventListener(SIGNED_OUT, onGone)
@@ -59,6 +59,9 @@ export default function App() {
     )
   }
   const overlay = splash ? <Splash session={user !== undefined} done={ready} /> : null
+  if (user === undefined && error) return (
+    <main className="mx-auto grid min-h-screen max-w-[480px] place-items-center px-4"><ErrorBox error={error} onRetry={() => window.location.reload()} /></main>
+  )
   if (!user) return overlay ?? wait
   if (admin) return <Suspense fallback={wait}><Admin /></Suspense>
   return <><Suspense fallback={overlay ? null : wait}><Ready on={setReady} /><Console path={path} /></Suspense>{overlay}</>

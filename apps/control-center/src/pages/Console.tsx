@@ -1,9 +1,10 @@
-import { Component, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Me, type Membership } from '../lib/api'
 import { logout } from '../lib/auth'
 import { Icon, Wordmark, type IconName } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
 import { CONTACT_HREF } from '../lib/operator'
+import { PageGuard } from '../components/PageGuard'
 import { Help, LegalNotice, NoticeBanner } from '../components/Help'
 import { Consent } from './Consent'
 import { btn, Empty, ErrorBox, ROLE_KO, Skeleton, skip } from '../lib/ui'
@@ -33,20 +34,6 @@ const TENANT_KEY = 'udcp.tenant'
 const KEEP = ['/app/assistant', '/app/pipelines']
 const PATHS = ['/app', '/app/sources', '/app/data', '/app/pipelines', '/app/ontology', '/app/assistant', '/app/members', '/app/audit', '/app/billing', '/app/security', '/app/api-docs']
 
-// A render error in one page must not blank the whole console. Keyed by path, so moving to another page resets it.
-class PageGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-  static getDerivedStateFromError() { return { failed: true } }
-  componentDidCatch(error: unknown) { console.error('page crashed', error) } // no user data: the error object only
-  render() {
-    if (!this.state.failed) return this.props.children
-    return (
-      <Empty icon="x" title="이 화면을 여는 중에 문제가 생겼어요" body="다른 화면은 그대로 쓸 수 있어요. 다시 시도해도 같으면 새로고침해 주세요."
-        action={<><button className={btn()} onClick={() => this.setState({ failed: false })}>다시 시도</button>
-          <button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button></>} />
-    )
-  }
-}
 export type Item = { to?: string; icon: IconName; label: string; hint: string; managers?: boolean }
 export type Section = { title: string; purpose: string; items: Item[] }
 const ACCOUNT: Item[] = [

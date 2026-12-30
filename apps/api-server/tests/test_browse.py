@@ -167,3 +167,8 @@ def test_mysql_query_refuses_files_locks_sleeps_and_hints_before_connecting(sql)
     with pytest.raises(UdcpError) as e:  # no host: it must refuse before any connection
         readonly_query({"preset": "mysql", "config": {}}, None, sql)
     assert e.value.code == "VAL.INVALID_INPUT"
+
+
+def test_a_nul_in_a_source_name_is_dropped():
+    from udcp.browse import _s
+    assert _s(b"\xac\xed\x00\x05t\x00key").endswith("\x05tkey")  # a Java-serialised Redis key; jsonb refuses NUL

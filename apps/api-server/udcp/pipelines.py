@@ -14,6 +14,7 @@ Node types and their inputs:
 """
 import logging
 import json
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -106,9 +107,10 @@ def _order(g: Graph) -> tuple[dict[str, Node], dict[str, list[Edge]], list[str]]
 
 def _num(v):
     try:
-        return float(v) if v is not None and v != "" and not isinstance(v, bool) else None
-    except (TypeError, ValueError):
+        n = float(v) if v is not None and v != "" and not isinstance(v, bool) else None
+    except (TypeError, ValueError, OverflowError):  # a 400-digit integer is text here
         return None
+    return n if n is None or math.isfinite(n) else None  # JSON has no NaN or Infinity
 
 
 def _key(v):  # sort numbers as numbers, then text, empty last
@@ -219,6 +221,8 @@ def _as_num(v):
     try:
         f = float(t)
     except ValueError:
+        return None
+    if not math.isfinite(f):
         return None
     return int(f) if f.is_integer() and "." not in t else f
 

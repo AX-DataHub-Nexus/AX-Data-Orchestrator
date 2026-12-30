@@ -13,14 +13,15 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import redis
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from .config import APP_ENV, EGRESS_IPS
+from .config import APP_ENV, CONSOLE_URL, EGRESS_IPS
 from . import alerts, freetier, metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
@@ -234,9 +235,15 @@ app.add_middleware(BodyLimit)
 app.add_middleware(OriginLock)  # outermost: a refused request reaches nothing else
 
 
-def problem(request: Request, err: UdcpError) -> JSONResponse:
+SIGN_IN_PAGES = {"/api/v1/auth/login", "/api/v1/auth/callback"}  # the browser itself opens these: nothing reads JSON there
+
+
+def problem(request: Request, err: UdcpError) -> Response:
     if err.entry["status"] == 500:  # our own fault; 502-504 name an outside system or a limit
         alerts.report(err.code, _route(request), request.state.trace_id)
+    if request.url.path in SIGN_IN_PAGES and "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse(f"{CONSOLE_URL}/login?failed=1", 302,
+                                headers={"X-Trace-Id": request.state.trace_id, "Cache-Control": "no-store"})
     # shortcut: technical detail shown in development only; gate on audit:read for operators later.
     body = err.to_problem(request.state.trace_id, show_detail=APP_ENV == "development")
     # X-Trace-Id set here too: the catch-all 500 handler runs outside the http middleware.
@@ -265,8 +272,20 @@ async def on_http_error(request: Request, err: StarletteHTTPException):
 
 @app.exception_handler(DBAPIError)
 async def on_db_error(request: Request, err: DBAPIError):
-    code = DB_CODES.get(getattr(err.orig, "sqlstate", None))
-    return problem(request, UdcpError(code)) if code else await on_unexpected(request, err)
+    state = getattr(err.orig, "sqlstate", None) or ""
+    # OperationalError without a sqlstate: no connection at all (refused, DNS, dropped mid-query)
+    code = DB_CODES.get(state) or DB_CLASSES.get(state[:2]) or \
+        ("DB.CONNECTION_FAILED" if isinstance(err, OperationalError) and not state else None)
+    if code is None:
+        return await on_unexpected(request, err)
+    log.warning("db error %s sqlstate=%s -> %s trace_id=%s", type(err.orig).__name__, state, code, request.state.trace_id)
+    return problem(request, UdcpError(code))
+
+
+@app.exception_handler(PoolTimeout)
+async def on_pool_timeout(request: Request, err: PoolTimeout):
+    log.warning("db pool exhausted trace_id=%s", request.state.trace_id)
+    return problem(request, UdcpError("DB.CONNECTION_FAILED"))
 
 
 DB_CODES = {
@@ -277,7 +296,11 @@ DB_CODES = {
     "22023": "VAL.INVALID_INPUT",
     "40001": "CONFLICT.CONCURRENT_UPDATE",
     "40P01": "CONFLICT.CONCURRENT_UPDATE",
+    "55P03": "CONFLICT.CONCURRENT_UPDATE",  # lock_timeout: someone else holds the row
+    "57014": "TIMEOUT.READ",  # statement_timeout (roles.psql)
 }
+# 08 connection, 53 too many connections or out of space, 57 shutting down: retry later. 22: a value Postgres cannot hold (NUL).
+DB_CLASSES = {"08": "DB.CONNECTION_FAILED", "53": "DB.CONNECTION_FAILED", "57": "DB.CONNECTION_FAILED", "22": "VAL.INVALID_INPUT"}
 
 
 @app.exception_handler(redis.RedisError)
