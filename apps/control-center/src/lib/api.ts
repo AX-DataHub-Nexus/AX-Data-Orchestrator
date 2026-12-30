@@ -34,6 +34,7 @@ export type Preset = {
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
   signup_url?: string | null; approval?: string | null; description?: string | null
+  samples?: { title: string; path: string; records_path: string; page_param: string | null; notes: string | null }[]  // ready-made requests
   dataset: 'query' | 'path' | null  // how it becomes a dataset, decided by the server; null: only its list can be seen
 }
 export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[]; next_before_seq?: number | null }
@@ -125,7 +126,8 @@ export type ChatTurn = { role: 'user' | 'assistant'; text: string }
 export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }
 export type Conversation = { id: string; title: string; updated_at: string }
 export type ApiToken = { id: string; name: string; role: 'editor' | 'viewer'; scopes: string[] | null; prefix: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null }
-export type ConversationDetail = Conversation & { messages: (ChatTurn & { proposals: Proposal[] | null })[] }
+// results: proposal or source id -> the dataset or pipeline made from it (null: deleted since). expired: its cards are a day old and gone
+export type ConversationDetail = Conversation & { messages: (ChatTurn & { proposals: Proposal[] | null; expired?: boolean })[]; results?: Record<string, string | null> }
 export type AiModels = {
   default: string; free: { model: string; left: number; quota: number }; credits: number
   providers: { id: string; name: string; configured: boolean; source: 'workspace' | 'operator' | null; byok: boolean; key_env: string; models: string[]; failed: boolean; prices: Record<string, number | null> }[]

@@ -322,7 +322,8 @@ def _source_item(c: dict) -> dict:
                         "form": c["form"] and c["form"] | {"source": str(c.get("sample", {}).get("title") or c["name"])[:150]}}
     kind = c["kind"] if c["kind"] in ("dataset", "guide", "link") else "reuse" if c.get("connection_id") else \
         "key" if c.get("needs_key") else "import"
-    return {"name": str(c["name"])[:150], "description": str(c.get("description") or "")[:300], "kind": kind, "why": c["why"][:300],
+    return {"id": uuid.uuid4().hex,  # what its import is approved under, once (proposal_id), like a proposal of its own
+            "name": str(c["name"])[:150], "description": str(c.get("description") or "")[:300], "kind": kind, "why": c["why"][:300],
             "missing": [m[:200] for m in c["missing"]][:4], "preset": c.get("preset"), "needs_key": c.get("needs_key"),
             "signup_url": signup, "docs_url": docs, "page": page, "host": urlsplit(page or signup or docs or "").hostname,
             "approval": str(c["approval"])[:100] if c.get("approval") else None, "cost": c.get("cost"),
@@ -411,7 +412,7 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
             key = str(args["preset"])
             if key not in SOURCES and key not in GUIDES:
                 return "디렉터리에 없는 preset입니다. find_data 결과의 preset 값을 쓰세요.", True
-            reuse = _live_connection(ctx, key) if key in SOURCES and SOURCES[key]["auth"] != ["none"] else None
+            reuse = _live_connection(ctx, key) if key in SOURCES else None
             card, dropped = _connect(key, str(args.get("name") or ""), str(args.get("why", "")), args.get("values"))
             proposals.append({"id": uuid.uuid4().hex, "type": "connection", "input": card | {"connection_id": reuse}})
             if dropped:
@@ -421,6 +422,9 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
                 return ("이 출처는 여기서 바로 읽을 수 없어 카드에 내려받는 방법과 명령을 보여 줬습니다. 연결된 것처럼 말하지 말고, "
                         "카드의 안내(승인 조건, 이용 제한)를 요약해 주세요. 내려받은 CSV·XLSX·JSON·JSONL(또는 ZIP)은 카드의 '내려받은 파일 올리기'로 올리면 "
                         "분석과 가공으로 이어진다고 알려 주세요."), False
+            if not card["needs_key"]:
+                return ("키가 필요 없는 출처라 카드에 '바로 가져오기' 버튼 하나만 보여 줬습니다. 키나 가입을 안내하지 말고 그 버튼을 누르면 "
+                        "된다고만 말하세요. 누르기 전에는 가져온 것처럼 말하지 마세요."), False
             if reuse:
                 return ("이 워크스페이스에 이미 키가 들어 있는 같은 기관 연결이 있습니다. 키를 다시 묻지 말고 그 연결을 다시 쓰자고 "
                         "제안하세요(화면에 '기존 연결 사용' 버튼이 나옵니다). 승인 전에는 연결된 것처럼 말하지 마세요."), False
@@ -801,9 +805,9 @@ NEXT_STEPS = {"question": "다음 단계", "options": [
 
 def _next_steps(out: dict) -> dict:
     """A reply that ends on a question (or lists 다음 단계) without offer_choices still gets buttons: the free model
-    does not call that tool reliably. The reply text is left as it is."""
+    does not call that tool reliably. The reply text is left as it is. A card with a source is the next step itself."""
     reply = out.get("reply") or ""
-    if not any(p["type"] == "choices" for p in out["proposals"]) and (_ASKS_NEXT.search(reply[-200:]) or "다음 단계" in reply):
+    if not any(p["type"] in ("choices", "connection") or p["input"].get("items") for p in out["proposals"]) and (_ASKS_NEXT.search(reply[-200:]) or "다음 단계" in reply):
         out["proposals"].append({"id": uuid.uuid4().hex, "type": "choices", "input": json.loads(json.dumps(NEXT_STEPS))})
     return out
 
@@ -1179,8 +1183,8 @@ def _answer(body: ChatIn, request: Request, ctx: TenantCtx, emit=None) -> dict:
     warned = moderation.screen(ctx, body.message, trace)
     try:
         out = chat(ctx, body, emit, trace)
-    except _Gone:  # the browser left mid-answer (page change, new chat): keep the question in 지난 대화
-        _save(ctx, body.conversation_id, body.message, {"reply": "(답이 끝나기 전에 화면을 떠났어요. 다시 물어봐 주세요.)", "proposals": []})
+    except _Gone:  # the browser left mid-answer (stop, page change, new chat): keep the question in 지난 대화
+        _save(ctx, body.conversation_id, body.message, {"reply": "(답이 끝나기 전에 멈췄어요. 다시 물어봐 주세요.)", "proposals": []})
         raise
     seen = out.pop("_seen")
     if warned or seen.get("warnings"):  # low-confidence security signals: audited, answered with a warning
@@ -1275,9 +1279,22 @@ def get_conversation(cid: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
             raise UdcpError("VAL.NOT_FOUND", "conversation")
         # proposal cards older than a day come back as text only: approving a stale statement is never one click away
         msgs = s.execute(text("""select role, text, case when created_at > now() - interval '1 day' then proposals else '[]' end
-            as proposals from (select * from platform.conversation_messages where conversation_id = :c order by id desc limit 500) m
+            as proposals, created_at <= now() - interval '1 day' and proposals <> '[]' as expired
+            from (select * from platform.conversation_messages where conversation_id = :c order by id desc limit 500) m
             order by id"""), {"c": cid}).mappings().all()
-    return {**dict(c), "messages": [dict(m) for m in msgs]}
+        return {**dict(c), "messages": [dict(m) for m in msgs], "results": _results(s, [p for m in msgs for p in m["proposals"]])}
+
+
+def _results(s, proposals: list) -> dict[str, str | None]:
+    """What the cards of a reopened conversation already led to: proposal or source id -> the dataset or pipeline made
+    from it, None when that has been deleted since. A card not in here was never used."""
+    ids = [str(x.get("id")) for p in proposals for x in [p, *((p.get("input") or {}).get("items") or [])]]
+    rows = s.execute(text("""select k.key, coalesce(d.id, l.id) as id from platform.idempotency_keys k
+        left join platform.datasets d on k.scope = 'dataset.proposal' and d.id::text = k.response->>'id'
+        left join platform.pipelines l on k.scope = 'pipeline.proposal' and l.id::text = k.response->>'id'
+        where k.principal_id = 'proposal' and k.scope in ('dataset.proposal', 'pipeline.proposal')
+          and k.status = 'COMPLETED' and k.key = any(:ids)"""), {"ids": ids}).all()
+    return {r.key: str(r.id) if r.id else None for r in rows}
 
 
 @router.delete("/assistant/conversations/{cid}", status_code=204)

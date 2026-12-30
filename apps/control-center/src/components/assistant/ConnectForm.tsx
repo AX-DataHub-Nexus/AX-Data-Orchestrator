@@ -19,12 +19,12 @@ export function FormFields({ form, vals, setVals, id, tried, disabled }: { form:
           <div key={f.name} className={`grid gap-1 ${wide ? 'sm:col-span-2' : ''}`}>
             <label htmlFor={fid} className="text-[12px] font-semibold text-sub">{stripEmoji(f.label)}{!f.required && <span className="font-normal"> (선택)</span>}</label>
             {f.options ? (
-              <select {...common} className={`${input} h-10 text-[14px]`} value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })}>
+              <select {...common} className={`${input} h-11 text-[14px]`} value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })}>
                 {(!f.required || !vals[f.name]) && <option value="">{f.required ? '골라 주세요' : '선택 안 함'}</option>}
                 {f.options.map(([v, l]) => <option key={v} value={v}>{stripEmoji(l)}</option>)}
               </select>
             ) : (
-              <input {...common} className={`${input} h-10 font-mono text-[13px] ${err ? 'border-err' : ''}`} spellCheck={false} autoComplete="off"
+              <input {...common} className={`${input} h-11 font-mono text-[13px] ${err ? 'border-err' : ''}`} spellCheck={false} autoComplete="off"
                 value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />
             )}
             <p id={`${fid}-h`} className={`text-[12px] ${err ? 'text-err' : 'text-sub'}`} role={err ? 'alert' : undefined}>{err ?? stripEmoji(f.help)}</p>

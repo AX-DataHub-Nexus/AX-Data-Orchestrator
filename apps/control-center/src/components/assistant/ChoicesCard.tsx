@@ -13,7 +13,7 @@ export function ChoicesCard({ p, busy, onAsk }: { p: Proposal; busy: boolean; on
   const usable = options.filter((o) => o.kind === 'ask' || /^\/app\//.test(o.value))
   if (!usable.length) return null
   return (
-    <div role="group" aria-label={question || '다음 단계'} className="mt-2.5 grid gap-1.5 pl-1">
+    <div role="group" aria-label={question || '다음 단계'} className="grid gap-1.5 pl-1">
       {question && <p className="text-[12px] font-semibold text-sub">{stripEmoji(question)}</p>}
       <div className="flex flex-wrap gap-1.5">
         {usable.map((o) => (

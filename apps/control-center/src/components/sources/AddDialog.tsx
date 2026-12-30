@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type AuthType, type Connection, type Preset, type Research, type TestResult } from '../../lib/api'
+import { connectionFor, freeName, oneClick } from '../../lib/connect'
 import { Dialog, dialogFooter } from '../../lib/dialog'
 import { btn, Chip, EgressNote, Empty, ErrorBox, Field, input, inputMd } from '../../lib/ui'
 import { usage } from '../../lib/labels'
@@ -8,7 +9,7 @@ import { type Secret, wire } from '../../lib/secret'
 import { SecretFields } from './SecretFields'
 import { Mark } from './Mark'
 
-const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', oauth2: 'OAuth 2.0 (클라이언트 자격 증명)', none: '인증 없음' }
+const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', oauth2: 'OAuth 2.0 (클라이언트 자격 증명)', none: '키 없이 사용' }
 
 // a dataset can be made from it, or only its list can be seen: the server decides (presets.py dataset_from)
 const Kind = ({ p }: { p: Preset }) => <Chip tone={p.dataset ? 'blue' : 'grey'}>{usage(p)}</Chip>
@@ -25,17 +26,36 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
   const [ssh, setSsh] = useState({ host: '', port: '22', user: '' })
   const [s3, setS3] = useState({ endpoint: '', bucket: '', region: 'ap-northeast-2' })
   const [busy, setBusy] = useState(false)
+  const [going, setGoing] = useState<string | null>(null)  // the one-press source being connected
   const [error, setError] = useState<unknown>(null)
   const [made, setMade] = useState<string | null>(null)  // saved, but its test call failed: only the test is tried again
   const [q, setQ] = useState('')
 
-  function reset() { setPreset(null); setSecret({}); setError(null); setBusy(false); setMade(null); setQ('') }
+  function reset() { setPreset(null); setSecret({}); setError(null); setBusy(false); setGoing(null); setMade(null); setQ('') }
   function pick(p: Preset) {
     const d = p.defaults ?? {}
     setPreset(p); setName(p.name); setAuth(p.auth[0]); setSecret({})
     setDb({ host: '', port: d.port ? String(d.port) : '', database: '', sslmode: d.sslmode ?? 'verify-full', ca_pem: '', srv: !!d.srv })
     setSsh({ host: '', port: '22', user: '' })
     setS3({ endpoint: d.endpoint ?? '', bucket: '', region: d.region ?? 'us-east-1' })
+  }
+
+  // a public source: nothing to fill in, so the press is the whole job. Already connected: the same one is checked again.
+  async function connectNow(p: Preset) {
+    if (going) return
+    setGoing(p.key); setError(null)
+    let id: string | null = null
+    try {
+      const c = await connectionFor(tenant, { preset: p.key, name: p.name, auth_type: 'none', config: {} }, true)
+      id = c.id
+      const t = await api<TestResult>(`/connections/${id}/test`, { tenant, method: 'POST' })
+      reset()
+      onDone(id, t)
+    } catch (err) {
+      if (id) { pick(p); setMade(id) }
+      setGoing(null)
+      setError(err)
+    }
   }
 
   async function submit(e: React.FormEvent) {
@@ -54,7 +74,7 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
           ? { endpoint: cfg.endpoint, test_path: cfg.test_path, ...(auth === 'api_key' ? { header_name: cfg.header_name } : {}), ...(auth === 'oauth2' ? { token_url: cfg.token_url, scope: cfg.scope } : {}) }
           : preset.endpoint_only ? { endpoint: cfg.endpoint } : {}
       id ??= (await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({
-        preset: preset.key, name, auth_type: auth, config, ...(auth !== 'none' ? { secret: wire(secret) } : {}) }) })).id
+        preset: preset.key, name: freeName(name.trim() || preset.name, conns.map((c) => c.name)), auth_type: auth, config, ...(auth !== 'none' ? { secret: wire(secret) } : {}) }) })).id
       setSecret({})
       const r = await api<TestResult>(`/connections/${id}/test`, { tenant, method: 'POST' })
       reset()
@@ -67,8 +87,23 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
   }
 
   const word = q.trim().toLowerCase()
-  const shown = presets.filter((p) => `${p.name} ${p.category} ${p.description ?? ''}`.toLowerCase().includes(word))
+  const found = presets.filter((p) => `${p.name} ${p.category} ${p.description ?? ''}`.toLowerCase().includes(word))
+  const quick = found.filter(oneClick), shown = found.filter((p) => !oneClick(p))
   const groups = [...new Set(shown.map((p) => p.category))]
+  // what the service works without: asked only when opened
+  const dbOptional = !!preset && ['clickhouse', 'mongodb', 'sqlserver'].includes(preset.kind)
+  const dbName = (
+    <Field label={preset?.kind === 'mongodb' ? '인증 데이터베이스' : preset?.kind === 'oracle' ? '서비스 이름' : '데이터베이스 이름'}
+      hint={preset?.kind === 'mongodb' ? '사용자를 만든 데이터베이스예요. 비워 두면 admin으로 확인해요.' : preset?.kind === 'clickhouse' ? '비워 두면 default 데이터베이스로 확인해요.' : preset?.kind === 'sqlserver' ? '비워 두면 master로 확인해요. Azure SQL은 데이터베이스 이름을 넣어 주세요.' : undefined}>
+      <input className={input} value={db.database} spellCheck={false} placeholder={preset?.kind === 'mongodb' ? 'admin' : preset?.kind === 'clickhouse' ? 'default' : preset?.kind === 'sqlserver' ? 'master' : undefined}
+        onChange={(e) => setDb({ ...db, database: e.target.value })} required={!dbOptional} maxLength={63} />
+    </Field>
+  )
+  const endpoint = (
+    <Field label="엔드포인트" hint="AWS S3면 비워 두세요. 다른 S3 호환 서비스는 기본 주소를 적어 주세요.">
+      <input className={input} type="url" placeholder={preset?.hints?.endpoint || 'https://s3.example.com'} value={s3.endpoint} onChange={(e) => setS3({ ...s3, endpoint: e.target.value })} />
+    </Field>
+  )
   return (
     <Dialog open={open} onClose={() => { reset(); onClose() }} title={preset ? `${preset.name} 연결` : '어떤 서비스를 연결할까요?'}>
       {!preset ? (
@@ -77,7 +112,23 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
             <input className={inputMd} type="search" aria-label="서비스 찾기" placeholder="서비스 이름으로 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
             <p className="text-[13px] leading-relaxed text-sub">'데이터셋 가능'은 데이터를 가져와 가공할 수 있어요. '목록만'은 연결을 확인하고 무엇이 있는지만 봐요.</p>
           </div>
-          {presets.length > 0 && !shown.length && <Empty icon="plug" title="찾는 서비스가 없어요" body="찾기 칸을 비우고 맨 위의 REST API를 고르면 주소를 직접 넣어 연결할 수 있어요." />}
+          {presets.length > 0 && !found.length && <Empty icon="plug" title="찾는 서비스가 없어요" body="찾기 칸을 비우고 맨 위의 REST API를 고르면 주소를 직접 넣어 연결할 수 있어요." />}
+          {!!error && <div className="mb-3 px-3"><ErrorBox error={error} /></div>}
+          {quick.length > 0 && (
+            <div className="mb-3">
+              <p className="px-3 pb-1 text-[13px] font-semibold text-sub">키 없이 바로 연결 · 누르면 끝나요</p>
+              {quick.map((p) => (
+                <button key={p.key} disabled={!!going} aria-busy={going === p.key} onClick={() => void connectNow(p)} className="flex w-full items-center gap-3.5 rounded-2xl px-3 py-3 text-left hover:bg-grey-50 disabled:opacity-60">
+                  <Mark name={p.name} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[16px] font-semibold">{p.name}</span>
+                    {p.description && <span className="line-clamp-1 text-[13px] text-sub">{p.description}</span>}
+                  </span>
+                  <Chip tone="ok">{going === p.key ? '연결하는 중…' : '바로 연결'}</Chip>
+                </button>
+              ))}
+            </div>
+          )}
           {shown.filter((p) => p.custom).map((p) => (
             <div key={p.key} className="mb-3">
               <p className="px-3 pb-1 text-[13px] font-semibold text-sub">REST API</p>
@@ -114,11 +165,11 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
         </form>
       ) : (
         <form onSubmit={submit} className="grid gap-5">
-          <Field label="이름" hint="워크스페이스 안에서 이 연결을 부를 이름이에요.">
-            <input className={input} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} />
-          </Field>
           {preset.custom && (
             <>
+              <Field label="이름" hint="워크스페이스 안에서 이 연결을 부를 이름이에요.">
+                <input className={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+              </Field>
               <OpenApiFill tenant={tenant} conns={conns} onFill={(d) => {
                 const c = d.config as { endpoint: string; test_path: string; header_name?: string }
                 setName(d.name)
@@ -140,9 +191,6 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
                 <>
                   <Field label="토큰 발급 주소" hint="https로 시작하는 토큰 엔드포인트예요. 발급받은 토큰은 메모리에만 두고 만료 전에 다시 받아요.">
                     <input className={input} type="url" placeholder="https://auth.example.com/oauth/token" value={cfg.token_url} onChange={(e) => setCfg({ ...cfg, token_url: e.target.value })} required />
-                  </Field>
-                  <Field label="범위 (선택)" hint="공백으로 구분해요. 비우면 보내지 않아요.">
-                    <input className={input} value={cfg.scope} onChange={(e) => setCfg({ ...cfg, scope: e.target.value })} pattern="^[A-Za-z0-9_.:/ -]*$" />
                   </Field>
                 </>
               )}
@@ -180,9 +228,7 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
                 </div>
                 <p className="text-[13px] leading-relaxed text-sub">리전은 AWS가 아니면 서비스가 안내한 값을 적어 주세요.</p>
               </div>
-              <Field label="엔드포인트 (선택)" hint="AWS S3면 비워 두세요. 다른 S3 호환 서비스는 기본 주소를 적어 주세요.">
-                <input className={input} type="url" placeholder={preset.hints?.endpoint || 'https://s3.example.com'} value={s3.endpoint} onChange={(e) => setS3({ ...s3, endpoint: e.target.value })} />
-              </Field>
+              {preset.hints?.endpoint && endpoint}
             </>
           )}
           {['postgres', 'mysql', 'redis', 'clickhouse', 'mongodb', 'sqlserver', 'oracle'].includes(preset.kind) && (
@@ -208,13 +254,7 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
               </div>
               <p className="text-[13px] leading-relaxed text-sub">{db.srv ? '예: cluster0.xxxxx.mongodb.net' : '데이터베이스 서버 주소와 포트예요.'}</p>
               </div>
-              {preset.kind !== 'redis' && (
-                <Field label={preset.kind === 'mongodb' ? '인증 데이터베이스 (선택)' : ['clickhouse', 'sqlserver'].includes(preset.kind) ? '데이터베이스 이름 (선택)' : preset.kind === 'oracle' ? '서비스 이름' : '데이터베이스 이름'}
-                  hint={preset.kind === 'mongodb' ? '사용자를 만든 데이터베이스예요. 비워 두면 admin으로 확인해요.' : preset.kind === 'clickhouse' ? '비워 두면 default 데이터베이스로 확인해요.' : preset.kind === 'sqlserver' ? '비워 두면 master로 확인해요. Azure SQL은 데이터베이스 이름을 넣어 주세요.' : undefined}>
-                  <input className={input} value={db.database} spellCheck={false} placeholder={preset.kind === 'mongodb' ? 'admin' : preset.kind === 'clickhouse' ? 'default' : preset.kind === 'sqlserver' ? 'master' : undefined}
-                    onChange={(e) => setDb({ ...db, database: e.target.value })} required={!['clickhouse', 'mongodb', 'sqlserver'].includes(preset.kind)} maxLength={63} />
-                </Field>
-              )}
+              {preset.kind !== 'redis' && !dbOptional && dbName}
               <Field label="보안 연결" hint={preset.kind === 'redis' || preset.kind === 'mongodb' ? '로그인과 ping만 보내고, 데이터는 읽거나 바꾸지 않아요.' : preset.kind === 'clickhouse' ? 'SELECT 1만 보내고, 데이터는 읽거나 바꾸지 않아요.' : '읽기 전용으로 로그인만 확인하고, 데이터는 바꾸지 않아요.'}>
                 <Select size="lg" label="보안 연결" value={db.sslmode} onChange={(v) => setDb({ ...db, sslmode: v })} options={[
                   { value: 'verify-full', label: '인증서까지 확인 (권장)' },
@@ -245,13 +285,32 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
           {preset.note && <p className="rounded-2xl bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">{preset.note}</p>}
           {!['http', 'webhook', 'sample'].includes(preset.kind) && <p className="rounded-2xl bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body"><EgressNote /></p>}
           <SecretFields auth={auth} label={preset.key_label} placeholder={preset.key_placeholder} value={secret} onChange={setSecret} userLabel={preset.user_label} userHint={preset.hints?.user || undefined} />
+          {(!preset.custom || auth === 'oauth2') && (
+            <details className="rounded-2xl bg-grey-50 px-4 py-3">
+              <summary className="cursor-pointer text-[15px] font-semibold text-body">선택 항목</summary>
+              <div className="mt-3 grid gap-4">
+                {!preset.custom && (
+                  <Field label="이름" hint="워크스페이스 안에서 이 연결을 부를 이름이에요.">
+                    <input className={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+                  </Field>
+                )}
+                {dbOptional && dbName}
+                {preset.kind === 's3' && !preset.hints?.endpoint && endpoint}
+                {preset.custom && auth === 'oauth2' && (
+                  <Field label="범위" hint="공백으로 구분해요. 비우면 보내지 않아요.">
+                    <input className={input} value={cfg.scope} onChange={(e) => setCfg({ ...cfg, scope: e.target.value })} pattern="^[A-Za-z0-9_.:/ -]*$" />
+                  </Field>
+                )}
+              </div>
+            </details>
+          )}
           {preset.signup_url && (
             <p className="text-[14px]">
               <a href={preset.signup_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary-text hover:underline">키 발급받기 ↗</a>
               {preset.approval && <span className="ml-2 text-[13px] text-sub">승인: {preset.approval}</span>}
             </p>
           )}
-          {preset.docs_url && (
+          {preset.docs_url && !(preset.kind === 'http' && auth === 'none') && (
             <a href={preset.docs_url} target="_blank" rel="noreferrer" className="w-fit text-[14px] font-semibold text-primary-text hover:underline">
               {preset.kind !== 'http' ? '연결 설정 안내' : '키는 어디서 받나요?'}
             </a>
@@ -259,7 +318,7 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
           <ErrorBox error={error} />
           <div className={dialogFooter}>
             <button type="button" className={btn('grey', 'lg')} onClick={() => setPreset(null)}>이전</button>
-            <button className={btn('primary', 'lg')} disabled={busy}>{busy ? '연결 확인 중…' : '저장하고 연결 확인'}</button>
+            <button className={btn('primary', 'lg')} disabled={busy}>{busy ? '연결 확인 중…' : auth === 'none' ? '연결하기' : '저장하고 연결 확인'}</button>
           </div>
         </form>
       )}
@@ -300,7 +359,7 @@ function OpenApiFill({ tenant, conns, onFill }: { tenant: string; conns: Connect
           <p className="text-[15px] font-bold">{result.title || '제목 없음'} <span className="text-[13px] font-medium text-sub">{result.version}</span></p>
           <p className="text-[13px] text-sub">{result.base_url ?? '서버 주소를 찾지 못했어요'} · 조회 엔드포인트 {result.operation_count}개</p>
           {result.auth.schemes.filter((x) => x.note).map((x) => <p key={x.auth_type} className="text-[13px] text-warn">{x.note}</p>)}
-          {draft ? <p className="text-[13px] text-sub">{already ? '이 주소는 이미 연결돼 있어요.' : '아래 칸을 채웠어요. 키를 넣고 저장하면 바로 연결을 확인해요.'}</p>
+          {draft ? <p className="text-[13px] text-sub">{already ? '이 주소는 이미 연결돼 있어요.' : draft.auth_type === 'none' ? '아래 칸을 채웠어요. 키가 필요 없으니 연결하기만 누르면 돼요.' : '아래 칸을 채웠어요. 키를 넣고 저장하면 바로 연결을 확인해요.'}</p>
             : <p className="text-[13px] text-warn">자동으로 채울 수 없는 문서예요. 아래 칸을 직접 채워 주세요.</p>}
           <ul className="grid max-h-60 gap-1.5 overflow-y-auto">
             {result.operations.slice(0, 30).map((o) => (

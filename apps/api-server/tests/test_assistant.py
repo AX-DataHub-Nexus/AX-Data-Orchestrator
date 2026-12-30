@@ -593,7 +593,8 @@ def test_saved_conversations_are_redacted_capped_and_expire(ws, monkeypatch):
     with admin.begin() as c:  # a day later the card is text only: no one-click approval of a stale statement
         c.execute(text("update platform.conversation_messages set created_at = now() - interval '2 days' where conversation_id = :c"), {"c": cid})
     admin.dispose()
-    assert client.get(f"/api/v1/assistant/conversations/{cid}", headers=h(u, tid)).json()["messages"][1]["proposals"] == []
+    late = client.get(f"/api/v1/assistant/conversations/{cid}", headers=h(u, tid)).json()["messages"]
+    assert late[1]["proposals"] == [] and [m["expired"] for m in late] == [False, True]  # the console says why the card is gone
     with tenant_session(tid, u.id) as s:
         s.execute(text("update platform.conversations set updated_at = now() - interval '29 days' where id = :c"), {"c": cid})
     worker.expire_conversations()
@@ -876,6 +877,37 @@ def test_a_reply_that_asks_what_next_gets_buttons():
     assert assistant._next_steps({"reply": "완료했어요.", "proposals": []})["proposals"] == []
     had = {"id": "x", "type": "choices", "input": {}}
     assert assistant._next_steps({"reply": "어느 쪽으로 할까요?", "proposals": [had]})["proposals"] == [had]
+    found = {"id": "y", "type": "sources", "input": {"items": [{"name": "환율"}]}}  # its own button is the next step
+    assert assistant._next_steps({"reply": "가져올까요?", "proposals": [found]})["proposals"] == [found]
+    empty = {"id": "z", "type": "sources", "input": {"items": []}}
+    assert len(assistant._next_steps({"reply": "다른 조건으로 할까요?", "proposals": [empty]})["proposals"]) == 2
+
+
+def test_a_source_without_a_key_is_never_told_to_get_one(ws):
+    from udcp.auth import TenantCtx
+    u, tid = ws
+    proposals: list = []
+    out, err = assistant.run_tool(TenantCtx(uuid.UUID(tid), "editor", None), "propose_connection",
+                                  {"preset": "frankfurter", "name": "환율", "why": "환율"}, proposals)
+    assert not err and "바로 가져오기" in out and "발급받아" not in out
+    assert proposals[0]["input"]["needs_key"] is False and proposals[0]["input"]["steps"] == []
+
+
+def test_a_reopened_conversation_knows_what_its_cards_made(ws):
+    from udcp.auth import Principal, TenantCtx
+    from udcp.db import tenant_session
+    u, tid = ws
+    made, gone, unused = (uuid.uuid4().hex for _ in range(3))
+    out = {"reply": "네", "proposals": [{"id": uuid.uuid4().hex, "type": "sources", "input": {"items": [{"id": made}, {"id": unused}]}},
+                                       {"id": gone, "type": "connection", "input": {}}]}
+    cid = assistant._save(TenantCtx(uuid.UUID(str(tid)), "owner", Principal(u.id, None)), None, "환율", out)
+    conn = client.post("/api/v1/connections", headers=h(u, tid), json={"preset": "sample", "name": "예시"}).json()["id"]
+    ids = [client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": conn, "name": p, "path": "/orders", "records_path": "data",
+                                                                    "proposal_id": p}).json()["id"] for p in (made, gone)]
+    with tenant_session(tid) as s:
+        s.execute(text("delete from platform.datasets where id = :d"), {"d": ids[1]})
+    conv = client.get(f"/api/v1/assistant/conversations/{cid}", headers=h(u, tid)).json()
+    assert conv["results"] == {made: ids[0], gone: None}
 
 
 def test_approving_the_same_brief_proposal_twice_creates_one_brief(ws):

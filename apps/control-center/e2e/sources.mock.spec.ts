@@ -26,7 +26,7 @@ const DATA: Record<string, unknown> = {
   '/auth/session': { authenticated: true, sub: 'google:1', name: '김하늘', email: 'member@example.com' },
   '/me': { sub: 'google:1', email: 'member@example.com', legal_updated: false, legal_version: '2026-12-30', memberships: [{ tenant_id: TID, slug: 'sky', name: '하늘상점', role: 'owner', state: 'ACTIVE' }] },
   '/tenants/current': { id: TID, slug: 'sky', name: '하늘상점', state: 'ACTIVE', role: 'owner' },
-  '/connections': [], '/assistant/keys': [],
+  '/connections': [], '/datasets': [], '/assistant/keys': [],
   '/assistant/models': { default: 'free:auto', free: { model: 'free:auto', left: 42, quota: 50 }, credits: 0, providers: [{ id: 'free', name: '무료 AI', configured: true, source: 'operator', byok: false, key_env: '', models: ['auto'], failed: false, prices: {} }] },
   '/assistant/conversations': [CHAT],
   '/assistant/conversations/c1': { ...CHAT, messages: [{ role: 'user', text: '중구 아파트 매매가랑 공항 주차장' }, { role: 'assistant', text: '찾은 데이터예요.', proposals: [{ id: 'p1', type: 'sources', title: '데이터 출처', input: { items: ITEMS } }] }] },

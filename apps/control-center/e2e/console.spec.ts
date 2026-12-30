@@ -26,8 +26,7 @@ test('workspace is in the address', async ({ page }) => {
 test('example data connects', async ({ page }) => {
   await page.goto('/app/sources')
   await page.getByRole('button', { name: '첫 데이터 연결하기' }).click()
-  await page.getByRole('button', { name: /예시 데이터/ }).click()
-  await page.getByRole('button', { name: '저장하고 연결 확인' }).click()
+  await page.getByRole('button', { name: /예시 데이터/ }).click()  // no key: this one press connects it
   await expect(page.getByText('연결됨').first()).toBeVisible()
 })
 

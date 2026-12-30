@@ -7,9 +7,9 @@ import { graphError, invalid } from '../pipelines/model'
 type PipelineInput = { name: string; dataset_name: string; request: string; graph: unknown }
 
 // The agent's propose_pipeline: data -> auto clean -> AI step (its request sentence) -> result, created on approval.
-export function PipelineCard({ p, tenant, edit }: { p: Proposal; tenant: string; edit: boolean }) {
+export function PipelineCard({ p, tenant, edit, done }: { p: Proposal; tenant: string; edit: boolean; done?: string | null }) {
   const i = p.input as PipelineInput
-  const [made, setMade] = useState<string | null>(null)
+  const [made, setMade] = useState<string | null>(done ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const approve = async () => {
@@ -24,7 +24,7 @@ export function PipelineCard({ p, tenant, edit }: { p: Proposal; tenant: string;
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <div className="mt-3 rounded-2xl border border-grey-200 bg-white p-4">
+    <div className="rounded-2xl border border-grey-200 bg-white p-4">
       <p className="mb-2 flex items-center gap-2 text-[14px] font-semibold"><Chip tone="blue">파이프라인 제안</Chip>승인하면 만들어요</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[14px]">
         <dt className="text-sub">이름</dt><dd className="break-all">{i.name}</dd>
