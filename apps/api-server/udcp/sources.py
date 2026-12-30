@@ -4,7 +4,7 @@ Each entry is a connection preset (presets.py merges them), so the console's con
 connection test and dataset ingest work unchanged. Extra fields:
 - key_query: the key goes in this query parameter; key_in_path: the key goes where "{key}" sits in the path
 - signup_url / approval: where the user applies for the key and how long approval takes (the only thing we ask for)
-- topics: search words for find_sources; samples: request shapes the assistant can turn into a dataset
+- topics: words the relevance check (finddata) reads; samples: request shapes the assistant can turn into a dataset
 - steps: how to get the key, in order (else key_steps' general ones); area: "KR" (domestic entries), "US", "nations"
   (one row a country, nothing below it) or "world"
 - sample extras: example = what the request brings as it stands, region = the only region it covers, region_param = the
