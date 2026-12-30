@@ -176,6 +176,11 @@ class View:
                            [*vargs, *args, *targs, limit, offset]).fetchall()
         return [self._object(r[:n], r[n:n + k], r[n + k:]) for r in rows], total
 
+    def raw(self, con: sqlite3.Connection, eq: list[tuple[str, object]], columns: list[str]) -> tuple | None:
+        """Source cells of the first row where every eq holds, None when there is no such row."""
+        src, args = self._from(eq)
+        return con.execute(f"select {', '.join(self.column(c) for c in columns)} from t where rowid = (select rid {src} limit 1)", args).fetchone()
+
     def _object(self, vals, key, viol) -> dict:
         props = {p.api_name: _value(v, p.type) for p, v in zip(self.o.properties, vals)}
         title = props.get(self.o.title_property) if self.o.title_property else None

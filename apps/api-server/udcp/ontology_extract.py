@@ -124,7 +124,8 @@ def _object(con, s: Source, used: set) -> dict:
         props.append(p)
     title = next((p.api_name for p in props if p.type == "string" and p.source_column not in key
                   and (names.words(p.source_column) or [""])[-1] in ("name", "title")), None)
-    o = ObjectType(api_name=_taken(names.api_name(ws, "object"), used),
+    # the same dataset always proposes the same id: links of a later run still point at what was accepted before
+    o = ObjectType(id=uuid.uuid5(s.dataset_id, "object_type"), api_name=_taken(names.api_name(ws, "object"), used),
                    label=names.label(s.name, ws), dataset_id=s.dataset_id, key=key, title_property=title, properties=props, rules=rules)
     return {"kind": "object", "origin": "rule", "proposed": o.model_dump(mode="json"),
             "evidence": {"dataset": s.name, "dataset_version_id": str(s.version_id), "rows": s.rows, "truncated": s.truncated,
