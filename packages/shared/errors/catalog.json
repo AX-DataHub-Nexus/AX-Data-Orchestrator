@@ -729,7 +729,31 @@
   "status": 413,
   "retryable": false,
   "recovery_action": "FIX_INPUT",
-  "ko": "온톨로지 정의가 너무 커졌어요. 쓰지 않는 객체나 규칙을 줄인 뒤 다시 시도해 주세요."
+  "ko": "온톨로지 정의가 너무 커졌어요. 객체 30개, 관계 60개, 규칙 1,000개까지예요. 쓰지 않는 객체, 관계, 규칙이나 규칙의 허용값을 줄인 뒤 다시 시도해 주세요."
+ },
+ "VAL.ONTOLOGY_DERIVED_LIMIT": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "계산해서 만드는 속성은 객체 하나에 20개까지, 거기에 직접 넣는 글자는 200자까지예요. 줄인 뒤 다시 시도해 주세요."
+ },
+ "VAL.ONTOLOGY_PAGE_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "한 번에 불러올 내용이 너무 많아요. 한 번에 보는 개수를 줄여 다시 시도해 주세요."
+ },
+ "VAL.ONTOLOGY_CELL_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "한 칸에 글이 너무 길게 들어 있어요. 한 칸에 10만 자까지 읽을 수 있어요. 가공에서 그 열을 빼거나 줄여 주세요."
+ },
+ "VAL.ONTOLOGY_TOO_SLOW": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "데이터가 많아 정해진 시간 안에 끝내지 못했어요. 데이터를 몇 개만 골라 다시 시도하거나 규칙과 관계를 줄여 주세요."
  },
  "VAL.ONTOLOGY_DATA_TOO_BIG": {
   "status": 413,

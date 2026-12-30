@@ -303,13 +303,13 @@ def expire_webhook_events() -> int:
 
 # Retention of operational rows (0024). Not here: audit events (prune_audit keeps the chain), billing records.
 PRUNE = {
-    # definitions nobody can publish again: discarded drafts, and published ones past the newest 20 (each up to 1 MB)
-    "ontology_proposal_items": """updated_at < now() - interval '30 days' and (state = 'SUPERSEDED' or exists (
+    # up to 0.5 MB each in a database all workspaces share: discarded drafts, and published ones past the newest 10
+    "ontology_proposal_items": """updated_at < now() - interval '1 day' and (state = 'SUPERSEDED' or exists (
         select 1 from platform.ontology_versions v where v.id = ontology_version_id and v.state in ('DISCARDED', 'RETIRED')))""",
-    "ontology_versions": """updated_at < now() - interval '30 days' and not exists (
+    "ontology_versions": """updated_at < now() - interval '1 day' and not exists (
         select 1 from platform.ontology_proposal_items i where i.ontology_version_id = ontology_versions.id)
         and (state = 'DISCARDED' or state = 'RETIRED' and (select count(*) from platform.ontology_versions n
-             where n.tenant_id = ontology_versions.tenant_id and n.state = 'RETIRED' and n.version_no > ontology_versions.version_no) >= 20)""",
+             where n.tenant_id = ontology_versions.tenant_id and n.state = 'RETIRED' and n.version_no > ontology_versions.version_no) >= 10)""",
     "waitlist": "created_at < now() - interval '90 days'",  # M4: refused sign-ups kept 90 days
     "outbox": "published_at < now() - interval '7 days'",
     "idempotency_keys": "expires_at < now() - interval '1 day'",

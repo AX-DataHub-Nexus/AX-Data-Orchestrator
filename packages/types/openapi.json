@@ -9373,6 +9373,20 @@
       ],
       "title": "Verified"
      },
+     "skipped_columns": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Skipped Columns"
+     },
      "broken": {
       "anyOf": [
        {

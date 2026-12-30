@@ -6,7 +6,7 @@
 - ontology_versions: the whole definition as one document per version; one open draft and one published per workspace.
 - ontology_proposal_items: what extraction proposed, its evidence, and what a person made of it.
 - ontology_bindings: the checked dataset version each published object type reads.
-All three: RLS FORCE, composite tenant FKs, DML only for udcp_app; states move only through state_machine.transition.
+All three: RLS FORCE, composite tenant FKs, udcp_app may update only the columns that change; states move only through state_machine.transition.
 - api_tokens: scope 'ontology'. Downgrade fails while a token with it exists (the old check rejects it): delete those first.
 """
 from alembic import op
@@ -25,7 +25,7 @@ def rls(table: str) -> str:
     alter table platform.{table} enable row level security;
     alter table platform.{table} force row level security;
     create policy tenant_isolation on platform.{table} using (tenant_id = {TENANT}) with check (tenant_id = {TENANT});
-    grant select, insert, update, delete on platform.{table} to udcp_system;
+    grant select, delete on platform.{table} to udcp_system;  -- retention and workspace purge
     """
 
 
@@ -49,7 +49,7 @@ def upgrade() -> None:
       tenant_id uuid not null references platform.tenants(id),
       version_no int not null check (version_no >= 1),
       state text not null default 'DRAFT' check (state in ('DRAFT', 'READY', 'PUBLISHED', 'RETIRED', 'DISCARDED')),
-      definition jsonb not null check (jsonb_typeof(definition) = 'object' and length(definition::text) <= 1048576),
+      definition jsonb not null check (jsonb_typeof(definition) = 'object' and octet_length(definition::text) <= 1048576),
       validation jsonb,
       row_version int not null default 1,
       created_by text not null,
@@ -65,7 +65,8 @@ def upgrade() -> None:
     create trigger ontology_versions_guard_state before update of state on platform.ontology_versions
       for each row execute function platform.guard_state();
     {rls("ontology_versions")}
-    grant select, insert, update on platform.ontology_versions to udcp_app;
+    grant select, insert, update (definition, validation, state, row_version, updated_at, published_by, published_at)
+      on platform.ontology_versions to udcp_app;
 
     create table platform.ontology_proposal_items (
       id uuid primary key default gen_random_uuid(),
@@ -87,7 +88,7 @@ def upgrade() -> None:
     create trigger ontology_proposal_items_guard_state before update of state on platform.ontology_proposal_items
       for each row execute function platform.guard_state();
     {rls("ontology_proposal_items")}
-    grant select, insert, update on platform.ontology_proposal_items to udcp_app;
+    grant select, insert, update (state, row_version, updated_at, decided_by, final) on platform.ontology_proposal_items to udcp_app;
 
     create table platform.ontology_bindings (
       tenant_id uuid not null references platform.tenants(id),
@@ -103,7 +104,7 @@ def upgrade() -> None:
     create index ontology_bindings_dataset on platform.ontology_bindings (dataset_id);
     create index ontology_bindings_version on platform.ontology_bindings (dataset_version_id);
     {rls("ontology_bindings")}
-    grant select, insert, update, delete on platform.ontology_bindings to udcp_app;
+    grant select, insert, delete, update (dataset_version_id, last_error_code, checked_at) on platform.ontology_bindings to udcp_app;
     """ + scopes("datasets|pipelines|connections|briefs|assistant|ontology", 26))
 
 

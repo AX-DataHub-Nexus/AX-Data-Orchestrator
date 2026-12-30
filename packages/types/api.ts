@@ -2247,6 +2247,8 @@ export interface components {
             inclusion?: number | null;
             /** Verified */
             verified?: boolean | null;
+            /** Skipped Columns */
+            skipped_columns?: string[] | null;
             /** Broken */
             broken?: number | null;
         } & {

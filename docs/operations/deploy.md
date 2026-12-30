@@ -126,6 +126,8 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 ## 8. 업데이트와 되돌리기
 - 마이그레이션이 있는 배포 전: Actions → backup을 한 번 돌려 되돌릴 지점을 만들고, R2의 4번(마이그레이션)을 직접 엔드포인트로 먼저 돌린 뒤 Render 수동 배포를 한다.
 - 0041(운영자 콘솔 v3)은 순서가 특히 중요하다. 코드가 먼저 나가면 차단해도 API 토큰이 살아 있고, 0039 미만이면 로그인이 실패한다. `select version_num from alembic_version`이 코드의 head와 같은지 보고 배포한다. 0041 적용 뒤 배포 전까지는 `/admin` 일부 화면만 실패하고 일반 사용자 기능은 그대로다. 새 코드를 둔 채 DB만 내리지 않는다.
+- 0042(온톨로지)는 **누군가 온톨로지를 한 번이라도 게시한 뒤에는 앞으로만 간다**. 옛 코드는 `ontology_bindings`를 몰라서 데이터 새로고침(옛 버전 정리), 데이터셋 삭제, 워크스페이스 파기가 외래 키 오류로 실패한다. 게시한 곳이 있는지는 `select count(*) from platform.ontology_bindings`로 본다. 0이면 이전 배포로 되돌려도 된다. 0이 아닌데 꼭 되돌려야 하면 사용자 승인을 받고 `ontology_bindings` → `ontology_proposal_items` → `ontology_versions` 순서로 행을 먼저 지운다(고객이 만든 온톨로지가 사라진다).
+- `alembic downgrade 0041`은 온톨로지 표 세 개와 그 안의 모든 데이터를 지운다. `ontology` 범위의 API 토큰이 남아 있으면 거절된다.
 - 되돌리기: Render에서 이전 배포로 Rollback. 스키마가 바뀌었다면 아래 8a 규칙 덕분에 이전 코드가 새 스키마에서 돈다. 데이터 문제는 Neon 시점 복구(6시간 안) 또는 백업 복원이 기본이다.
 - 복원은 새 Neon 프로젝트/DB에 **roles.psql을 먼저** 적용한 뒤 `pg_restore`한다(롤이 없으면 GRANT·정책 복원이 실패한다).
 

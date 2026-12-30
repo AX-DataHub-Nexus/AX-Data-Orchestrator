@@ -17,10 +17,13 @@ from .errors import UdcpError
 from .objindex import connect
 from .ontology_model import MAX_LINKS, MAX_PROPERTIES, NUMERIC, Definition, Derived, ObjectType, Property, Rule, check_object
 from .ontology_sql import View, inclusion, key_problems
+from .profile import pii_column
 
 log = logging.getLogger("udcp.ontology")
 ALLOWED_MAX = 20  # a text column with at most this many different values is a category
 INCLUDED = 0.9  # share of rows that find their object before a link is proposed on names alone
+VALUE_LINKS = 200  # shortcut: links tried on values alone per extraction, first found first; rank by distinct counts if it bites
+MAX_COLUMN = 300  # characters of a column name a property can hold
 AI_CALLS, AI_CHARS = 4, 50_000  # per extraction; assistant._untrusted cuts silently at 60,000
 AI_WRONG = 0.2  # an AI rule that more than this share of rows breaks contradicts the data
 
@@ -35,6 +38,14 @@ class Source:
     truncated: bool | None
     open: str | Callable[[list], str]  # the index file, or a function that (re)builds it with these column groups indexed
     fks: list[dict] = field(default_factory=list)  # catalog foreign keys of the table it reads: {cols, ref_dataset, ref_cols}
+
+    def __post_init__(self):  # the name too: versions profiled under older rules
+        self.fields = [{**f, "pii": f.get("pii") or pii_column(f["name"], self.name)} for f in self.fields]
+
+    @property
+    def usable(self) -> list[tuple[int, dict]]:
+        """(position, column) of what an object type can hold."""
+        return [(i, f) for i, f in enumerate(self.fields[:MAX_PROPERTIES]) if 0 < len(f["name"]) <= MAX_COLUMN]
 
     def path(self, indexes=()) -> str:
         return self.open if isinstance(self.open, str) else self.open(list(indexes))
@@ -58,7 +69,7 @@ def _ptype(f: dict) -> str:
 
 def _find_key(con, s: Source, obj: list[str]) -> tuple[list[str], list[str]]:
     """(chosen key columns, other single columns that would do), each checked over every row."""
-    usable = [(i, f, names.words(f["name"])) for i, f in enumerate(s.fields)
+    usable = [(i, f, names.words(f["name"])) for i, f in s.usable
               if f["type"] in ("string", "integer") and f["null_rate"] == 0 and not f.get("pii") and f["distinct"] > 0]
     singles = []
     for i, f, ws in usable:
@@ -105,7 +116,7 @@ def _object(con, s: Source, used: set) -> dict:
     ws = names.object_words(s.name)
     key, others = _find_key(con, s, ws)
     props, rules, taken = [], [], set()
-    for i, f in enumerate(s.fields[:MAX_PROPERTIES]):
+    for i, f in s.usable:
         w = names.words(f["name"])
         p = Property(api_name=_taken(_snake(f["name"], w, f"column_{i + 1}"), taken), label=names.label(f["name"]),
                      source_column=f["name"], type=_ptype(f), pii=bool(f.get("pii")))
@@ -127,9 +138,11 @@ def _object(con, s: Source, used: set) -> dict:
     # the same dataset always proposes the same id: links of a later run still point at what was accepted before
     o = ObjectType(id=uuid.uuid5(s.dataset_id, "object_type"), api_name=_taken(names.api_name(ws, "object"), used),
                    label=names.label(s.name, ws), dataset_id=s.dataset_id, key=key, title_property=title, properties=props, rules=rules)
+    left = {f["name"] for f in s.fields} - {p.source_column for p in props}
     return {"kind": "object", "origin": "rule", "proposed": o.model_dump(mode="json"),
             "evidence": {"dataset": s.name, "dataset_version_id": str(s.version_id), "rows": s.rows, "truncated": s.truncated,
-                         "key_checked_rows": s.rows if key else 0, "other_keys": others, "ai": False}}
+                         "key_checked_rows": s.rows if key else 0, "other_keys": others, "ai": False}
+            | ({"skipped_columns": sorted(n[:60] for n in left)[:20]} if left else {})}
 
 
 # ---- step 2: links -----------------------------------------------------------------------------------------------
@@ -147,12 +160,12 @@ def _name_score(a: list[str], b: list[str], b_obj: list[str]) -> int:
 
 
 def _links(sources: list[Source], objs: dict[uuid.UUID, ObjectType]) -> list[dict]:
-    found = []
+    found, guesses = [], 0
     for a in sources:
         oa = objs[a.dataset_id]
         akey = set(oa.key)
         ftype = {f["name"]: f["type"] for f in a.fields}
-        awords = {f["name"]: names.words(f["name"]) for f in a.fields}
+        awords = {f["name"]: names.words(f["name"]) for _, f in a.usable}
         best: dict[str, tuple] = {}
         for b in sources:
             ob = objs[b.dataset_id]
@@ -168,19 +181,20 @@ def _links(sources: list[Source], objs: dict[uuid.UUID, ObjectType]) -> list[dic
                     continue
             else:
                 bk = ob.key[0]
+                bwords = names.words(bk)
                 pairs = []
-                for f in a.fields:
+                for _, f in a.usable:
                     c, w = f["name"], awords[f["name"]]
                     if f["type"] != btype[bk] or f["type"] not in ("string", "integer") or f.get("format") == "date" or not f["distinct"]:
                         continue
                     if a is b and c == bk:
                         continue
-                    score = 4 if fk and fk["cols"] == [c] else _name_score(w, names.words(bk), bobj)
+                    score = 4 if fk and fk["cols"] == [c] else _name_score(w, bwords, bobj)
                     if a is b and not score and set(w) & _UP:
                         score = 2
                     # values alone: only text codes, and only when every one is found (1, 2, 3... is in any id column)
-                    if not score and f["type"] == "string" and f["distinct"] > 2 and not f.get("pii") and {c} != akey:
-                        score = 1
+                    if not score and f["type"] == "string" and f["distinct"] > 2 and not f.get("pii") and {c} != akey and guesses < VALUE_LINKS:
+                        score, guesses = 1, guesses + 1
                     if score and not ({c} == akey and score < 3):
                         pairs.append((score, [c]))
             for score, on in pairs:

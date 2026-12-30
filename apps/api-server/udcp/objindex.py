@@ -15,12 +15,14 @@ import shutil
 import sqlite3
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Iterable
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from functools import cache
 
-from . import datasets, storage
+from . import datasets, ratelimit, storage
 from .errors import UdcpError
 from .filerows import MAX_CELLS
 
@@ -28,6 +30,10 @@ log = logging.getLogger("udcp.objindex")
 DISK_BYTES = int(os.environ.get("UDCP_ONTOLOGY_DISK_MB", "128")) * 1024 * 1024
 MAX_ROWS = 50_000  # with MAX_CELLS: at 0.1 CPU a build takes 7 to 10 s on a quiet host, up to 23 s on a busy one (M0, progress.md)
 WAIT = 10.0  # seconds a request waits for another heavy job before it is told to retry
+CELL = 100_000  # characters; joining two of them stays under VALUE_BYTES, so a read never meets a value it may not load
+VALUE_BYTES = 1_000_000
+BUILDS_PER_HOUR = 40  # per workspace, for requests: 30 object types after a restart fit, evicting in a loop does not
+_deadline: ContextVar[float | None] = ContextVar("ontology_deadline", default=None)
 _files: OrderedDict[str, tuple[str, int, set]] = OrderedDict()  # data key -> (path, size, column tuples with an index)
 _lock = threading.Lock()
 
@@ -43,7 +49,9 @@ def _cell(v):
     if v is None or v == "":
         return None
     if isinstance(v, (list, dict)):
-        return json.dumps(v, ensure_ascii=False)
+        v = json.dumps(v, ensure_ascii=False)
+    if isinstance(v, str) and len(v) > CELL:
+        raise UdcpError("VAL.ONTOLOGY_CELL_TOO_BIG", f"a cell of {len(v)} characters")
     if isinstance(v, int) and not -2**63 <= v < 2**63:
         return str(v)
     return v
@@ -68,6 +76,29 @@ def _trim(keep: str) -> None:
     while len(_files) > 1 and sum(size for _, size, _ in _files.values()) > DISK_BYTES:
         key = next(k for k in _files if k != keep)
         datasets._unlink(_files.pop(key)[0])
+
+
+@contextmanager
+def budget(deadline: float):
+    """Index builds and queries inside stop once time.monotonic() passes this: a check that outlives the job's own deadline
+    would be run again from the start."""
+    token = _deadline.set(deadline)
+    try:
+        yield
+    except sqlite3.OperationalError:  # 'interrupted', by the progress handler of connect
+        if time.monotonic() < deadline:
+            raise
+        raise _too_slow() from None
+    finally:
+        _deadline.reset(token)
+
+
+def _too_slow() -> UdcpError:
+    return UdcpError("VAL.ONTOLOGY_TOO_SLOW", "over the time budget of an ontology job")
+
+
+def _late() -> bool:
+    return (end := _deadline.get()) is not None and time.monotonic() > end
 
 
 def path_of(data_key: str, row_count: int, columns: list[str], indexes: Iterable[tuple[str, ...]] = (),
@@ -96,6 +127,10 @@ def path_of(data_key: str, row_count: int, columns: list[str], indexes: Iterable
         have = _files.get(data_key)
         path, done = (have[0], set(have[2])) if have else (os.path.join(_dir(), data_key.replace("/", "-") + ".db"), set())
         if not have:
+            if _late():
+                raise _too_slow()
+            if wait is not None and not ratelimit.take(data_key.split("/")[1], "ontology_build", BUILDS_PER_HOUR, 3600):
+                raise UdcpError("RATE.LIMITED", f"{BUILDS_PER_HOUR} index builds an hour")
             raw = storage.get(data_key)
             lines = gzip.GzipFile(fileobj=io.BytesIO(raw)) if raw[:2] == b"\x1f\x8b" else io.BytesIO(raw)
             tmp = path + ".tmp"
@@ -133,6 +168,12 @@ def connect(path: str) -> sqlite3.Connection:
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         con.execute("select 1 from t limit 1")
+        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, VALUE_BYTES)
+        if _late():
+            con.close()
+            raise _too_slow()
+        if _deadline.get() is not None:
+            con.set_progress_handler(_late, 10_000)
         return con
     except sqlite3.OperationalError as e:
         raise UdcpError("RES.CPU_THROTTLED", type(e).__name__) from None

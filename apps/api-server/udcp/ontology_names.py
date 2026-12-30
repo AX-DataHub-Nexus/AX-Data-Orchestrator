@@ -35,6 +35,8 @@ EN = {}
 for _en, _ko in KO.items():
     EN.setdefault(_ko, _en)
 EN |= dict(x.split(":") for x in "명:name 이름:name 일자:date 일시:datetime 일:date 날짜:date 여부:yn 번호:no 코드:code 아이디:id 유저:user 상품명:product_name 단가:unit_price 수령:receive 담당의:doctor 진료과:clinic_department 진료비:treatment_fee".split())
+_LONGEST = max(map(len, EN))
+MAX_NAME = 100  # characters read for words: more adds nothing and a source chooses the length
 NOISE = {"tbl", "tb", "mst", "master", "info", "dim", "fact", "public", "dbo", "csv", "xlsx", "json", "jsonl", "tsv", "data", "table", "list"}
 KO_NOISE = re.compile(r"[\s_]*(목록|리스트|데이터|테이블|마스터|정보)$")
 ID_WORDS = {"id", "no", "code", "key", "uuid", "seq", "number", "sku"}
@@ -64,7 +66,7 @@ def _korean(run: str) -> list[str]:
     """'고객번호' -> ['customer', 'no'] by longest known word first; an unknown stretch is romanized whole."""
     out, unknown, i = [], "", 0
     while i < len(run):
-        w = next((run[i:j] for j in range(len(run), i, -1) if run[i:j] in EN and (j - i > 1 or i > 0 or len(run) == 1)), None)
+        w = next((run[i:j] for j in range(min(len(run), i + _LONGEST), i, -1) if run[i:j] in EN and (j - i > 1 or i > 0 or len(run) == 1)), None)
         if w is None:
             unknown += run[i]
             i += 1
@@ -79,7 +81,7 @@ def _korean(run: str) -> list[str]:
 
 def words(name: str) -> list[str]:
     """English words of a name: 'CUST_NM' -> ['customer', 'name'], '고객번호' -> ['customer', 'no']."""
-    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name[:MAX_NAME])
     out: list[str] = []
     for w in re.findall(r"[가-힣]+|[A-Za-z]+|\d+", s):
         out += _korean(w) if "가" <= w[0] <= "힣" else [ABBREVIATION.get(w.lower(), w.lower())]

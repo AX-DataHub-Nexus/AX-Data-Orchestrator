@@ -11,6 +11,7 @@ from .errors import UdcpError
 from .ontology_model import NUMERIC, ObjectType, Property, Rule
 
 _SQL_OP = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+PAGE_BYTES = 4 * 1024 * 1024  # of JSON in one answer; a 512 MB process serves several at once
 _ESC = (("~", "~0"), ("|", "~1"), ("/", "~2"))  # an object key travels in a URL path: several columns join with |
 
 
@@ -165,6 +166,8 @@ class View:
         if sort:
             e, _ = self.prop(sort.removeprefix("-"))
             order = f"{e} is null, {e} {'desc' if sort.startswith('-') else 'asc'}, "
+        # which rows first, then their values: sorting must not carry every column of every row
+        rids = [r[0] for r in con.execute(f"select rid {src}{cond} order by {order}rid limit ? offset ?", [*args, *targs, limit, offset])]
         viol, vargs = [], []
         for r in self.o.rules:
             sql, a = self.violates(r)
@@ -172,9 +175,14 @@ class View:
             vargs += a
         n, k = len(self.props), len(self.o.key)
         fields = [*(f"p{i}" for i in range(n)), *(f"k{i}" for i in range(k)), *viol]
-        rows = con.execute(f"select {', '.join(fields)} {src}{cond} order by {order}rid limit ? offset ?",
-                           [*vargs, *args, *targs, limit, offset]).fetchall()
-        return [self._object(r[:n], r[n:n + k], r[n + k:]) for r in rows], total
+        got, size = {}, 0
+        for rid, *r in con.execute(f"select rid, {', '.join(fields)} from (select {self.select} from t where rowid in ({','.join('?' * len(rids))}))",
+                                   [*vargs, *self.args, *rids]):
+            got[rid] = self._object(r[:n], r[n:n + k], r[n + k:])
+            size += len(json.dumps(got[rid], ensure_ascii=False, default=str).encode())
+            if size > PAGE_BYTES:
+                raise UdcpError("VAL.ONTOLOGY_PAGE_TOO_BIG", f"over {PAGE_BYTES} bytes")
+        return [got[rid] for rid in rids], total
 
     def raw(self, con: sqlite3.Connection, eq: list[tuple[str, object]], columns: list[str]) -> tuple | None:
         """Source cells of the first row where every eq holds, None when there is no such row."""

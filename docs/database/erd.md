@@ -107,7 +107,7 @@ erDiagram
 | raw_objects | id, job_id, connection_id, s3_uri, sha256, bytes, record_count, content_type, encoding, collected_at — **불변** |
 | datasets | id, name, layer(`staging/standard/domain/mart`), physical_table, owner_id, classification(`public/internal/confidential/restricted`) |
 | dataset_versions | id, dataset_id, version, source_job_id, row_count, checksum, schema_version_id, created_at, `truncated`(true 잘림 / false 전부 / null 모름, 0042) |
-| ontology_versions | id, tenant_id, version_no, state(04 §2.9), definition jsonb(최대 1MB), validation jsonb, row_version, created_by, published_by — PUBLISHED는 테넌트당 하나(부분 UNIQUE). RLS FORCE (0042, ADR-0019) |
+| ontology_versions | id, tenant_id, version_no, state(04 §2.9), definition jsonb(최대 512KB), validation jsonb, row_version, created_by, published_by — PUBLISHED는 테넌트당 하나(부분 UNIQUE). RLS FORCE (0042, ADR-0019) |
 | ontology_proposal_items | id, tenant_id, ontology_version_id, kind(`object/link/rule`), origin(`rule/ai`), proposed, final, evidence jsonb, state(04 §2.9), row_version. RLS FORCE |
 | ontology_bindings | (tenant_id, object_type_id) PK, dataset_id, dataset_version_id, last_error_code, checked_at — 객체 종류가 지금 읽는 확인된 버전. RLS FORCE |
 | quality_results | id, dataset_version_id, rule_id, state(`PASSED/WARNING/FAILED/NOT_CHECKED`), metrics jsonb |

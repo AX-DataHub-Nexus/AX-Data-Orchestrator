@@ -5,6 +5,7 @@ and is fenced by the job's lease, and only if what they were computed from is st
 """
 import json
 import re
+import time
 import uuid
 from contextlib import closing
 from datetime import datetime, timezone
@@ -16,13 +17,16 @@ from .audit import record
 from .auth import Principal, TenantCtx
 from .db import tenant_session
 from .errors import UdcpError
-from .objindex import connect
+from .objindex import budget, connect
 from .ontology import index_columns, index_of, lock, new_draft, open_draft, published_row
 from .ontology_extract import Source, by_rules, with_ai
-from .ontology_model import Definition, ObjectType
+from .ontology_model import MAX_DEFINITION, Definition, ObjectType
 from .ontology_sql import View, inclusion, key_problems
 from .state_machine import transition
 
+BUDGET = 600  # seconds of index builds and scans per job; the worker's deadline is 900 and counts as a crash
+AI_UNTIL = 660  # seconds into an extraction after which no AI call (up to 180 s) starts
+ISSUES = 200  # errors, and warnings, kept in a check's answer
 NEWEST = """select distinct on (v.dataset_id) v.dataset_id, v.id, v.data_key, v.row_count, v.fields, v.truncated,
                    d.name, d.connection_id, d.source
             from platform.dataset_versions v join platform.datasets d on d.id = v.dataset_id
@@ -76,6 +80,42 @@ def _same_link(p: dict) -> tuple:
     return p["from_id"], p["to_id"], tuple((c["from_column"], c["to_column"]) for c in p["on"])
 
 
+def _sources(tid, versions: dict, wanted: set, known: set, fks: dict) -> tuple[list[Source], list[dict]]:
+    """(datasets to read, those that cannot be)"""
+    sources, skipped = [], []
+    for did, v in versions.items():
+        if wanted and did not in wanted and did not in known:
+            continue
+        opener = partial(_open, tid, v)
+        try:
+            if not v.row_count or not v.fields:
+                raise UdcpError("DATA.NO_RECORDS", "no rows")
+            opener([])  # also refuses what is too big for an index
+        except UdcpError as e:
+            if e.entry["retryable"] or e.code == "VAL.ONTOLOGY_TOO_SLOW":
+                raise
+            skipped.append({"dataset_id": str(did), "name": v.name, "error_code": e.code})
+            continue
+        sources.append(Source(did, v.name, v.id, v.fields, v.row_count, v.truncated, opener, fks.get(did, [])))
+    return sources, skipped
+
+
+def _fitting(items: list[dict], skipped: list[dict]) -> list[dict]:
+    """Proposals that together fit in one definition; an object that does not is reported with its links and rules left out."""
+    keep, out, room = [], set(), MAX_DEFINITION
+    for i in items:
+        p = i["proposed"]
+        size = len(json.dumps(p, ensure_ascii=False).encode())
+        if size > room or out & {p.get("from_id"), p.get("to_id"), p.get("object_type_id")}:
+            if i["kind"] == "object":
+                out.add(p["id"])
+                skipped.append({"dataset_id": p["dataset_id"], "name": i["evidence"]["dataset"], "error_code": "VAL.ONTOLOGY_TOO_BIG"})
+            continue
+        room -= size
+        keep.append(i)
+    return keep
+
+
 def extract(job) -> dict:
     """payload: dataset_ids (empty: all), ai, by. New proposals replace the undecided ones about the same datasets;
     what a person accepted, edited or rejected in this draft stays and is not proposed again."""
@@ -89,27 +129,21 @@ def extract(job) -> dict:
     if role not in ("owner", "admin", "editor"):
         raise UdcpError("PERM.DENIED", "the person who asked may no longer edit")
     known = {o.dataset_id for o in base.object_types}
-    fks, sources, skipped = _foreign_keys(tid, versions), [], []
-    for did, v in versions.items():
-        if wanted and did not in wanted and did not in known:
-            continue
-        opener = partial(_open, tid, v)
-        try:
-            if not v.row_count or not v.fields:
-                raise UdcpError("DATA.NO_RECORDS", "no rows")
-            opener([])  # also refuses what is too big for an index
-        except UdcpError as e:
-            if e.entry["retryable"]:
-                raise
-            skipped.append({"dataset_id": str(did), "name": v.name, "error_code": e.code})
-            continue
-        sources.append(Source(did, v.name, v.id, v.fields, v.row_count, v.truncated, opener, fks.get(did, [])))
-    items = by_rules(sources, base)
+    fks = _foreign_keys(tid, versions)
+    start = time.monotonic()
+    with budget(start + BUDGET):
+        sources, skipped = _sources(tid, versions, wanted, known, fks)
+        items = by_rules(sources, base)
     ai = {"calls": 0, "dropped": 0, "error_code": None, "not_sent": []}
     if job.payload.get("ai", True) and items:
         from .assistant import complete
         ctx = TenantCtx(tid, role, Principal(by, None))
-        ai = with_ai(items, sources, lambda system, user: complete(ctx, None, system, user)[0])
+
+        def ask(system: str, user: str) -> str:
+            if time.monotonic() > start + AI_UNTIL:
+                raise UdcpError("AI.PROVIDER_UNAVAILABLE", "no time left for an AI call")
+            return complete(ctx, None, system, user)[0]
+        ai = with_ai(items, sources, ask)
     covered = {s.dataset_id for s in sources}
     with tenant_session(tid) as s:
         _fence(s, job)
@@ -135,6 +169,7 @@ def extract(job) -> dict:
         keep = [i for i in items if not (i["kind"] == "object" and i["proposed"]["id"] in gone
                                          or i["kind"] == "link" and _same_link(i["proposed"]) in links
                                          or i["kind"] == "rule" and i["proposed"]["object_type_id"] in gone)]
+        keep = _fitting(keep, skipped)
         if keep:
             s.execute(text("""insert into platform.ontology_proposal_items (tenant_id, ontology_version_id, kind, origin, proposed, evidence)
                 values (:t, :v, :k, :o, cast(:p as jsonb), cast(:e as jsonb))"""),
@@ -191,6 +226,11 @@ def _check_object(tid, d: Definition, o: ObjectType, v) -> tuple[list[dict], lis
     return errors, warnings
 
 
+def _most(issues: list[dict]) -> list[dict]:
+    more = len(issues) - ISSUES
+    return issues if more <= 0 else [*issues[:ISSUES], {"code": issues[ISSUES]["code"], "message": f"그 밖에 {more:,}개가 더 있어요."}]
+
+
 def _checked(tid, d: Definition) -> dict:
     versions = _newest(tid)
     errors, warnings, bindings, links = [], [], {}, []
@@ -204,7 +244,7 @@ def _checked(tid, d: Definition) -> dict:
         try:
             e, w = _check_object(tid, d, o, v)
         except UdcpError as x:
-            if x.code != "VAL.ONTOLOGY_DATA_TOO_BIG":
+            if x.code not in ("VAL.ONTOLOGY_DATA_TOO_BIG", "VAL.ONTOLOGY_CELL_TOO_BIG"):
                 raise
             e, w = [_issue(x.code, f"{o.label}: {x.entry['ko']}", o)], []
         errors += e
@@ -221,8 +261,8 @@ def _checked(tid, d: Definition) -> dict:
         if filled > hit:
             warnings.append(_issue("DATA.INTEGRITY_VIOLATION", f"{x.label}: {a.label} {filled - hit:,}개가 가리키는 {b.label}을(를) 찾지 못했어요."
                                    + ("" if whole else " 데이터가 잘려서 생긴 것일 수 있어요(미검증)."), x, None, filled - hit))
-    return {"checked_at": datetime.now(timezone.utc).isoformat(), "ok": not errors, "bindings": bindings, "errors": errors,
-            "warnings": warnings, "links": links}
+    return {"checked_at": datetime.now(timezone.utc).isoformat(), "ok": not errors, "bindings": bindings, "errors": _most(errors),
+            "warnings": _most(warnings), "links": links}
 
 
 def validate(job) -> dict:
@@ -236,7 +276,8 @@ def validate(job) -> dict:
         v = draft(s)
     if v is None:
         return {"stale": True}
-    out = _checked(tid, Definition.model_validate(v.definition))
+    with budget(time.monotonic() + BUDGET):
+        out = _checked(tid, Definition.model_validate(v.definition))
     with tenant_session(tid) as s:
         _fence(s, job)
         v = draft(s)
@@ -255,6 +296,7 @@ def bind(job) -> dict:
     published definition, and served only if that is still the published one (ADR-0019 §5). Otherwise the version that
     passed before stays, with the reason."""
     tid, did = job.tenant_id, uuid.UUID(job.payload["dataset_id"])
+    end = time.monotonic() + BUDGET
     for _ in range(3):
         with tenant_session(tid) as s:
             pub = published_row(s)
@@ -268,7 +310,8 @@ def bind(job) -> dict:
         for o in d.object_types:
             if o.dataset_id == did and old.get(o.id) != v.id:
                 try:
-                    errors, _ = _check_object(tid, d, o, v)
+                    with budget(end):
+                        errors, _ = _check_object(tid, d, o, v)
                     found[o.id] = errors[0]["code"] if errors else None
                 except UdcpError as e:
                     if e.entry["retryable"]:
@@ -277,8 +320,10 @@ def bind(job) -> dict:
         with tenant_session(tid) as s:
             _fence(s, job)
             now = published_row(s)
-            if now is None or now.id != pub.id:
-                continue  # published meanwhile: that answer was about the old definition
+            newest = s.execute(text("select id from platform.dataset_versions where dataset_id = :d order by created_at desc limit 1"),
+                               {"d": did}).scalar()
+            if now is None or now.id != pub.id or newest != v.id:
+                continue  # published or refreshed meanwhile: that answer was about the old definition or data
             for oid, code in found.items():
                 s.execute(text("""update platform.ontology_bindings set last_error_code = :c, checked_at = now(),
                     dataset_version_id = case when cast(:c as text) is null then :v else dataset_version_id end
