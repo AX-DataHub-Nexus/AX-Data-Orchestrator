@@ -203,6 +203,12 @@
   "recovery_action": "RELOAD",
   "ko": "상태가 이미 변경되었습니다. 새로고침 후 다시 시도하세요."
  },
+ "DATA.DOWNLOAD_BY_HAND": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이 파일은 지금 자동으로 받을 수 없어요. 제공 사이트가 사람 확인(보안문자)을 요구하거나 파일을 주는 방식을 바꿨어요. 원문 페이지에서 직접 내려받아 대화창의 + 버튼으로 올려 주세요."
+ },
  "DATA.DUPLICATE": {
   "status": 409,
   "retryable": false,

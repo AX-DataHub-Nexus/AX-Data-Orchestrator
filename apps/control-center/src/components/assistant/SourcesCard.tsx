@@ -41,6 +41,7 @@ export function SourcesCard({ p, tenant, edit, onPick, onEdit }: { p: Proposal; 
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold leading-snug text-ink"><span className="min-w-0 break-words">{stripEmoji(s.name)}</span><Chip tone={CHIP[kind][1]}>{CHIP[kind][0]}</Chip></p>
                 {s.why ? <p className="text-[14px] leading-relaxed text-body"><span className="font-semibold">왜 맞는지:</span> {stripEmoji(s.why)}</p>
                   : s.description && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(s.description)}</p>}
+                {s.why && s.connect?.form?.access === 'crawl' && s.description && <p className="break-words text-[13px] leading-relaxed text-sub">{stripEmoji(s.description)}</p>}
                 {!!s.missing?.length && <p className="text-[13px] leading-relaxed text-sub"><span className="font-semibold">알아 둘 점:</span> {s.missing.map(stripEmoji).join(' · ')}</p>}
               </div>
               {card && (direct || opened === n) && <ConnectionCard i={card} id={`${p.id}-${n}`} tenant={tenant} edit={edit} onAsk={onPick} bare />}

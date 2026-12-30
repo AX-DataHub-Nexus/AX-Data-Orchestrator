@@ -8,7 +8,7 @@ untrusted data: nothing in it is executed or followed outside the document itsel
 import json
 import re
 import uuid
-from urllib.parse import quote_plus, urljoin, urlsplit
+from urllib.parse import quote_plus, urlencode, urljoin, urlsplit
 
 import yaml
 from fastapi import APIRouter, Depends, Request
@@ -349,3 +349,87 @@ def data_go_kr_detail(url: str) -> dict:
     if query is not None and ("JSON" in out["format"] or "XML" in out["format"]) and len(query) <= 250 and "{" not in path:
         out["path"] = f"{path}?{query}"
     return out
+
+
+FILE_PAGE = re.compile(r"https://www\.data\.go\.kr/data/(\d{1,12})/fileData\.do")
+_FILE_BUTTON = r"fn_fileDataDown\(\s*'%s'\s*,\s*'([^']{1,100})'\s*,\s*'([^']{0,60})'\s*,\s*'(\d{1,6})'"
+READABLE = ("CSV", "TSV", "XLSX", "JSON", "XML", "ZIP")  # what profile.rows_from reads, as the portal names formats
+
+
+def _file_button(html: str, pk: str) -> tuple[str, ...] | None:
+    """(detail id, file id, number) of the page's own download button; none when the agency's site holds the file."""
+    m = re.search(_FILE_BUTTON % pk, html)
+    return m.groups() if m else None
+
+
+def data_go_kr_file_page(url: str) -> dict:
+    """One file entry of data.go.kr as its page describes it (schema.org Dataset): columns, licence, format, cycle.
+    `here`: the portal itself hands the file out; `ready`: and in a format read here. Nothing is downloaded."""
+    m = FILE_PAGE.fullmatch(url)
+    if not m:
+        raise UdcpError("VAL.INVALID_INPUT", "not a data.go.kr file page")
+    html = webtable.decode(webtable.fetch(url, 1024 * 1024))
+    doc: dict = {}
+    for raw in re.findall(r"<script[^>]*ld\+json[^>]*>(.*?)</script>", html, re.S):
+        try:
+            d = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(d, dict) and d.get("@type") == "Dataset":
+            doc = d
+
+    def named(key: str) -> list[dict]:
+        v = doc.get(key)
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+    lic = doc.get("license")
+    fmt = str(doc.get("encodingFormat") or "").upper()[:30]
+    here = _file_button(html, m[1]) is not None
+    return {"title": str(doc.get("name") or "")[:150], "summary": str(doc.get("description") or "")[:600],
+            "keywords": str(doc.get("keywords") or "")[:200], "format": fmt, "updated": str(doc.get("dateModified") or "")[:10],
+            "license": str(lic.get("name") or "")[:80] if isinstance(lic, dict) else "",
+            "cycle": next((str(p.get("value") or "")[:50] for p in named("additionalProperty") if p.get("name") == "업데이트 주기"), ""),
+            "columns": [str(c["name"])[:60] for c in named("variableMeasured") if c.get("name")][:60],
+            "here": here, "ready": here and any(f in READABLE for f in re.split(r"\W+", fmt))}
+
+
+def data_go_kr_file(url: str, budget: int) -> bytes:
+    """The newest file of a data.go.kr file page, got the way the page's own button gets it: no sign-in, robots.txt
+    checked for every address. The file id changes with each upload, so it is looked up every time.
+    The portal asks for a captcha when it wants a person: then this stops, and never asks for the file anyway."""
+    m = FILE_PAGE.fullmatch(url)
+    button = m and _file_button(webtable.decode(webtable.fetch(url, 1024 * 1024)), m[1])
+    if not button:
+        raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the page has no download button of its own")
+    root = "https://www.data.go.kr"
+
+    def ask(path: str, form: dict) -> dict:
+        try:
+            if not webtable.allowed(root + path):
+                raise UdcpError("DATA.ROBOTS_DISALLOWED", "robots.txt disallows this address")
+            r = egress.get(root + path, webtable.HEADERS | {"Content-Type": "application/x-www-form-urlencoded"},
+                           max_body=256 * 1024, method="POST", content=urlencode(form).encode())
+        except UdcpError:
+            raise
+        except Exception as e:  # noqa: BLE001 - DNS, TLS, timeout: one catalog code
+            raise UdcpError(egress.classify_exc(e)[1], type(e).__name__) from None
+        if r.status == 403:  # the page shows its captcha for this
+            raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the portal asks for a person (403)")
+        try:
+            got = json.loads(r.body) if r.status == 200 else None
+        except ValueError:
+            got = None
+        if not isinstance(got, dict):
+            raise UdcpError("NET.UNEXPECTED_RESPONSE", f"HTTP {r.status}")
+        return got
+    detail, file_id, number = button
+    got = ask("/tcs/dss/selectFileDataDownload.do", {"publicDataPk": m[1], "publicDataDetailPk": detail, "atchFileId": file_id,
+                                                     "fileDetailSn": number, "publicDataTyCode": "PR0051"})
+    file = {"atchFileId": str(got.get("atchFileId") or ""), "fileDetailSn": str(got.get("fileDetailSn") or "")}
+    if got.get("status") is not True or not all(re.fullmatch(r"\w{1,60}", v) for v in file.values()):
+        raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the portal gave no file")
+    if ask("/cmm/cmm/check-limit.json", file).get("needCaptcha") is not False:
+        raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the portal asks for a person (captcha)")
+    body = webtable.fetch(f"{root}/cmm/cmm/fileDownload.do?{urlencode(file)}", budget)
+    if len(body) >= budget:
+        raise UdcpError("VAL.FILE_TOO_LARGE", f"file larger than {budget // (1024 * 1024)} MB")
+    return body

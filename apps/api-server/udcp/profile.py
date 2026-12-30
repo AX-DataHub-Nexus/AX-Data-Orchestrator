@@ -263,8 +263,10 @@ def _xml_records(doc: dict, path: str | None) -> list:
     raise UdcpError("DATA.NO_RECORDS", "the source answered with no rows")
 
 
-def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
-    from . import webtable
+def rows_from(body: bytes, path: str | None, cap: int = 10 * 1024 * 1024) -> tuple[list[dict], object]:
+    """(rows, the parsed document) of a response: JSON, XML, a page's table (path table.N), or a file as uploads take it
+    (CSV, TSV, pipes, XLSX, ZIP). cap: bytes a ZIP or XLSX may unpack to. An HTML or text error is never a row."""
+    from . import filerows, webtable
     m = webtable.TABLE_PATH.match(path or "")
     if m and body.lstrip()[:1] == b"<":  # a web page: the n-th HTML table (JSON never starts with <)
         ts = webtable.tables(body)
@@ -272,14 +274,17 @@ def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
         if i >= len(ts):
             raise UdcpError("DATA.NO_RECORDS", f"the page has {len(ts)} tables")
         return ts[i][:MAX_ROWS], None
-    if body[:200].lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<":  # JSON never starts with <
+    if re.match(rb"(?:\xef\xbb\xbf)?\s*<", body):  # JSON never starts with <; some pages open with many blank lines
         doc = xml_doc(body)
         recs = _xml_records(doc, path)
     else:
         try:
             doc = json.loads(body)
         except (ValueError, RecursionError):
-            raise UdcpError("DATA.NO_RECORDS", "response is not JSON or XML") from None
+            # a path into the document says JSON or XML was expected: then text is an error message, not a table
+            if (path and not m) or (got := filerows.from_body(body, cap)) is None:
+                raise UdcpError("DATA.NO_RECORDS", "response is not JSON, XML or a table file") from None
+            return got, None
         recs = records(doc, path)
     return [flatten(r) for r in recs[:MAX_ROWS]], doc
 

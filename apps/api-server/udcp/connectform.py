@@ -143,6 +143,15 @@ def for_page(got: dict) -> dict | None:
         note="robots.txt가 막은 페이지는 읽지 않아요. 사이트 이용약관도 확인해 주세요.")
 
 
+def for_file(name: str, url: str, note: str) -> dict | None:
+    """An address that answers with a whole file: nothing to choose, its path is all there is."""
+    u = urlsplit(url)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    if u.scheme != "https" or not re.fullmatch(PATH, path):
+        return None
+    return form(name, "{path}", [path_field(path)], access="crawl", note=note)
+
+
 def _ok(f: dict, v: str) -> str | None:
     """Korean error for one value, or None."""
     if not v:
@@ -248,4 +257,5 @@ def data_go_kr(path: str, records_path: str = "", region: str = "", period: str 
         extra.append(field("DEAL_YMD", "계약한 달", raw=True, pattern=r"^(20\d\d(0[1-9]|1[0-2])|\{(this|last)_month\})$", value=_month(period),
                            help="202511처럼 여섯 자리로 적어요. {last_month}는 가져올 때마다 지난달로 바뀌어요."))
     spec = preset_values("data_go_kr", service_path=service, query=query, records_path=records_path)
-    return spec | {"fields": spec["fields"] + extra}, say  # after query: build_path fills in this order
+    # name_by: what tells one import from the next of the same source; the console puts it in the dataset's name
+    return spec | {"fields": spec["fields"] + extra, "name_by": [f["name"] for f in extra]}, say  # after query: build_path fills in this order
