@@ -1,4 +1,4 @@
-import type { AiModels, Connection, ConnState, Preset } from './api'
+import type { AiModels, Connection, ConnState, DatasetSummary, Preset } from './api'
 import type { Tone } from './ui'
 
 export const STATE: Record<ConnState, [string, Tone]> = {
@@ -95,4 +95,15 @@ export const toNum = (v: unknown) => {
   if (typeof v !== 'string' || !/^\s*-?[\d,]*\.?\d+\s*$/.test(v)) return null
   const n = Number(v.replace(/,/g, ''))
   return Number.isFinite(n) ? n : null
+}
+
+// How fresh the last good version is. Quiet when it is on time; a chip only when it is late.
+// shortcut: judged from version_at and the schedule only (the API has no auto-pause flag yet); add one when it does.
+export function freshness(s: DatasetSummary, now: number): string | null {
+  if (!s.version_at || s.source.upload) return null  // a file has no source to be late against
+  const hours = (now - new Date(s.version_at).getTime()) / 3_600_000
+  const late = s.sync_every_hours ? hours > s.sync_every_hours * 2 + 1 : hours > 24 * 7
+  if (!late) return null
+  const days = Math.floor(hours / 24)
+  return `${days >= 1 ? `${days}일` : `${Math.floor(hours)}시간`} 전 데이터${s.sync_every_hours ? ' · 새로고침 늦어짐' : ''}`
 }

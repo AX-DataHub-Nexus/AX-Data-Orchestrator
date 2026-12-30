@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Connection, type DatasetSummary, type Preset, type Role } from '../lib/api'
 import { Icon } from '../lib/icons'
-import { ago, JOB, unusable } from '../lib/labels'
+import { ago, freshness, JOB, unusable } from '../lib/labels'
 import { navigate } from '../lib/nav'
 import { Tabs } from '../lib/tabs'
 import { btn, Card, Chip, Empty, ErrorBox, inputMd, PageTitle, Skeleton } from '../lib/ui'
@@ -10,17 +10,6 @@ import { UploadCard } from '../components/assistant/UploadCard'
 import { Detail } from '../components/data/DatasetDetail'
 import { Browser } from '../components/data/CatalogBrowser'
 import { NewHttpDataset } from '../components/data/NewHttpDataset'
-
-// How fresh the last good version is. Quiet when it is on time; a chip only when it is late.
-// shortcut: judged from version_at and the schedule only (the API has no auto-pause flag yet); add one when it does.
-function freshness(s: DatasetSummary, now: number): string | null {
-  if (!s.version_at || s.source.upload) return null  // a file has no source to be late against
-  const hours = (now - new Date(s.version_at).getTime()) / 3_600_000
-  const late = s.sync_every_hours ? hours > s.sync_every_hours * 2 + 1 : hours > 24 * 7
-  if (!late) return null
-  const days = Math.floor(hours / 24)
-  return `${days >= 1 ? `${days}일` : `${Math.floor(hours)}시간`} 전 데이터${s.sync_every_hours ? ' · 새로고침 늦어짐' : ''}`
-}
 
 const param = (k: string) => new URLSearchParams(window.location.search).get(k)
 

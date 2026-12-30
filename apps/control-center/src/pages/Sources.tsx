@@ -16,7 +16,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [presets, setPresets] = useState<Preset[]>([])
   const [error, setError] = useState<unknown>(null)
   const [adding, setAdding] = useState(false)
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(() => new URLSearchParams(window.location.search).get('connection'))  // ?connection=: opened from the home map
   const [rotating, setRotating] = useState<Connection | null>(null)
   const [editing, setEditing] = useState<Connection | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
