@@ -222,14 +222,16 @@ def _lock_ontology(s, tid) -> None:
     lock(s, tid)
 
 
-def _queue_bind(s, tid, did) -> None:
+def _queue_bind(s, tid, did, unchanged=None) -> None:
     """Published object types that read this dataset move to its new version once ontology.bind has checked it. A bind
-    that already runs may have looked at the version before, so only a waiting one counts."""
+    that already runs may have looked at the version before, so only a waiting one counts.
+    unchanged: the version a refresh found again; bound types behind it without a reason had a bind that failed."""
     s.execute(text("""insert into platform.jobs (tenant_id, kind, payload)
         select :t, 'ontology.bind', jsonb_build_object('dataset_id', cast(:d as text))
-        where exists (select 1 from platform.ontology_bindings where dataset_id = cast(:d as uuid))
+        where exists (select 1 from platform.ontology_bindings where dataset_id = cast(:d as uuid)
+                      and (cast(:v as uuid) is null or dataset_version_id <> :v and last_error_code is null))
           and not exists (select 1 from platform.jobs where kind = 'ontology.bind' and dataset_id = :d and state in ('QUEUED', 'RETRYING'))"""),
-        {"t": tid, "d": str(did)})
+        {"t": tid, "d": str(did), "v": unchanged})
 
 
 def _source_spec(body: DatasetIn, preset: dict) -> dict:
@@ -718,12 +720,12 @@ def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(te
     no run lands a version on a dataset that is gone. Pipelines that read it fail on their next run (not found)."""
     require_role(ctx, EDITORS)
     with tenant_session(ctx.tenant_id) as s:
+        _lock_ontology(s, ctx.tenant_id)  # before the row: publish takes them in this order
         d = s.execute(text("select name from platform.datasets where id = :d for update"), {"d": did}).one_or_none()
         if d is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         if _active_job(s, did):
             raise UdcpError("CONFLICT.DATASET_BUSY", "an ingest is waiting or running")
-        _lock_ontology(s, ctx.tenant_id)
         if s.execute(text("select 1 from platform.ontology_bindings where dataset_id = :d limit 1"), {"d": did}).first():
             raise UdcpError("CONFLICT.USED_BY_ONTOLOGY", "a published object type reads this dataset")
         keys = s.execute(text("delete from platform.dataset_versions where dataset_id = :d returning raw_key, data_key"),
@@ -1085,6 +1087,8 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
     if last is not None and last.content_sha256 == digest:  # same rows as the latest version: nothing new to keep
         # but the source may have grown past a limit, or come back under it: only the mark changes
         with tenant_session(tid) as s:
+            _lock_ontology(s, tid)
+            _queue_bind(s, tid, did, unchanged=last.id)
             changed = s.execute(text("""update platform.dataset_versions set truncated = :c where id = :v and truncated is distinct from :c
                 and exists (select 1 from platform.jobs where id = :j and lease_owner = :me and lease_until > now())"""),
                 {"c": truncated, "v": last.id, "j": job.id, "me": job.owner}).rowcount
@@ -1107,6 +1111,9 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
     raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
     data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl.gz", stored)
     with tenant_session(tid) as s:
+        # before the insert, whose FK locks the dataset row (delete_dataset), and before pruning: a publish may be
+        # binding the oldest version right now
+        _lock_ontology(s, tid)
         # fenced like the worker's transitions: a run that lost its lease (reaper, deadline) must not land a version
         landed = s.execute(text("""insert into platform.dataset_versions (id, tenant_id, dataset_id, job_id, raw_key,
             data_key, row_count, fields, profile, suggestions, content_sha256, bytes, truncated)
@@ -1117,7 +1124,6 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
              "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "b": size, "me": job.owner,
              "cut": truncated}).rowcount
         if landed:
-            _lock_ontology(s, tid)  # before pruning: a publish may be binding the oldest version right now
             record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
             old = s.execute(text("""delete from platform.dataset_versions where id in (select id from platform.dataset_versions
                 where dataset_id = :d order by created_at desc offset :k)
