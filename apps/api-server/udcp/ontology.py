@@ -25,12 +25,12 @@ from .connections import EDITORS
 from .datasets import MAX_DATASETS
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
-from .ontology_model import MAX_DEFINITION, Definition, LinkType, ObjectType, Property, Rule, RuleProposal, check
+from .ontology_model import MAX_DEFINITION, Definition, LinkType, ObjectType, Property, Rule, RuleProposal, check, index_columns
 from .ontology_sql import View, key_parts
 from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1/ontology")
-EXTRACTS_PER_DAY, DRAFTS_PER_DAY, CHECKS_PER_DAY = 3, 20, 60  # per workspace
+EXTRACTS_PER_DAY, DRAFTS_PER_DAY, CHECKS_PER_DAY = 3, 10, 60  # per workspace
 PAGE = 50
 OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "contains", "empty", "not_empty")
 OPEN = "('DRAFT', 'READY')"
@@ -115,6 +115,7 @@ class Evidence(BaseModel):
     matched: int | None = None
     inclusion: float | None = None
     verified: bool | None = None  # false: 미검증, one side is cut
+    skipped_columns: list[str] | None = None  # left out of an object proposal: past the 200th, or a name over 300 characters
     broken: int | None = None  # rows that break the proposed rule
 
 
@@ -241,7 +242,7 @@ def published_row(s):
 
 
 def new_draft(s, tid, by: str, d: Definition, trace=None):
-    if not ratelimit.take(tid, "ontology_draft", DRAFTS_PER_DAY, 86400):  # each may hold 1 MB of a shared 1 GB
+    if not ratelimit.take(tid, "ontology_draft", DRAFTS_PER_DAY, 86400):  # each may hold MAX_DEFINITION of the 0.5 GB all workspaces share
         raise UdcpError("RATE.DAILY_ONTOLOGY", f"{DRAFTS_PER_DAY} new drafts a day")
     r = s.execute(text("""insert into platform.ontology_versions (tenant_id, version_no, definition, created_by)
         select :t, coalesce(max(version_no), 0) + 1, cast(:d as jsonb), :by from platform.ontology_versions returning *"""),
@@ -252,8 +253,8 @@ def new_draft(s, tid, by: str, d: Definition, trace=None):
 
 def dump(d: BaseModel) -> str:
     out = json.dumps(d.model_dump(mode="json"), ensure_ascii=False)
-    if len(out) > MAX_DEFINITION:
-        raise UdcpError("VAL.ONTOLOGY_TOO_BIG", f"definition over {MAX_DEFINITION} characters")
+    if len(out.encode()) > MAX_DEFINITION:
+        raise UdcpError("VAL.ONTOLOGY_TOO_BIG", f"definition over {MAX_DEFINITION} bytes")
     return out
 
 
@@ -307,8 +308,7 @@ def _item_out(r) -> Item:
 
 # ---- published ontology ------------------------------------------------------------------------------------------
 
-BOUND = """select b.object_type_id, b.dataset_id, b.dataset_version_id, b.last_error_code, b.checked_at, v.row_count, v.fields,
-                  v.data_key, v.truncated, v.created_at as data_at,
+BOUND = """select b.object_type_id, b.dataset_id, b.dataset_version_id, b.last_error_code, b.checked_at, v.row_count, v.truncated, v.created_at as data_at,
                   exists (select 1 from platform.dataset_versions n where n.dataset_id = b.dataset_id
                           and n.created_at > v.created_at) as newer_data
            from platform.ontology_bindings b join platform.dataset_versions v on v.id = b.dataset_version_id"""
@@ -330,8 +330,9 @@ def get_ontology(ctx: TenantCtx = Depends(tenant)):
 def list_versions(ctx: TenantCtx = Depends(tenant)):
     person(ctx)
     with tenant_session(ctx.tenant_id) as s:
-        return [_version_out(r) for r in s.execute(text(
-            "select * from platform.ontology_versions where state <> 'DISCARDED' order by version_no desc limit 50"))]
+        return [dict(r) for r in s.execute(text("""select id, version_no, state, created_by, created_at, published_by, published_at,
+            jsonb_array_length(definition->'object_types') as object_types, jsonb_array_length(definition->'link_types') as link_types
+            from platform.ontology_versions where state <> 'DISCARDED' order by version_no desc limit 50""")).mappings()]
 
 
 @router.get("/versions/{vid}", response_model=VersionDetail)
@@ -497,6 +498,10 @@ def _move_item(s, ctx: TenantCtx, r, to: str, final, trace) -> None:
                        reason_code="user.decided", trace_id=trace)
     s.execute(text("update platform.ontology_proposal_items set decided_by = :by, final = cast(:f as jsonb) where id = :i"),
               {"by": None if to == "PROPOSED" else ctx.principal.sub, "f": dump(final) if final else None, "i": r.id})
+    # the draft holds each accepted one, but PUT /draft can take them out again: together they get one definition's room
+    if final and s.execute(text("select sum(octet_length(final::text)) from platform.ontology_proposal_items where ontology_version_id = :v"),
+                           {"v": r.ontology_version_id}).scalar_one() > MAX_DEFINITION:
+        raise UdcpError("VAL.ONTOLOGY_TOO_BIG", f"edited proposals over {MAX_DEFINITION} bytes")
 
 
 def _identity(x) -> tuple:
@@ -585,8 +590,8 @@ def publish(body: RowVersion, request: Request, ctx: TenantCtx = Depends(tenant)
         if len(kept) != len(set(checked.values())):
             raise UdcpError("VAL.ONTOLOGY_NOT_CHECKED", "a checked dataset version is gone; check again")
         old = published_row(s)
+        check(d, Definition.model_validate(old.definition) if old else None)  # names published once stay
         if old:
-            check(d, Definition.model_validate(old.definition))  # names published once stay
             transition(s, "ontology_version", old.id, "RETIRED", expected_version=old.row_version, actor_type="user",
                        actor_id=me, reason_code="user.replaced", trace_id=trace)
         transition(s, "ontology_version", v.id, "PUBLISHED", expected_version=v.row_version, actor_type="user",
@@ -604,17 +609,6 @@ def publish(body: RowVersion, request: Request, ctx: TenantCtx = Depends(tenant)
 
 # ---- objects -----------------------------------------------------------------------------------------------------
 
-def index_columns(d: Definition, o: ObjectType) -> set[tuple[str, ...]]:
-    """Column groups of o's dataset that lookups go through: its key and its side of every link."""
-    out = {tuple(o.key)}
-    for x in d.link_types:
-        if x.from_id == o.id:
-            out.add(tuple(c.from_column for c in x.on))
-        if x.to_id == o.id:
-            out.add(tuple(c.to_column for c in x.on))
-    return out
-
-
 def index_of(tid, v, columns=(), wait: float | None = objindex.WAIT) -> str:
     """The index file of a dataset version row (data_key, row_count, fields), read under this tenant's RLS."""
     if not v.data_key.startswith(f"data/{tid}/"):  # belt and braces, as datasets._version
@@ -622,9 +616,12 @@ def index_of(tid, v, columns=(), wait: float | None = objindex.WAIT) -> str:
     return objindex.path_of(v.data_key, v.row_count, [f["name"] for f in v.fields or []], columns, wait)
 
 
-@lru_cache(maxsize=16)
-def _parsed(_vid: uuid.UUID, definition: str) -> Definition:  # up to 1 MB and never changed once published
-    return Definition.model_validate_json(definition)
+@lru_cache(maxsize=4)  # up to about 10 MB each as objects
+def _parsed(tid: uuid.UUID, vid: uuid.UUID) -> Definition:
+    """A published definition never changes, so it is read from the database once."""
+    with tenant_session(tid) as s:
+        return Definition.model_validate_json(s.execute(text("select definition::text from platform.ontology_versions where id = :i"),
+                                                        {"i": vid}).scalar_one())
 
 
 @dataclass
@@ -674,11 +671,14 @@ class Live:
 def _live(ctx: TenantCtx) -> Live:
     with tenant_session(ctx.tenant_id) as s:  # RLS decides what exists before any file is opened
         # one statement: a publish between two reads must not pair one definition with the other's bindings
-        rows = s.execute(text(f"""select p.id, p.version_no, p.definition::text as definition, b.*
-            from platform.ontology_versions p left join ({BOUND}) b on true where p.state = 'PUBLISHED'""")).all()
+        rows = s.execute(text("""select p.id, p.version_no, b.object_type_id, b.dataset_version_id, v.data_key, v.row_count, v.truncated,
+                (select jsonb_agg(jsonb_build_object('name', f->'name') order by n)
+                 from jsonb_array_elements(v.fields) with ordinality x(f, n)) as fields
+            from platform.ontology_versions p left join platform.ontology_bindings b on b.tenant_id = p.tenant_id
+            left join platform.dataset_versions v on v.id = b.dataset_version_id where p.state = 'PUBLISHED'""")).all()
     if not rows:
         raise UdcpError("VAL.NOT_FOUND", "nothing is published yet")
-    return Live(ctx.tenant_id, rows[0].version_no, rows[0].id, _parsed(rows[0].id, rows[0].definition), {b.object_type_id: b for b in rows})
+    return Live(ctx.tenant_id, rows[0].version_no, rows[0].id, _parsed(ctx.tenant_id, rows[0].id), {b.object_type_id: b for b in rows})
 
 
 def _key(o: ObjectType, key: str) -> list[tuple[str, str]]:
@@ -764,7 +764,7 @@ def _prop_schema(p: Property, rules: list[Rule]) -> dict:
     out = {**_JSON_TYPE.get(p.type, {"type": [p.type, "null"]}), "title": p.label}
     about = " ".join(x for x in (p.description, f"단위: {p.unit}" if p.unit else "", "개인정보" if p.pii else "") if x)
     values = next((r.values for r in rules if r.kind == "allowed" and r.property == p.api_name), None)
-    return out | ({"description": about} if about else {}) | ({"examples": values[:5]} if values else {})
+    return out | ({"description": about} if about else {}) | ({"examples": values[:5]} if values and not p.pii else {})
 
 
 @router.get("/openapi.json")

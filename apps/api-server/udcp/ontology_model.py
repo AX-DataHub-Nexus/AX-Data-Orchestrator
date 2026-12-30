@@ -14,7 +14,13 @@ PropertyType = Literal["string", "integer", "number", "boolean", "date", "dateti
 Op = Literal["eq", "ne", "gt", "gte", "lt", "lte", "contains", "empty", "not_empty"]  # as in pipeline filters
 Scalar = str | int | float | bool
 NUMERIC = ("integer", "number")
-MAX_OBJECTS, MAX_LINKS, MAX_PROPERTIES, MAX_DEFINITION = 30, 60, 200, 1024 * 1024
+MAX_OBJECTS, MAX_LINKS, MAX_PROPERTIES = 30, 60, 200
+MAX_DEFINITION = 512 * 1024  # bytes; 30 objects of 25 columns with a rule on each take 393 KB
+MAX_RULES = 1000  # in all: the check scans every row once per rule
+MAX_ALLOWED = 5000  # values of `allowed` rules per object type: each takes up to 2 of SQLite's 32,766 variables in one read
+MAX_OBJECT_RULES = 400
+MAX_DERIVED, MAX_TEXT = 20, 200  # per object type; characters in a derived property's own text
+MAX_INDEXES = 20  # column groups per object type
 
 
 class Strict(BaseModel):
@@ -77,7 +83,7 @@ class ObjectType(Strict):
     key: list[str] = Field(max_length=3)  # source columns; may be empty only in a proposal nobody accepted yet
     title_property: str | None = None
     properties: list[Property] = Field(min_length=1, max_length=MAX_PROPERTIES)
-    rules: list[Rule] = Field(default_factory=list, max_length=400)
+    rules: list[Rule] = Field(default_factory=list, max_length=MAX_OBJECT_RULES)
 
 
 class ColumnPair(Strict):
@@ -167,7 +173,32 @@ def check_link(link: LinkType, d: Definition) -> None:
             raise UdcpError("VAL.INVALID_INPUT", f"{link.api_name}: a link column is not a property of {side.api_name}")
 
 
+def index_columns(d: Definition, o: ObjectType) -> set[tuple[str, ...]]:
+    """Column groups of o's dataset that lookups go through: its key and its side of every link."""
+    out = {tuple(o.key)}
+    for x in d.link_types:
+        if x.from_id == o.id:
+            out.add(tuple(c.from_column for c in x.on))
+        if x.to_id == o.id:
+            out.add(tuple(c.to_column for c in x.on))
+    return out
+
+
+def check_size(d: Definition) -> None:
+    """What a read or a check costs, refused when a draft is saved. Not Field limits: those cannot say why in Korean."""
+    if len(d.object_types) > MAX_OBJECTS or len(d.link_types) > MAX_LINKS or sum(len(o.rules) for o in d.object_types) > MAX_RULES:
+        raise UdcpError("VAL.ONTOLOGY_TOO_BIG", f"over {MAX_OBJECTS} object types, {MAX_LINKS} links or {MAX_RULES} rules")
+    for o in d.object_types:
+        if len(o.rules) > MAX_OBJECT_RULES or sum(len(r.values or ()) for r in o.rules) > MAX_ALLOWED or len(index_columns(d, o)) > MAX_INDEXES:
+            raise UdcpError("VAL.ONTOLOGY_TOO_BIG", f"{o.api_name}: over {MAX_OBJECT_RULES} rules, {MAX_ALLOWED} allowed values or {MAX_INDEXES} link columns")
+        derived = [p.derived for p in o.properties if p.derived]
+        own = [v for x in derived for v in (x.value, x.then, x.otherwise)]
+        if len(derived) > MAX_DERIVED or any(isinstance(v, str) and len(v) > MAX_TEXT or isinstance(v, int) and abs(v) >= 2**63 for v in own):
+            raise UdcpError("VAL.ONTOLOGY_DERIVED_LIMIT", f"{o.api_name}: over {MAX_DERIVED} derived properties or {MAX_TEXT} characters")
+
+
 def check(d: Definition, published: Definition | None = None) -> None:
+    check_size(d)
     _unique([o.api_name for o in d.object_types], "object type")
     _unique([x.api_name for x in d.link_types], "link type")
     _unique([str(x.id) for x in [*d.object_types, *d.link_types]], "id")

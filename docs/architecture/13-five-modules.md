@@ -24,6 +24,8 @@
 
 - 화면 흐름: `/extract` → `/runs`로 진행 확인 → `/draft`의 제안을 **객체 먼저**, 그다음 관계와 규칙 순으로 승인 → `/draft/validate` → `/draft/publish`.
 - `row_version`이 어긋나면 409 `CONFLICT.CONCURRENT_UPDATE`다. 새로 읽고 다시 시도한다. 제안에는 제안의, 초안에는 초안의 `row_version`을 보낸다.
+- 한도(ADR-0019 §16)를 넘는 저장·승인은 거절된다. 오류의 한국어 문구를 그대로 보여 주면 된다: `VAL.ONTOLOGY_TOO_BIG`(413), `VAL.ONTOLOGY_DERIVED_LIMIT`(422). 목록 조회는 `VAL.ONTOLOGY_PAGE_TOO_BIG`(413, `limit`을 줄인다)과 `RATE.LIMITED`(429)를, 작업은 `VAL.ONTOLOGY_TOO_SLOW`를 낼 수 있다.
+- 제안의 `evidence.skipped_columns`(새로 더함, 없으면 `null`)는 객체에 넣지 못한 열 이름이다. 검사 결과의 `errors`와 `warnings`는 각각 200개까지이고, 넘으면 끝에 "그 밖에 N개" 항목이 하나 붙는다(`target_id`가 `null`).
 - `truncated`는 `true` 잘림, `false` 전부, `null` 모름이다. 오류의 한국어 문구는 `packages/shared/errors/catalog.json`에 있다.
 
 ## 1. 요약
