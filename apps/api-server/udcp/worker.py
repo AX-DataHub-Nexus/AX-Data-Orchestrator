@@ -26,17 +26,16 @@ from typing import Callable
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
-from . import billing, datasets, metrics, notify, ratelimit, storage, tracing, vault
+from . import alerts, billing, datasets, metrics, notify, ontology_jobs, ratelimit, storage, tracing, vault
 from .audit import record
-from .errors import UdcpError
+from .config import SWEEP_EVERY
+from .errors import CATALOG, UdcpError
 from .provisioning import system_engine
 from .redact import install as install_redaction
 from .state_machine import transition
 
 log = logging.getLogger("udcp.worker")
 LEASE, HEARTBEAT, IDLE, MIN_WAIT = 60, 20, 1.0, 5.0
-# Housekeeping period, and the longest the sweeper sleeps. Production on Neon: 3600, so the DB can suspend (ADR-0016 §2).
-SWEEP_EVERY = int(os.environ.get("UDCP_SWEEP_EVERY", "30"))
 # Set after every app-engine commit (start_inprocess) and every sweep: a slot waiting on it claims a new job at once.
 wake = threading.Event()
 # shortcut: one per-attempt run limit for every kind; give HANDLERS their own limits when a kind needs longer
@@ -44,7 +43,9 @@ DEADLINE = 15 * 60
 ME = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 FENCE = "and lease_owner = :me and lease_until > now()"
 # kind -> handler(job) -> result dict. Use tenant_session(job.tenant_id) for tenant data; the payload is untrusted. Raise UdcpError for a known failure; its catalog entry decides retry.
-HANDLERS: dict[str, Callable[["Job"], dict | None]] = {"dataset.ingest": datasets.ingest}
+HANDLERS: dict[str, Callable[["Job"], dict | None]] = {
+    "dataset.ingest": datasets.ingest, "ontology.extract": ontology_jobs.extract, "ontology.validate": ontology_jobs.validate,
+    "ontology.bind": ontology_jobs.bind}
 
 
 @dataclass
@@ -132,6 +133,8 @@ def run(job: Job) -> str:
                 next_attempt_at = case when :to = 'RETRYING' then now() + make_interval(secs => :b) else next_attempt_at end
                 where id = :id and lease_owner = :me"""),
                       {"r": json.dumps(result), "to": to, "b": _backoff(job.attempt), "id": job.id, "me": ME})
+        if to == "FAILED" and CATALOG[reason]["status"] == 500:  # out of retries on our own fault, not the source's
+            alerts.report(reason, f"job {job.kind}", job.trace_id)
         return to
     except UdcpError as e:
         if e.code != "CONFLICT.STATE_CHANGED":
@@ -168,11 +171,13 @@ def _reap_one(s, r) -> None:
     _move(s, r.id, to, r.row_version, "RECOVERY.LEASE_EXPIRED", fenced=False)
     s.execute(text("update platform.jobs set lease_owner = null, lease_until = null, "
                    "next_attempt_at = now() + make_interval(secs => :b) where id = :id"), {"b": _backoff(r.attempt), "id": r.id})
+    if to == "FAILED":  # every attempt lost its worker (crash, out of memory)
+        alerts.report("INTERNAL.UNEXPECTED", f"job {r.kind}", r.trace_id)
 
 
 def reap() -> int:
     """Jobs whose lease ran out (worker crashed or hung) -> RETRYING, or FAILED when no attempts are left."""
-    return _each("reap", """select id, row_version, attempt, max_attempts from platform.jobs
+    return _each("reap", """select id, kind, trace_id, row_version, attempt, max_attempts from platform.jobs
         where state in ('INITIALIZING', 'RUNNING') and lease_until < now() and id <> all(cast(:bad as uuid[]))
         order by lease_until for update skip locked limit 1""", _reap_one)
 
@@ -227,7 +232,7 @@ def expire_secrets() -> int:
 
 # Deleted with the workspace, children first. Kept by law or for evidence: payments, top-ups and the credit ledger and
 # balance (billing records), audit events, state history, AI usage. The tenants row stays as an anonymised DELETED tombstone.
-PURGE_TABLES = ("conversation_messages", "conversations", "dataset_versions", "datasets", "briefs", "jobs", "idempotency_keys", "outbox",
+PURGE_TABLES = ("conversation_messages", "conversations", "ontology_bindings", "ontology_proposal_items", "ontology_versions", "dataset_versions", "datasets", "briefs", "jobs", "idempotency_keys", "outbox",
                 "secret_versions", "webhook_events", "connections", "ai_keys", "api_tokens", "pipelines", "invitations", "memberships")
 
 
@@ -236,6 +241,7 @@ def _purge_one(s, r) -> None:
     keys = storage.keys(f"raw/{r.id}/") + storage.keys(f"data/{r.id}/") + storage.keys(f"staging/{r.id}/")
     for k in keys:
         storage.delete(k)
+        datasets._forget(k)  # copies in this process's temp directory
     for table in PURGE_TABLES:
         s.execute(text(f"delete from platform.{table} where tenant_id = :t"), {"t": r.id})
     schemas = s.execute(text("select platform.drop_tenant_schemas(:s)"), {"s": r.slug}).scalar_one()  # ADR-0007 data layers
@@ -297,6 +303,13 @@ def expire_webhook_events() -> int:
 
 # Retention of operational rows (0024). Not here: audit events (prune_audit keeps the chain), billing records.
 PRUNE = {
+    # up to 0.5 MB each in a database all workspaces share: discarded drafts, and published ones past the newest 10
+    "ontology_proposal_items": """updated_at < now() - interval '1 day' and (state = 'SUPERSEDED' or exists (
+        select 1 from platform.ontology_versions v where v.id = ontology_version_id and v.state in ('DISCARDED', 'RETIRED')))""",
+    "ontology_versions": """updated_at < now() - interval '1 day' and not exists (
+        select 1 from platform.ontology_proposal_items i where i.ontology_version_id = ontology_versions.id)
+        and (state = 'DISCARDED' or state = 'RETIRED' and (select count(*) from platform.ontology_versions n
+             where n.tenant_id = ontology_versions.tenant_id and n.state = 'RETIRED' and n.version_no > ontology_versions.version_no) >= 10)""",
     "waitlist": "created_at < now() - interval '90 days'",  # M4: refused sign-ups kept 90 days
     "outbox": "published_at < now() - interval '7 days'",
     "idempotency_keys": "expires_at < now() - interval '1 day'",
@@ -321,20 +334,36 @@ def prune_tables() -> int:
     return n
 
 
-PAUSE_AFTER = 3  # consecutive failed scheduled ingests before the schedule turns itself off
+PAUSE_AFTER = 3  # consecutive ingests that failed for a cause only a person can fix, before the schedule turns itself off
+
+
+def _passes(code: str) -> bool:
+    """A failure that ends without anyone's help (a source that is down, a limit that reopens): not a reason to pause."""
+    return code.startswith("RATE.") or CATALOG.get(code, CATALOG["INTERNAL.UNEXPECTED"])["retryable"]
 
 
 def _sync_one(s, r) -> None:
     # A schedule that cannot succeed stops instead of failing every slot: the connection has no usable key, or the
-    # last PAUSE_AFTER runs all failed (each failure already mailed the managers, notify._job_mail).
+    # last PAUSE_AFTER runs all failed and none of them would pass by itself. notify._paused_mail tells the managers.
     unusable = s.execute(text("select state in ('NOT_CONFIGURED', 'DISABLED') from platform.datasets d "
                               "join platform.connections c on c.id = d.connection_id where d.id = :d"), {"d": r.id}).scalar()
-    last = s.execute(text("""select state from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
-        order by created_at desc limit :n"""), {"d": str(r.id), "n": PAUSE_AFTER}).scalars().all()
-    if unusable or (len(last) == PAUSE_AFTER and all(x == "FAILED" for x in last)):
+    last = s.execute(text("""select state, coalesce(result->>'error_code', 'INTERNAL.UNEXPECTED') as code, created_at
+        from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
+        order by created_at desc limit :n"""), {"d": str(r.id), "n": PAUSE_AFTER}).all()
+    stuck = len(last) == PAUSE_AFTER and all(x.state == "FAILED" and not _passes(x.code) for x in last)
+    # switched on again after a pause: failures from before that pause do not count twice
+    if stuck and not unusable and s.execute(text("""select 1 from audit.audit_events where tenant_id = :t and target_id = :d
+            and action = 'dataset.schedule_paused' and occurred_at > :since limit 1"""),
+                                            {"t": r.tenant_id, "d": str(r.id), "since": last[-1].created_at}).first():
+        stuck = False
+    if unusable or stuck:
+        code = "VAL.SECRET_REQUIRED" if unusable else last[0].code
         s.execute(text("update platform.datasets set sync_every_hours = null, next_sync_at = null where id = :d"), {"d": r.id})
         record(s, r.tenant_id, "system:scheduler", "dataset.schedule_paused", "dataset", str(r.id),
-               {"reason": "connection_unusable" if unusable else "repeated_failures"})
+               {"reason": "connection_unusable" if unusable else "repeated_failures", "error_code": code})
+        s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+            values (:t, 'dataset', :d, 'udcp.dataset.schedule_paused', cast(:p as jsonb))"""),
+                  {"t": r.tenant_id, "d": r.id, "p": json.dumps({"event": "dataset.schedule_paused", "error_code": code})})
         return
     datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
     # From now, not from the missed slot: a worker that was down queues one refresh, not a backlog.
@@ -364,7 +393,7 @@ def alive() -> int:
 
 
 def sweep() -> None:
-    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring):
+    for task in (alive, reap, time_out, promote, expire_secrets, purge_tenants, sync_datasets, expire_conversations, expire_webhook_events, prune_tables, prune_audit, reconcile_topups, notify.relay, notify.warn_expiring, alerts.flush):
         try:
             if done := task():
                 log.info("%s: %d", task.__name__, done)
@@ -396,12 +425,18 @@ def next_wait() -> float:
 def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Callable[[], None], Callable[[], None]]:
     """The sweeper and one job slot, shared by main() and start_inprocess(). `idle` is how a slot waits when the
     queue is empty."""
+    # Set when a job ends (its retry, mail and webhook are due sooner than the sweeper planned) and when a slot stops.
+    # Never by a mere commit: an idle Neon database stays asleep.
+    ended = threading.Event()
+
     def sweeper() -> None:  # own thread: a long job must not hold back lease recovery or key expiry
         while True:
             sweep()
             metrics.beat["t"] = time.time()
             wake.set()  # promote may have queued retries
-            if stopping.wait(next_wait()):
+            ended.wait(next_wait())
+            ended.clear()  # before the check: a slot sets it after `stopping`
+            if stopping.is_set():
                 return
 
     def slot() -> None:
@@ -412,11 +447,15 @@ def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Calla
                 if job is None:
                     idle()
                     continue
-                with tracing.job_span(f"job {job.kind}", job.trace_id):
-                    log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+                try:
+                    with tracing.job_span(f"job {job.kind}", job.trace_id):
+                        log.info("job %s kind=%s attempt=%d -> %s", job.id, job.kind, job.attempt, run(job))
+                finally:
+                    ended.set()
             except Exception:  # DB outage or a bug: keep the worker alive, back off; the reaper recovers a claimed job
                 log.exception("worker loop error")
                 stopping.wait(5)
+        ended.set()  # stop the sweeper too
     return sweeper, slot
 
 

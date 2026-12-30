@@ -24,8 +24,8 @@ from .auth import TenantCtx, tenant
 from .connections import EDITORS, _take_test_slot, classify, unsealed
 from .db import tenant_session
 from .errors import UdcpError
-from .presets import PRESETS
-from .profile import PII, pii_column  # noqa: F401 - pii_column re-exported for pipelines/tuning
+from .presets import PRESETS, QUERY_KINDS
+from .profile import pii_column, pii_kind  # noqa: F401 - re-exported for pipelines/tuning
 
 router = APIRouter(prefix="/api/v1")
 
@@ -375,7 +375,8 @@ def purpose(item: dict) -> dict:
                         votes[WORDS[w]] = votes.get(WORDS[w], 0) + 1
             if votes:
                 key, why = max(votes, key=votes.get), "열 이름 구성"
-    traits = [t for t, rx in (("개인정보 가능", PII), ("금액", MONEY), ("시간 기록", TIME)) if any(rx.search(c) for c in cols)]
+    traits = ["개인정보 가능"] if any(pii_column(c, name) for c in cols) else []
+    traits += [t for t, rx in (("금액", MONEY), ("시간 기록", TIME)) if any(rx.search(c) for c in cols)]
     if key == "relation":
         label, about = "연결(매핑)", "두 표를 이어 주는 연결용 테이블"
     elif key:
@@ -412,7 +413,6 @@ def fetch(conn, secret: dict | None) -> tuple[list[dict], bool]:
 # ---- agent read-only query -----------------------------------------------------------------------------------
 QUERY_ROWS = 100
 QUERY_CELL = 200  # characters per value sent back
-QUERY_KINDS = {"postgres", "mysql"}  # shortcut: other engines once they have a tested read-only path
 _QUERY_START = re.compile(r"^\s*(select|with|table|values|explain|show)\b", re.I)
 # MySQL: a read-only transaction still allows these: files (FILE privilege), optimizer hints that lift
 # max_execution_time, and locks that can block the customer's application.
@@ -520,7 +520,7 @@ def readonly_query(conn, secret: dict | None, sql: str, max_rows: int = QUERY_RO
         kinds = {_kind_of(v) for v in vals}
         fields.append({"name": name, "type": kinds.pop() if len(kinds) == 1 else "string",
                        "format": "date" if all(_kind_of(v) == "date" for v in vals) and vals else None,
-                       "distinct": len({str(v) for v in vals}), "pii": pii_column(name),
+                       "distinct": len({str(v) for v in vals}), "pii": pii_kind(name, vals),
                        "distinct_capped": len(raw) < 10})  # too few rows to call a text column a category
     rows = [{name: _cell(r[i], full) for i, name in enumerate(cols)} for r in raw]
     return {"columns": cols, "rows": rows, "fields": fields, "truncated": truncated}

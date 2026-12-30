@@ -22,6 +22,7 @@
 | [10-ai-provider-capability-matrix.md](architecture/10-ai-provider-capability-matrix.md) | 各 AI 提供商的实际支持范围 |
 | [11-multi-ai-orchestration.md](architecture/11-multi-ai-orchestration.md) | 多 AI 代理编排 |
 | [12-data-assistant-flow.md](architecture/12-data-assistant-flow.md) | 数据助手流程:需求、调研、连接、数据集、建议 |
+| [13-five-modules.md](architecture/13-five-modules.md) | 五个模块:首个可用版本、风险、免费套餐可行性(提案) |
 | [roadmap.md](architecture/roadmap.md) | 分阶段路线图 |
 | [test-plan.md](architecture/test-plan.md) | 测试计划与完成标准 |
 
@@ -44,6 +45,7 @@
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | 以积分充值代替订阅 |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | 基于 GCP e2-micro 的免费分布式托管(已由 ADR-0016 取代,文件已删除) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | 无需绑卡的托管:Cloudflare Pages、Render、Neon、R2(编写中) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | 本体管理器(已采纳) |
 
 ## database/
 

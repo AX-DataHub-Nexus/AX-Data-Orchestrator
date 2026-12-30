@@ -71,6 +71,9 @@ services:
       - {key: MISTRAL_API_KEY, sync: false}
       - {key: COHERE_API_KEY, sync: false}
       - {key: NVIDIA_API_KEY, sync: false}
+      # second web page reader (udcp/firecrawl.py, ADR-0005 갱신 2026-12-29); unset = built-in reader only. Never add a card there.
+      - {key: FIRECRAWL_API_KEY, sync: false}
+      - {key: UDCP_FREE_FIRECRAWL_CREDITS, value: "450"}  # per UTC month; the code never allows more than 500
 
   - type: keyvalue
     name: ax-cdp-product-kv

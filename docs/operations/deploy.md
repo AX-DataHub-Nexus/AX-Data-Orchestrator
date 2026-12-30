@@ -33,7 +33,7 @@ psql "postgresql://neondb_owner@<직접 호스트>/udcp?sslmode=require" -v ON_E
 
 ### R4. Render
 1. 저장소를 연결하고 **Blueprint**로 `render.yaml`을 적용한다. 웹 `ax-cdp-product`와 Key Value `ax-cdp-product-kv`가 생긴다. 자동 배포는 끔(`autoDeployTrigger: off`).
-2. Blueprint가 묻는 `sync: false` 값을 넣는다: `DATABASE_URL_APP`, `DATABASE_URL_SYSTEM`, `VALKEY_HOST`(KV 내부 URL `redis://red-xxxx:6379`의 `red-xxxx`), `UDCP_ORIGIN_SECRET`(32자 이상 난수), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `UDCP_SIGNUP_ALLOW`, `GEMINI_API_KEY`, 무료 AI 키 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY`(9항). 이미 만든 Blueprint에 새 `sync: false` 값은 Dashboard에서 직접 넣는다.
+2. Blueprint가 묻는 `sync: false` 값을 넣는다: `DATABASE_URL_APP`, `DATABASE_URL_SYSTEM`, `VALKEY_HOST`(KV 내부 URL `redis://red-xxxx:6379`의 `red-xxxx`), `UDCP_ORIGIN_SECRET`(32자 이상 난수), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `UDCP_SIGNUP_ALLOW`, `GEMINI_API_KEY`, 무료 AI 키 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY`(9항), 선택 `FIRECRAWL_API_KEY`(9항). 이미 만든 Blueprint에 새 `sync: false` 값은 Dashboard에서 직접 넣는다.
 3. 고정 값은 `render.yaml`에 있다: `APP_ENV=production`, `UDCP_INPROCESS_WORKER=1`, `UDCP_WORKER_SLOTS=1`, `WEB_CONCURRENCY=1`, `UDCP_SWEEP_EVERY=3600`, `UDCP_DB_NULLPOOL=1`, `UDCP_MAX_RAW_MB=10`, `UDCP_XLSX_MAX_ROWS=15000`, `UDCP_JSONL_CACHE_MB=16`, `UDCP_SECRET_SOURCE=render`, `UDCP_KEK_FILE=/etc/secrets/udcp_kek`, `UDCP_SESSION_SECRET_FILE=/etc/secrets/udcp_session_secret`, `MAIL_TRANSPORT=brevo`, `UDCP_FREE_TIER_GUARD=on`, `UDCP_FREE_EGRESS_SOFT_MB=3000`, `UDCP_FREE_EGRESS_MB=3500`, `UDCP_FREE_EGRESS_RESERVE_MB=4000`, `CONSOLE_URL`, `S3_REGION=auto`, `S3_BUCKET_RAW=cdp-product-001`, `VALKEY_PORT=6379`. `UDCP_OTLP_URL`은 넣지 않는다(내보내기 끔).
 4. **비밀 파일**(Environment → Secret Files, Blueprint로는 못 만든다):
    - `udcp_kek`: KEK 키링 `kid:base64,…`. 환경 변수로 넣지 않는다(시작 거부).
@@ -70,7 +70,7 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
    - `backup`과 `restore-check`는 이 롤이 RLS 표를 빈 표로 읽게 되면(BYPASSRLS도 SELECT 정책도 없음) 덤프하지 않고 FAILED로 멈춘다.
    - 예전 UDCPBK1 사본은 `BACKUP_KEY`로 열린다.
    - 6시간 안의 실수는 Neon 시점 복구(PITR)로 되돌린다.
-   - **Neon 밖(로컬 PG17 등)으로 복원할 때**: 덤프에 Neon 전용 롤(`cloud_admin`, `neon_superuser`)의 `public` 기본 권한 2줄이 들어 있어 `--exit-on-error`가 그 줄에서 멈춘다. TOC에서 그 2줄만 빼고 복원한다. 로컬 서버가 18보다 낮으면 클라이언트는 공식 `postgres:18` 이미지를 쓴다. 지금 `restore-check`는 이 필터가 없어 Neon 덤프에서 같은 오류로 멈출 수 있다(후속 과제).
+   - **Neon 밖(로컬 PG17 등)으로 복원할 때**: 덤프에 Neon 전용 롤의 기본 권한 2줄(`DEFAULT ACL … DEFAULT PRIVILEGES FOR TABLES|SEQUENCES cloud_admin`, 받는 롤은 `neon_superuser`)이 들어 있다. `restore-check`가 `pg_restore -l` 목록에서 소유자가 `cloud_admin`인 기본 권한 항목만 빼고(`-L`) 복원하며, 뺀 개수를 출력한다. 표·데이터·우리 롤의 GRANT와 기본 권한은 그대로다. 로컬 서버가 덤프보다 낮아도 되도록 클라이언트는 항상 공식 `postgres:18` 이미지(`docker run`, 처음 한 번 내려받음)를 쓴다. Neon을 올리면 `backup.py`의 `RESTORE_IMAGE`와 `backup.yml`의 pg_dump 버전을 함께 올린다. 일회용 PG18 → PG17 컨테이너로 확인(2026-12-29), 실제 Neon 덤프로는 아직 돌리지 않았다.
    - **수동 리허설 절차(2026-12-29 검증, Neon 접속 없이 덤프 자체와 비교)**:
      1. 내려받기·열기: `~/.udcp/r2_backup`(ACCESS_KEY, SECRET_KEY)을 한 명령의 환경에만 싣고 `BACKUP_S3_ENDPOINT=https://<계정 ID>.r2.cloudflarestorage.com`, `BACKUP_S3_BUCKET=cdp-product-002`, `BACKUP_S3_REGION=auto`, `BACKUP_PRIVKEY_FILE=~/.udcp/backup_private.key`로 `backup.py`의 `targets()`·`keys(t, "pg/udcp/")`·`s3()`·`unseal()`을 불러 최신 객체를 평문 덤프 파일(0600, 임시 폴더)로 쓴다. 계정 ID는 `wrangler whoami`에 나온다.
      2. 빈 DB: `docker exec udcp-postgres-1 sh -c 'createdb -U "$POSTGRES_USER" udcp_restore_rehearsal'`
@@ -83,6 +83,30 @@ cd apps/api-server && BACKUP_PRIVKEY_FILE=~/udcp-backup.key PG_DUMP_DSN='<udcp_b
      4. 비교: `pg_restore -a -f - /d/udcp.dump`의 COPY 블록 행 수(표별)와 복원 DB의 `count(*)`(pg_stat_user_tables 전체)를 맞춘다.
      5. 정리: `dropdb udcp_restore_rehearsal`, 평문 덤프 파일 삭제.
    - **결과(2026-12-29)**: `pg/udcp/20261229T015804Z.dump.enc`(봉인 166,985바이트, UDCPBK2 → 덤프 166,917바이트, pg_dump 18.7, 서버 18.7). pg_restore 18.7로 로컬 PostgreSQL 17.12에 복원 exit 0(Neon 기본 권한 2줄 제외). 표 31개 행 수 덤프와 모두 일치, 합계 30행(platform.tenants 1, memberships 1, consents 3, connections 1, datasets 1, jobs 1, audit.audit_events 4). alembic 0037, RLS 정책 44개, FORCE RLS 표 30개. 리허설 DB와 평문 덤프는 지웠다. Neon 원본과의 비교는 하지 않았다(운영 DB 접속 없음).
+
+### R7-6. 내부 오류 메일
+`UDCP_PLATFORM_ADMINS`가 있으면 켜진다(`udcp/alerts.py`, 새 서비스 없음). API가 500으로 답하거나 작업이 내부 오류로 끝내 실패하면 운영자에게 메일을 보낸다: 같은 오류(코드 + 경로 템플릿 또는 작업 종류)는 첫 건을 바로, 그다음은 한 시간에 한 번 모아서. 전체 하루(UTC) 20통(`UDCP_ALERT_MAILS_PER_DAY`), 받는 사람이 여럿이면 Brevo 300통에는 통마다 사람 수 + 1로 센다. 운영은 스윕이 최대 1시간 간격이라 모음 메일이 그만큼 더 늦을 수 있다. **DB가 멈추면** 무료 한도 계량이 발송을 막아 메일은 DB가 돌아온 뒤에 온다. 502~504(외부 시스템·한도)는 대상이 아니다.
+
+### R7-7. 차단된 사람의 삭제 요청
+차단된 사람은 로그인할 수 없어 탈퇴(`DELETE /api/v1/me`)를 직접 못 한다. 요청은 고객 지원 메일로 받는다. 처리 기한과 보관할 수 있는 항목은 법률 검토로 확인한다(확인 필요).
+1. 요청 메일이 그 계정의 Google 이메일에서 왔는지 본다. 다르면 그 주소로 답장해 본인인지 확인한다. 신분증 사본은 받지 않는다.
+2. `/admin/members`에서 회원을 열어 혼자 소유한 워크스페이스가 있는지 본다. 있으면 본인이 먼저 삭제하거나 다른 소유자에게 넘겨야 탈퇴가 된다. 정지된 워크스페이스는 재개해야 본인이 삭제할 수 있다.
+3. `/admin/blocks`에서 사유("삭제 요청 처리")를 적고 차단을 해제한 뒤, 본인에게 로그인해서 워크스페이스 삭제와 탈퇴를 하도록 안내한다. 그동안은 다른 기능도 쓸 수 있으므로 시간을 정해 두고 지켜본다.
+4. 탈퇴를 확인하면(회원 상세에 워크스페이스가 없음) 필요한 경우 같은 회원을 다시 차단한다. 이때는 이메일 없이 계정 식별자로만 막힌다.
+5. 이용 제한 기록과 약관 동의 기록은 처리방침 3항대로 남는다. 답장에 남는 항목과 백업 사본이 최대 14일 뒤 없어진다는 점을 적는다.
+
+### R7-8. 운영자 본인이 잠겼을 때
+화면과 대화에서는 운영자 계정(`UDCP_PLATFORM_ADMINS`)을 차단하지 않는다. 그래도 로그인이 안 되면 아래 순서로 본다.
+1. `/admin`만 404면 차단이 아니다. Render의 `UDCP_PLATFORM_ADMINS`에 주소가 정확히 하나인지 보고(둘 이상이면 아무도 운영자가 아니다) 다시 로그인한다.
+2. 로그인 화면에 이용 제한 안내가 나오면 Neon 콘솔의 SQL Editor(DB `udcp`)에서 해제한다. 운영 DB를 바꾸는 일이므로 운영자가 직접 한다. (로컬 Postgres에서만 확인, Neon에서는 미검증)
+```sql
+set role udcp_owner;
+select id, user_sub, email, reason, created_at from platform.account_blocks_list() where lifted_at is null;
+select platform.account_unblock(<위에서 찾은 id>, 'operator recovery');
+reset role;
+```
+3. 그래도 거절되면(`PERM.DENIED`) 세션 저장소에 차단 키가 남은 것이다. 로컬이나 두 저장소에 닿는 환경에서는 `python -m udcp.admin unblock google:<계정 식별자>`가 DB와 세션 저장소를 함께 푼다(하나라도 실패하면 "unblocked"를 출력하지 않는다). 운영 Render Key Value는 사설망 전용이라 운영자 PC에서 이 명령이 닿지 않는다. 대신 이 저장소는 영구 저장이 없어서 다시 시작되면 키가 사라진다(모든 사람이 로그아웃된다).
+4. Google 계정 자체를 잃었으면 Google 계정 복구가 먼저다. 다른 주소로 바꾸려면 Render의 `UDCP_PLATFORM_ADMINS`를 새 주소 하나로 바꾸고 다시 배포한다.
 
 ### R8. 점검(주 1회)
 Render Metrics의 Outbound Bandwidth(5GB), Neon 사용량(CU-시간 100, 송신 5GB), Pages Functions 요청 수(하루 10만), Actions backup 실행 기록.
@@ -101,6 +125,9 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 
 ## 8. 업데이트와 되돌리기
 - 마이그레이션이 있는 배포 전: Actions → backup을 한 번 돌려 되돌릴 지점을 만들고, R2의 4번(마이그레이션)을 직접 엔드포인트로 먼저 돌린 뒤 Render 수동 배포를 한다.
+- 0041(운영자 콘솔 v3)은 순서가 특히 중요하다. 코드가 먼저 나가면 차단해도 API 토큰이 살아 있고, 0039 미만이면 로그인이 실패한다. `select version_num from alembic_version`이 코드의 head와 같은지 보고 배포한다. 0041 적용 뒤 배포 전까지는 `/admin` 일부 화면만 실패하고 일반 사용자 기능은 그대로다. 새 코드를 둔 채 DB만 내리지 않는다.
+- 0042(온톨로지)는 **누군가 온톨로지를 한 번이라도 게시한 뒤에는 앞으로만 간다**. 옛 코드는 `ontology_bindings`를 몰라서 데이터 새로고침(옛 버전 정리), 데이터셋 삭제, 워크스페이스 파기가 외래 키 오류로 실패한다. 게시한 곳이 있는지는 `select count(*) from platform.ontology_bindings`로 본다. 0이면 이전 배포로 되돌려도 된다. 0이 아닌데 꼭 되돌려야 하면 사용자 승인을 받고 `ontology_bindings` → `ontology_proposal_items` → `ontology_versions` 순서로 행을 먼저 지운다(고객이 만든 온톨로지가 사라진다).
+- `alembic downgrade 0041`은 온톨로지 표 세 개와 그 안의 모든 데이터를 지운다. `ontology` 범위의 API 토큰이 남아 있으면 거절된다.
 - 되돌리기: Render에서 이전 배포로 Rollback. 스키마가 바뀌었다면 아래 8a 규칙 덕분에 이전 코드가 새 스키마에서 돈다. 데이터 문제는 Neon 시점 복구(6시간 안) 또는 백업 복원이 기본이다.
 - 복원은 새 Neon 프로젝트/DB에 **roles.psql을 먼저** 적용한 뒤 `pg_restore`한다(롤이 없으면 GRANT·정책 복원이 실패한다).
 
@@ -115,15 +142,18 @@ GCP e2-micro 선택지(ADR-0015)는 ADR-0016으로 폐기했고 파일(`infrastr
 ## 9. AI 데이터 처리: 운영자 확인표 (P0-5)
 - [ ] 운영 `.env`의 `GEMINI_API_KEY`는 **결제가 연결된 유료 등급 프로젝트** 키다. 무료 등급은 Google이 입력과 출력을 제품 개선에 쓰고 사람이 검토할 수 있다(Gemini API 추가 약관). 무료 등급 키는 운영에 넣지 않는다.
 - [ ] 기본 채팅 모델은 API가 무료 등급 공급자를 직접 부르는 `free:auto`다(사용자 결정 2026-12-29: 호스팅 라우터는 Hugging Face Docker Space 유료화로 폐기). Render에 `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `NVIDIA_API_KEY` 중 하나라도 있으면 기본 모델이 `free:auto`이고, 이 순서로 시도해 429·5xx·시간 초과면 다음 공급자로 넘어간다(`apps/api-server/udcp/freechain.py`, 모델 id는 `UDCP_AI_FREE_<NAME>_MODEL`로 바꿈). 하나도 없으면 예전처럼 `gemini:gemini-3.5-flash-lite`.
-- [ ] 에이전트와 데이터 가공의 내용은 키를 넣은 무료 등급 공급자(Groq, Cerebras, OpenRouter, NVIDIA, Google: 미국 / Mistral: 프랑스 / Cohere: 캐나다)로 간다. 무료 등급은 학습에 쓰일 수 있다. 처리방침 4항(`Legal.tsx`)의 공급자 목록이 Render에 넣은 키와 같은지 본다. 공급자를 더하면 처리방침부터 고친다.
+- [ ] 에이전트와 데이터 가공의 내용은 키를 넣은 무료 등급 공급자(Groq, Cerebras, OpenRouter, NVIDIA, Google: 미국 / Mistral: 프랑스 / Cohere: 캐나다)로 간다. 공급자별 학습 이용·보관·이용 제한은 docs/legal/ai-providers.md(NVIDIA, Cohere 무료 키는 약관상 운영 이용 금지). 처리방침 4항(`Legal.tsx`)의 공급자 목록이 Render에 넣은 키와 같은지 본다. 공급자를 더하면 처리방침부터 고친다.
 - [ ] `UDCP_AI_FREE_MODEL`은 비워 둔다. 넣으면 그 값이 `free:auto`보다 먼저다(옛 값 `freellmapi:auto`는 무시된다). 옛 `UDCP_AI_FREELLMAPI_URL`, `FREELLMAPI_API_KEY`, `UDCP_FREELLM_BACKUP_TOKEN`은 Render에서 지운다.
+- [ ] `FIRECRAWL_API_KEY`(선택, firecrawl.dev/app/api-keys)를 넣으면 에이전트가 읽는 공개 페이지 주소가 Firecrawl(미국)로 간다(ADR-0005 갱신 2026-12-29). 넣기 전에 ① 처리방침 4항에 아래 Firecrawl 행을 먼저 넣고 ② 약관 5.d.1(허락 없는 상업적 이용 금지)이 우리 용도를 허용하는지 Firecrawl에 확인하고 ③ 카드·자동 충전·Smart Upgrade를 켜지 않고 ④ 키의 Set limit(per month)을 900 이하로 둔다.
 - [ ] 워크스페이스가 자기 AI 키를 등록하면 그 공급자와의 관계는 고객 책임이다. 처리방침에 그렇게 적혀 있는지 본다.
 - [ ] 처리방침 '4. 처리 위탁과 국외 이전' 표가 아래와 맞는지 본다. 바꿀 때는 `apps/control-center/src/pages/site/Legal.tsx`의 표에 붙여 넣는다(프런트엔드 담당이 반영).
 
 붙여 넣을 행(받는 곳 / 내용 / 국가):
 ```
 ['Google LLC', '에이전트와 데이터 가공의 AI 처리(Gemini API 유료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 이용자가 요청할 때만 보내며, Google은 이 내용을 모델 학습에 쓰지 않습니다', '미국'],
+['Groq LLC, Cerebras Systems Inc., NVIDIA Corporation, OpenRouter, Inc., Google LLC, Mistral AI, Cohere Inc.', '에이전트와 데이터 가공의 AI 처리(무료 등급: 대화 내용과, 개인정보로 보이는 값을 가린 조회 결과). 서비스가 정해진 순서로 한 곳에 보내고, 그곳이 한도 초과나 장애면 다음 곳으로 보냅니다. Groq와 Cerebras는 약관에서 입력과 출력을 모델 학습에 쓰지 않는다고 밝힙니다. Google, NVIDIA, Mistral, Cohere는 서비스 개선이나 모델 학습에 쓸 수 있고, Google은 사람이 내용을 검토할 수 있습니다. OpenRouter는 다른 모델 제공사로 다시 보내며, 그 제공사가 저장하거나 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere). 공급자에 따라 그 밖의 나라에서도 처리할 수 있습니다'],
 ['Groq, Cerebras, NVIDIA, OpenRouter, Google, Mistral AI, Cohere', '에이전트와 데이터 가공의 AI 처리(무료 등급, 정해진 순서로 한 곳에 보내고 실패하면 다음 곳). 무료 등급은 입력과 출력을 학습에 쓸 수 있습니다', '미국, 프랑스(Mistral), 캐나다(Cohere)'],
+['SideGuide Technologies Inc.(Firecrawl)', '에이전트가 공개 웹 페이지를 읽을 때 그 페이지의 주소와, 뽑을 열 이름(기본 읽기로 내용을 얻지 못했거나, 표가 없는 페이지에서 행을 뽑을 때만). 이용자의 계정 정보와 데이터셋은 보내지 않습니다', '미국'],
 ['Render Services, Inc.', '서비스 서버와 세션 캐시 운영(Render, 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Neon', '데이터베이스 운영(Neon, AWS 싱가포르 리전)', '싱가포르(미국 법인)'],
 ['Cloudflare, Inc.', '데이터셋 파일과 암호화한 백업 사본 보관(R2)', '미국 등 Cloudflare 데이터센터 소재국'],

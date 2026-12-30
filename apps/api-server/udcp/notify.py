@@ -1,14 +1,16 @@
 """Failure mail (P1): the outbox relay. Marks state events published and mails a workspace's owners and admins about
 failures nobody is watching:
 - a job that ended FAILED (a data import or a scheduled refresh),
+- a refresh schedule that turned itself off (worker._sync_one),
 - a connection whose key expired (connection -> NOT_CONFIGURED, reason secret.expired),
 - a key that expires within WARN_DAYS (once per key version).
 It also mails membership news, best-effort so a mail never undoes the change: the inviter when an invitation is
 accepted, a member who was removed (both queued by members.py), and the owners when a workspace is scheduled for
 deletion (the tenant -> DELETION_SCHEDULED state event).
 One mail per subject per DEDUPE seconds (Valkey), so an hourly refresh that keeps failing mails once a day. Events
-older than FRESH are only marked published: turning the relay on never mails about old history. Delivery is at most
-once per event: events are marked before mailing; a mail that fails is logged and its dedupe key released.
+older than FRESH (three sweeps, if that is longer: an event waits for a sweep, and a failed mail for the next one) are
+only marked published: turning the relay on never mails about old history. Delivery is at most once per event: events
+are marked before mailing; a mail that fails is logged, its dedupe key released and its event reopened.
 A finished dataset refresh is also POSTed, signed, to the workspace's webhook_out connections: at least once while
 FRESH (a failed delivery reopens the event, so receivers dedupe by id).
 Job-failure mail is optional (M3): a member can turn it off per workspace (platform.notify_prefs), and a workspace
@@ -21,7 +23,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY, PLATFORM_ADMINS
+from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY, SWEEP_EVERY, operators
 from .errors import CATALOG, UdcpError
 from .mail import ROLE_KO, send
 from .provisioning import system_engine
@@ -83,22 +85,60 @@ def _optional_ok(tid) -> bool:
     return False
 
 
+# An error code or its recovery_action (docs/architecture/05) -> what to do, and the console page where it is done.
+_SETUP = "데이터 화면에서 가져올 경로와 설정을 확인해 주세요."
+ADVICE = {
+    "VAL.SECRET_REQUIRED": ("데이터 연결 화면에서 이 연결이 켜져 있는지 보고 키를 넣어 주세요.", "/sources"),
+    "NET.UNEXPECTED_RESPONSE": (_SETUP, "/data"),  # e.g. 404: the address answers, the path is wrong
+    "RATE.FREE_TIER_REACHED": ("지금 할 일은 없어요. 다음 달 1일에 다시 열리면 예약된 새로고침이 이어져요.", "/data"),
+    "RATE.STORAGE_FULL": ("데이터 화면에서 쓰지 않는 데이터셋을 지워 공간을 비워 주세요.", "/data"),
+    "ROTATE_SECRET": ("데이터 연결 화면에서 새 키로 바꿔 주세요.", "/sources"),
+    "REAUTHORIZE": ("데이터 연결 화면에서 이 연결을 다시 승인해 주세요.", "/sources"),
+    "CHECK_ENDPOINT": ("데이터 연결 화면에서 주소와 접속 설정을 확인해 주세요.", "/sources"),
+    "REQUEST_ACCESS": ("데이터 연결 화면에서 이 데이터를 읽을 권한이 있는 키인지 확인해 주세요.", "/sources"),
+    "FIX_INPUT": (_SETUP, "/data"),
+    "FIX_QUERY": ("데이터 화면에서 조회문(SQL)을 확인해 주세요.", "/data"),
+    "CONTACT_ADMIN": ("다시 가져와도 계속 실패하면 운영자에게 알려 주세요.", "/data"),
+}
+
+
+def _advice(code: str) -> tuple[str, str, str]:
+    """-> (cause, what to do, console page). Operator text only: no hosts, values or traces."""
+    e = CATALOG.get(code, CATALOG["INTERNAL.UNEXPECTED"])
+    todo, page = ADVICE.get(code) or ADVICE.get(e["recovery_action"]) or (
+        ("잠시 뒤 다시 가져와 주세요. 예약된 새로고침은 다음 시각에 저절로 다시 시도해요.", "/data") if e["retryable"]
+        else ("데이터 화면에서 원본 데이터를 확인한 뒤 다시 가져와 주세요.", "/data"))
+    return e["ko"], todo, page
+
+
 def _job_mail(s, r) -> dict | None:
     job = s.execute(text("select kind, payload, result from platform.jobs where id = :j"), {"j": r.aggregate_id}).one_or_none()
     if job is None or job.kind != "dataset.ingest":
         return None
     did = (job.payload or {}).get("dataset_id")
     ds = s.execute(text("select name from platform.datasets where id = :d"), {"d": did}).scalar() if did else None
-    code = (job.result or {}).get("error_code", "INTERNAL.UNEXPECTED")
-    why = CATALOG.get(code, CATALOG["INTERNAL.UNEXPECTED"])["ko"]  # operator text only: no hosts, values or traces
+    why, todo, page = _advice((job.result or {}).get("error_code", "INTERNAL.UNEXPECTED"))
     ws, to = _managers(s, r.tenant_id, optional=True)
     key = f"udcp:notify:{r.tenant_id}:ingest:{did}"
     if not to or not _first(key, DEDUPE) or not _optional_ok(r.tenant_id):
         return None
     return {"key": key, "to": to, "subject": f"[Nexus] '{ws}' 데이터 가져오기가 실패했어요",
-            "body": f"'{ws}' 워크스페이스의 데이터셋 '{ds or '이름 없음'}'을 가져오지 못했어요.\n\n원인: {why}\n"
-                    f"여러 번 다시 시도했지만 실패해서 멈췄어요. 연결 상태를 확인한 뒤 다시 가져오기를 눌러 주세요.\n\n"
-                    f"{_url(s, r.tenant_id, '/data')}\n\n같은 데이터셋은 하루에 한 번만 알려 드려요."}
+            "body": f"'{ws}' 워크스페이스의 데이터셋 '{ds or '이름 없음'}'을 가져오지 못했어요.\n\n원인: {why}\n할 일: {todo}\n\n"
+                    f"{_url(s, r.tenant_id, page)}\n\n같은 데이터셋은 하루에 한 번만 알려 드려요."}
+
+
+def _paused_mail(s, r, p: dict) -> dict | None:
+    """worker._sync_one turned the schedule off: essential, since nothing refreshes until a person acts."""
+    ds = s.execute(text("select name from platform.datasets where id = :d"), {"d": r.aggregate_id}).scalar()
+    ws, to = _managers(s, r.tenant_id)
+    key = f"udcp:notify:{r.tenant_id}:paused:{r.aggregate_id}"
+    if ds is None or not to or not _first(key, DEDUPE):
+        return None
+    why, todo, page = _advice(p.get("error_code", ""))
+    return {"key": key, "to": to, "subject": f"[Nexus] '{ws}' 데이터 자동 새로고침을 멈췄어요",
+            "body": f"'{ws}' 워크스페이스의 데이터셋 '{ds}'을 계속 가져올 수 없어 자동 새로고침을 껐어요.\n\n"
+                    f"원인: {why}\n할 일: {todo}\n\n{_url(s, r.tenant_id, page)}\n\n"
+                    "고친 뒤에는 데이터 화면에서 자동 새로고침을 다시 켜 주세요. 저절로 다시 켜지지는 않아요."}
 
 
 def _expired_mail(s, r) -> dict | None:
@@ -145,14 +185,14 @@ def _deletion_mail(s, r) -> dict | None:
 
 
 def _blocked_mail(r, p: dict) -> dict | None:
-    """moderation.block queued this (capped a day there): the platform operators learn of a new account block."""
-    if not PLATFORM_ADMINS:
+    """moderation.block_account queued this (capped a day there): the platform operators learn of a new account block."""
+    if not operators():
         return None
-    return {"key": f"udcp:notify:outbox:{r.id}", "to": sorted(PLATFORM_ADMINS),
+    return {"key": f"udcp:notify:outbox:{r.id}", "to": sorted(operators()),
             "subject": "[Nexus] 보안 위반으로 계정 이용을 제한했어요",
-            "body": f"에이전트 대화에서 높은 확신도의 보안 위반 신호가 감지되어 계정을 바로 제한했어요.\n\n"
-                    f"계정: {p.get('who')}\n신호: {p.get('reason')}\n\n세션과 API 토큰은 해지했고 데이터는 그대로예요. "
-                    "잘못된 제한이면 운영자 API(POST /api/v1/admin/account-blocks/{id}/lift)로 해제해 주세요.\n"}
+            "body": f"에이전트 대화에서 보안 위반 신호가 감지되어 이 계정의 로그인을 막았어요. 데이터는 지우지 않았어요.\n\n"
+                    f"계정: {p.get('who')}\n신호: {p.get('reason')}\n\n잘못된 제한이면 차단 목록에서 해제해 주세요.\n"
+                    f"{CONSOLE_URL}/admin/blocks\n"}
 
 
 def _ingest_event(s, r) -> dict | None:
@@ -168,14 +208,15 @@ def _ingest_event(s, r) -> dict | None:
 
 def _deliver(tid, event: dict) -> bool:
     """POST the event to each CONNECTED webhook_out connection of the workspace. False if any failed: the outbox row
-    is reopened and every receiver gets it again (they dedupe by id)."""
+    is reopened and every receiver gets it again (they dedupe by id). A workspace that is not ACTIVE sends nothing."""
     from .auth import Principal, TenantCtx
     from .connections import post_event, unsealed
     from .db import tenant_session
     ctx = TenantCtx(tid, "system", Principal("notify", None))
     with tenant_session(tid) as s:
         cids = s.execute(text("select id from platform.connections where preset = 'webhook_out' and state = 'CONNECTED' "
-                              "order by created_at limit 5")).scalars().all()  # shortcut: 5 receivers per workspace
+                              "and exists (select 1 from platform.tenants where id = :t and state = 'ACTIVE') "
+                              "order by created_at limit 5"), {"t": tid}).scalars().all()  # shortcut: 5 receivers per workspace
     ok = True
     for cid in cids:
         try:
@@ -193,7 +234,7 @@ def relay() -> int:
     with system_engine().begin() as s:
         rows = s.execute(text("""select id, tenant_id, aggregate_type, aggregate_id, payload, created_at, created_at > now() - :fresh as fresh
             from platform.outbox where published_at is null order by id for update skip locked limit :n"""),
-                         {"fresh": FRESH, "n": BATCH}).all()
+                         {"fresh": max(FRESH, timedelta(seconds=3 * SWEEP_EVERY)), "n": BATCH}).all()
         if not rows:
             return 0
         s.execute(text("update platform.outbox set published_at = now() where id = any(:ids)"), {"ids": [r.id for r in rows]})
@@ -208,6 +249,8 @@ def relay() -> int:
                 hooks.append((r.id, r.tenant_id, e))
             elif r.aggregate_type == "connection" and p.get("to") == "NOT_CONFIGURED" and p.get("reason_code") == "secret.expired":
                 mails.append((r.id, _expired_mail(s, r)))
+            elif r.aggregate_type == "dataset" and p.get("event") == "dataset.schedule_paused":
+                mails.append((r.id, _paused_mail(s, r, p)))
             elif r.aggregate_type == "member":
                 mails.append((r.id, _member_mail(s, r, p)))
             elif r.aggregate_type == "account" and p.get("event") == "account.blocked":
@@ -217,7 +260,7 @@ def relay() -> int:
     # after the commit: a slow mail server never holds the outbox lock
     failed = [i for i, m in mails if m and not _mail(m["to"], m["subject"], m["body"], m["key"])]
     failed += [i for i, tid, e in hooks if not _deliver(tid, e)]
-    if failed:  # retried next sweep while the event is still FRESH; older ones are only marked
+    if failed:  # retried next sweep while the event is still fresh; older ones are only marked
         with system_engine().begin() as s:
             s.execute(text("update platform.outbox set published_at = null where id = any(:ids)"), {"ids": failed})
     return len(rows)

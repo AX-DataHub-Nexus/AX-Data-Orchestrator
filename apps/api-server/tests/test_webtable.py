@@ -20,7 +20,7 @@ def test_the_data_go_kr_search_page_is_read_into_results(monkeypatch):
             '<span class="apply-result-summary"> 가락시장 <em>농산물</em> 가격 </span></div>').encode()
     monkeypatch.setattr(webtable, "fetch", lambda url: page)
     assert webtable.search_data_go_kr("농산물") == [{"title": "주요 품목 가격", "page": "https://www.data.go.kr/data/15004517/openapi.do",
-                                                    "id": "15004517", "summary": "가락시장 농산물 가격", "format": "XML", "categories": ["농축수산"]}]
+                                                    "id": "15004517", "file": False, "summary": "가락시장 농산물 가격", "format": "XML", "categories": ["농축수산"]}]
 
 
 def test_kamis_sends_its_id_and_key_as_query_parameters():

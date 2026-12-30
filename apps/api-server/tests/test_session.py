@@ -339,7 +339,7 @@ def test_operator_block_refuses_sign_in_until_unblocked(capsys):
         assert session._load(session._kv(), sid) is None  # current sessions end at once
         with pytest.raises(UdcpError) as e:
             session.start({"sub": u.id})
-        assert e.value.code == "PERM.DENIED"
+        assert e.value.code == "AUTH.ACCOUNT_BLOCKED"  # the database record, not only Valkey
         assert session._kv().ttl(f"bff:block:{session._h(u.id)}") == -1  # no expiry
         assert admin.main(["--by", "ops", "unblock", u.id]) == 0
         assert session.start({"sub": u.id})

@@ -144,6 +144,9 @@ def test_catalog_json_is_small_and_plain():
 def test_a_bare_name_is_personal_only_in_a_table_of_people():
     from udcp.browse import pii_column
     assert pii_column("name", "customers") and pii_column("customer_name") and pii_column("email")
+    from udcp.browse import purpose
+    assert "개인정보 가능" in purpose({"name": "t", "columns": [{"name": "고객명"}]})["traits"]
+    assert purpose({"name": "t", "columns": [{"name": "상품명"}]})["traits"] == []
     assert not pii_column("name", "products") and not pii_column("name") and not pii_column("product_name")
 
 

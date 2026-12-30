@@ -45,11 +45,14 @@ function Item({ item, i, onOpen }: { item: CatalogItem; i: number; onOpen?: () =
   )
 }
 
-export function Browser({ tenant, edit, conns, presets }: { tenant: string; edit: boolean; conns: Connection[]; presets: Preset[] }) {
+// below lg the connections are one row to swipe, so what is in them stays on the first screen; the picked one is brought into view
+const inView = (el: HTMLElement | null) => { const row = el?.closest('nav'); if (el && row) row.scrollLeft = el.offsetLeft - row.offsetLeft - 12 }
+
+export function Browser({ tenant, edit, conns, presets, initial }: { tenant: string; edit: boolean; conns: Connection[]; presets: Preset[]; initial?: string | null }) {
   const [view, setView] = useState<string | null>(null)
   const [tuning, setTuning] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
-  const [picked, setPicked] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(initial ?? null)
   const [cat, setCat] = useState<Catalog | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -100,16 +103,16 @@ export function Browser({ tenant, edit, conns, presets }: { tenant: string; edit
   const p = current && preset(current)
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
-      <nav aria-label="연결된 플랫폼" className="grid gap-5 rounded-3xl bg-white p-3 ring-1 ring-grey-100 lg:sticky lg:top-6">
+      <nav aria-label="연결된 플랫폼" className="flex gap-3 overflow-x-auto rounded-3xl bg-white p-3 ring-1 ring-grey-100 lg:sticky lg:top-6 lg:grid lg:gap-5">
         {cats.map((g) => (
-          <div key={g}>
+          <div key={g} className="shrink-0">
             <p className="px-3 pb-1.5 pt-1 text-[13px] font-semibold text-sub">{g}</p>
-            <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
+            <ul className="flex gap-0.5 lg:grid lg:grid-cols-[minmax(0,1fr)]">
               {conns.filter((c) => (preset(c)?.category ?? 'API') === g).map((c) => {
                 const on = c.id === current?.id
                 const [label, tone] = STATE[c.state]
                 return (
-                  <li key={c.id}>
+                  <li key={c.id} className="w-52 lg:w-auto" ref={on ? inView : undefined}>
                     <button type="button" aria-current={on || undefined} onClick={() => setPicked(c.id)}
                       className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors ${on ? 'bg-primary-weak' : 'hover:bg-grey-50'}`}>
                       <BrandMark name={preset(c)?.name ?? c.preset} className="size-9 rounded-xl" />
@@ -191,7 +194,7 @@ export function Browser({ tenant, edit, conns, presets }: { tenant: string; edit
             {q && groups.length === 0 && <Empty icon="search" title={`'${q}'와 맞는 항목이 없어요`} body="다른 이름이나 일부 글자로 찾아보세요." />}
             {cat?.truncated && <p className="text-[13px] text-sub">항목이 많아 앞부분만 보여 드려요.</p>}
           </div>
-          {cat && <TableView cat={cat} full={view} tenant={edit ? tenant : undefined} onNavigate={setView} onClose={() => setView(null)} />}
+          {cat && <TableView cat={cat} full={view} tenant={edit && p?.dataset === 'query' ? tenant : undefined} onNavigate={setView} onClose={() => setView(null)} />}
           {['postgres', 'mysql'].includes(cat?.kind ?? '') && <TuningDialog tenant={tenant} connId={current.id} name={current.name} open={tuning} onClose={() => setTuning(false)} />}
         </section>
       )}

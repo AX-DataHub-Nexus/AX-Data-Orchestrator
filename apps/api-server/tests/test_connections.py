@@ -211,6 +211,16 @@ def test_dns_is_resolved_once_and_the_ip_is_pinned(server, monkeypatch):
     assert seen[-1]["headers"]["Host"] == f"rebind.example:{server}"
 
 
+def test_a_keyless_connection_stays_usable_after_its_address_changes(ws):
+    owner, tid, base = ws
+    c = client.post("/api/v1/connections", headers=h(owner, tid), json={
+        "preset": "custom_rest", "name": "open", "auth_type": "none", "config": {"endpoint": "https://old.example", "test_path": "/ok"}}).json()
+    r = client.patch(f"/api/v1/connections/{c['id']}", headers=h(owner, tid),
+                     json={"name": "open 2", "config": {**c["config"], "endpoint": base}}).json()
+    assert r["state"] == "CONFIGURED" and r["name"] == "open 2"  # no key to enter again, so it is only tested again
+    assert client.post(f"/api/v1/connections/{c['id']}/test", headers=h(owner, tid)).status_code == 200
+
+
 def test_changing_the_destination_destroys_the_secret(ws):
     owner, tid, base = ws
     c = custom(owner, tid, base)
@@ -523,3 +533,23 @@ def test_a_paired_key_goes_in_two_headers_and_not_basic_auth():
     assert url.startswith("https://openapi.naver.com/v1/search/news.json?")
     assert headers["X-Naver-Client-Id"] == "cid" and headers["X-Naver-Client-Secret"] == "csecret"
     assert "Authorization" not in headers
+
+
+def test_a_directory_source_is_tested_with_the_request_the_import_makes(user, monkeypatch):
+    """MOCK provider: one key opens one API of data.go.kr and not the next, so the test asks for the wanted one."""
+    asked = []
+    monkeypatch.setattr(egress, "get", lambda url, *a, **k: asked.append(url) or egress.Reply(200, b'{"response": {}}'))
+    owner = user()
+    tid = workspace(owner)
+    mk = lambda **b: client.post("/api/v1/connections", headers=h(owner, tid), json=b).json()["id"]  # noqa: E731
+    run = lambda cid, path: client.post(f"/api/v1/connections/{cid}/test", headers=h(owner, tid), params={"path": path})  # noqa: E731
+    cid = mk(preset="data_go_kr", name="d", secret={"value": "k1234567890abcdefghi"})
+    assert run(cid, "/1/Svc/op?a=1").json()["result"] == "CONNECTED" and asked[-1].startswith("https://apis.data.go.kr/1/Svc/op?a=1&serviceKey=")
+    assert run(cid, "no-slash").status_code == 422
+    # a path without the key's place falls back to the fixed one; other presets keep their own test path
+    ecos = mk(preset="bok_ecos", name="e", secret={"value": "k-1234567890"})
+    run(ecos, "/StatisticSearch/x")
+    assert "StatisticSearch/x" not in asked[-1] and "k-1234567890" in asked[-1]
+    own = mk(preset="custom_rest", name="c", auth_type="none", config={"endpoint": "https://api.example.org", "test_path": "/ok"})
+    run(own, "/other")
+    assert asked[-1] == "https://api.example.org/ok"

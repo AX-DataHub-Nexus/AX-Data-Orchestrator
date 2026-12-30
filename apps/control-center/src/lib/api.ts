@@ -13,7 +13,7 @@ export class ApiError extends Error {
 
 export type Membership = { tenant_id: string; slug: string; name: string; role: Role; state?: 'ACTIVE' | 'DELETION_SCHEDULED' | 'SUSPENDED'; delete_after?: string | null }
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer'
-export type Me = { sub: string; email: string | null; memberships: Membership[]; consent_required?: boolean; legal_version?: string; platform_admin?: boolean }
+export type Me = { sub: string; email: string | null; memberships: Membership[]; consent_required?: boolean; legal_updated?: boolean; legal_version?: string; platform_admin?: boolean }
 export type Member = { user_sub: string; email: string | null; role: Role; created_at: string }
 export type Invitation = { id: string; email: string; role: Role; created_at: string; expires_at: string }
 export type AuditEvent = {
@@ -34,6 +34,8 @@ export type Preset = {
   defaults?: { port?: number; sslmode?: string; endpoint?: string | null; region?: string; srv?: boolean } | null
   hints?: { host?: string; user?: string; endpoint?: string } | null; note?: string | null
   signup_url?: string | null; approval?: string | null; description?: string | null
+  samples?: { title: string; path: string; records_path: string; page_param: string | null; notes: string | null }[]  // ready-made requests
+  dataset: 'query' | 'path' | null  // how it becomes a dataset, decided by the server; null: only its list can be seen
 }
 export type AuditPage = { chain_intact: boolean | null; first_broken_seq: number | null; events: AuditEvent[]; next_before_seq?: number | null }
 
@@ -109,7 +111,7 @@ export type DatasetRun = {
   rows: number | null; unchanged: boolean; truncated: boolean; error_code: string | null; error_message: string | null; cancellable: boolean
 }
 export type DatasetSummary = {
-  id: string; name: string; connection_id: string | null; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string; pipeline_id?: string }
+  id: string; name: string; connection_id: string | null; brief_id: string | null; source: { path?: string; records_path?: string; sql?: string; pipeline_id?: string; upload?: { filename: string } }
   created_at: string; version_id: string | null; row_count: number | null; version_at: string | null
   job_state: string | null; job_error: string | null; job_error_message: string | null; warnings: number
   sync_every_hours: 1 | 6 | 24 | null; next_sync_at: string | null
@@ -124,7 +126,8 @@ export type ChatTurn = { role: 'user' | 'assistant'; text: string }
 export type ChatReply = { reply: string; proposals: Proposal[]; tools_used: string[]; model: string; conversation_id: string }
 export type Conversation = { id: string; title: string; updated_at: string }
 export type ApiToken = { id: string; name: string; role: 'editor' | 'viewer'; scopes: string[] | null; prefix: string; created_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null }
-export type ConversationDetail = Conversation & { messages: (ChatTurn & { proposals: Proposal[] | null })[] }
+// results: proposal or source id -> the dataset or pipeline made from it (null: deleted since). expired: its cards are a day old and gone
+export type ConversationDetail = Conversation & { messages: (ChatTurn & { proposals: Proposal[] | null; expired?: boolean })[]; results?: Record<string, string | null> }
 export type AiModels = {
   default: string; free: { model: string; left: number; quota: number }; credits: number
   providers: { id: string; name: string; configured: boolean; source: 'workspace' | 'operator' | null; byok: boolean; key_env: string; models: string[]; failed: boolean; prices: Record<string, number | null> }[]

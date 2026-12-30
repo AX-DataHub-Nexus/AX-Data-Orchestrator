@@ -16,7 +16,8 @@ themselves. Nothing a user wrote is logged or audited: only the signal name, a c
 
 Blocking: platform.account_blocks by user id and verified email (0039); every session ends, the person's API tokens
 are revoked, their open conversations close and the runs they queued that have not started are cancelled, all
-through the state machines. Data is kept. The operator gets one mail through the outbox (capped a day).
+through the state machines. Data is kept. The operator gets one mail through the outbox (capped a day). The operator
+can also block a member by hand (block_member); the operator's own account is never blocked.
 """
 import hashlib
 import json
@@ -27,11 +28,12 @@ import unicodedata
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
+from . import config
 from .audit import record
 from .auth import Principal, TenantCtx, memberships_of
 from .db import engine, tenant_session
 from .errors import UdcpError
-from .platform_admin import operator
+from .platform_admin import ReasonIn, audit_in, audit_op, operator
 from .state_machine import transition
 
 log = logging.getLogger("udcp.moderation")
@@ -230,73 +232,135 @@ def _h(sub: str) -> str:
     return hashlib.sha256(sub.encode()).hexdigest()[:16]
 
 
+def _is_operator(sub: str, email: str | None) -> bool:
+    """By the email given, or the one on this id's memberships (as the member list shows it). The configured list, not
+    operators(): a stray second address closes the console, and must not also expose the operator to an automatic block."""
+    ops = config.PLATFORM_ADMINS
+    if not ops:
+        return False
+    with engine.connect() as c:
+        known = c.execute(text("select email from platform.admin_members(null, null, null, null, "
+                               "array[cast(:s as text)], 'signed_up_at', true, 1, 0)"), {"s": sub}).scalar()
+    return any(e and e.lower() in ops for e in (email, known))
+
+
 def block(ctx: TenantCtx, reason: str, trace_id: str | None):
-    """Block the caller's account now and raise AUTH.ACCOUNT_BLOCKED. Every step after the block record is best
-    effort per workspace: one failure never leaves the others open, and sign-in is refused from the record alone."""
+    """The chat path: block the caller's account now and raise AUTH.ACCOUNT_BLOCKED."""
+    block_account(ctx.principal.sub, ctx.principal.email, reason, ctx.tenant_id, "system:moderation", trace_id)
+    raise UdcpError("AUTH.ACCOUNT_BLOCKED", reason)
+
+
+def block_account(sub: str, email: str | None, reason: str, tenant_id, actor: str, trace_id: str | None,
+                  trail=None) -> dict:
+    """Block one person. -> {blocked: newly blocked, cleanup_failed: workspaces not cleaned up, sessions_ended}.
+    account_block() revokes the person's API tokens with the record (0041). `trail(connection, new)` runs in the block record's transaction: raising there leaves nothing changed. Every step
+    after the record is best effort per workspace: one failure never leaves the others open, and sign-in is refused
+    from the record alone. The operator is never blocked (PERM.DENIED): nobody else could lift it."""
     from . import ratelimit, session
-    sub, email = ctx.principal.sub, ctx.principal.email
+    if _is_operator(sub, email):
+        log.error("account block refused: subject=%s is the operator, reason=%s", _h(sub), reason)
+        raise UdcpError("PERM.DENIED", "the operator account is never blocked")
     with engine.begin() as c:
         new = c.execute(text("select platform.account_block(:s, :e, :r, :t)"),
-                        {"s": sub, "e": email, "r": reason, "t": ctx.tenant_id}).scalar()
+                        {"s": sub, "e": email, "r": reason, "t": tenant_id}).scalar()
+        if trail:
+            trail(c, new)
     log.warning("account blocked subject=%s reason=%s", _h(sub), reason)
-    for m in memberships_of(sub):
+    by = {"actor_type": "user", "actor_id": actor} if actor.startswith("operator:") else \
+        {"actor_type": "system", "actor_id": actor.removeprefix("system:")}
+    try:  # before the workspace cleanup: nothing that fails there may leave a session open
+        session.block(sub)  # every session ends now; also refuses sign-in while Valkey keeps the key
+        ended = True
+    except UdcpError:
+        ended = False
+        log.error("account block: sessions not ended (session store unreachable) subject=%s", _h(sub))
+    failed, workspaces = 0, []
+    try:
+        workspaces = memberships_of(sub)
+    except Exception:  # noqa: BLE001 -- the block stands: report the cleanup as unfinished, never a 500 that hides it
+        failed = 1
+        log.exception("account block: workspaces unreadable subject=%s", _h(sub))
+    for m in workspaces:
         tid = m["tenant_id"]
         try:
             with tenant_session(tid, sub) as s:
                 convs = s.execute(text("select id, row_version from platform.conversations where user_sub = :u "
                                        "and state = 'OPEN' for update"), {"u": sub}).all()
                 for cid, v in convs:
-                    transition(s, "conversation", cid, "CLOSED", expected_version=v, actor_type="system",
-                               actor_id="moderation", reason_code="account.blocked", trace_id=trace_id)
-                tokens = s.execute(text("update platform.api_tokens set revoked_at = now() where created_by = :u "
-                                        "and revoked_at is null"), {"u": sub}).rowcount
+                    transition(s, "conversation", cid, "CLOSED", expected_version=v, reason_code="account.blocked",
+                               trace_id=trace_id, **by)
                 # runs this person queued that have not started; a running one finishes (no safe stop, datasets.WAITING)
                 jobs = s.execute(text("""select j.id, j.row_version from platform.jobs j
                     where j.state in ('QUEUED', 'WAITING_APPROVAL', 'RETRYING') and exists (select 1 from audit.audit_events a
                       where a.actor_sub = :u and a.action = 'dataset.ingest_queued' and a.detail->>'job_id' = j.id::text)
                     for update of j skip locked"""), {"u": sub}).all()
                 for jid, v in jobs:
-                    transition(s, "job", jid, "CANCELLED", expected_version=v, actor_type="system",
-                               actor_id="moderation", reason_code="account.blocked", trace_id=trace_id)
-                record(s, tid, "system:moderation", "account.blocked", "user", sub,
-                       {"reason": reason, "here": tid == ctx.tenant_id, "conversations_closed": len(convs),
-                        "tokens_revoked": tokens, "runs_cancelled": len(jobs)}, trace_id)
-                if new and tid == ctx.tenant_id and ratelimit.take("ops", "mail:account_blocked", MAIL_PER_DAY, 86_400):
+                    transition(s, "job", jid, "CANCELLED", expected_version=v, reason_code="account.blocked",
+                               trace_id=trace_id, **by)
+                record(s, tid, actor, "account.blocked", "user", sub,
+                       {"reason": reason, "here": tid == tenant_id, "conversations_closed": len(convs),
+                        "runs_cancelled": len(jobs)}, trace_id)
+                if new and tid == tenant_id and ratelimit.take("ops", "mail:account_blocked", MAIL_PER_DAY, 86_400):
                     s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload, trace_id)
                         values (:t, 'account', :t, 'udcp.account.blocked', cast(:p as jsonb), :tr)"""),
                               {"t": tid, "tr": trace_id, "p": json.dumps({"event": "account.blocked", "reason": reason,
                                                                          "who": email or sub})})
         except Exception:  # noqa: BLE001 -- the rest still close; the record already refuses sign-in
+            failed += 1
             log.exception("account block: workspace cleanup failed subject=%s", _h(sub))
-    try:
-        session.block(sub)  # every session ends now; also refuses sign-in while Valkey keeps the key
-    except UdcpError:
-        log.error("account block: sessions not ended (session store unreachable) subject=%s", _h(sub))
-    raise UdcpError("AUTH.ACCOUNT_BLOCKED", reason)
+    return {"blocked": bool(new), "cleanup_failed": failed, "sessions_ended": ended}
 
 
-# ---- operator API: list and lift (same gate as the platform admin page, ADR-0017) -------------------------------
+# ---- operator API: block, list and lift (same gate as the platform admin page, ADR-0017) -------------------------------
 
 router = APIRouter(prefix="/api/v1/admin")
 
 
 @router.get("/account-blocks")
 def list_blocks(request: Request, p: Principal = Depends(operator)):
+    audit_op(p, "block.listed", None, None, None, request.state.trace_id)
     with engine.connect() as c:
         rows = [dict(r) for r in c.execute(text("select * from platform.account_blocks_list()")).mappings()]
-    log.warning("operator %s read the account blocks trace_id=%s", _h(p.sub), request.state.trace_id)
     return rows
 
 
+@router.post("/members/{sub}/block")
+def block_member(sub: str, body: ReasonIn, request: Request, p: Principal = Depends(operator)):
+    """Block one person by hand, with or without a workspace. 409 if they already are. The reason stays in the operator
+    trail; the person's workspaces only see the code operator.manual."""
+    trace = request.state.trace_id
+    if sub == p.sub:
+        raise UdcpError("VAL.INVALID_INPUT", "you cannot block yourself")
+    with engine.connect() as c:
+        m = c.execute(text("select email from platform.admin_members(null, null, null, null, array[cast(:s as text)], "
+                           "'signed_up_at', true, 1, 0)"), {"s": sub}).one_or_none()
+    if m is None:
+        raise UdcpError("VAL.NOT_FOUND", "no such member")
+    if _is_operator(sub, m.email):
+        raise UdcpError("VAL.INVALID_INPUT", "an operator cannot be blocked")
+
+    def trail(c, new):
+        if not new:
+            raise UdcpError("CONFLICT.ALREADY_EXISTS", "already blocked")
+        audit_in(c, p, "member.blocked", "user", sub, {"reason": body.reason}, trace)
+    return block_account(sub, m.email, "operator.manual", None, f"operator:{p.sub}", trace, trail)
+
+
 @router.post("/account-blocks/{bid}/lift")
-def lift_block(bid: int, request: Request, p: Principal = Depends(operator)):
-    """Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones."""
+def lift_block(bid: int, request: Request, body: ReasonIn | None = None, p: Principal = Depends(operator)):
+    """Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.
+    Recorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.
+    still_blocked: another account with the same address is blocked too, so sign-in stays refused."""
     from . import session
     with engine.begin() as c:
+        email = c.execute(text("select email from platform.account_blocks_list() where id = :i"), {"i": bid}).scalar()
         sub = c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": p.email}).scalar()
-    if sub is None:
-        raise UdcpError("VAL.NOT_FOUND", "no live block with that id")
-    session.unblock(sub)
+        if sub is None:
+            raise UdcpError("VAL.NOT_FOUND", "no live block with that id")
+        audit_in(c, p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason if body else None},
+                 request.state.trace_id)
+        still = bool(c.execute(text("select platform.account_blocked(:s, :e)"), {"s": sub, "e": email}).scalar())
+        session.unblock(sub)  # last, inside the transaction: Valkey down rolls the lift back, so it can be retried
     log.warning("operator %s lifted account block %d subject=%s trace_id=%s", _h(p.sub), bid, _h(sub),
                 request.state.trace_id)
-    return {"id": bid, "lifted": True}
+    return {"id": bid, "lifted": True, "still_blocked": still}

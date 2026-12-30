@@ -58,17 +58,18 @@
   ::selection { @apply bg-primary-weak; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+/* Reduced motion everywhere is html[data-motion="reduce"], set by lib/motion.ts from the device setting and the visitor's choice. */
+html[data-motion="reduce"] {
+  &, & *, & *::before, & *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
 .flow-dot { offset-distance: 0%; animation: flow 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
 @keyframes flow { 0% { offset-distance: 0%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
-/* Mobile flow (visuals.tsx MobileFlow): a dot runs down each connector, the phone version of .flow-dot. */
+/* A dot runs down each connector: the phone version of .flow-dot (MobileFlow) and the pipeline sample (visuals.tsx). */
 .join-dot { position: absolute; left: 50%; top: 0; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 999px; background: var(--color-primary);
   opacity: 0; animation: join-flow 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; animation-delay: calc(1.2s + var(--i, 0) * 0.45s); }
 @keyframes join-flow { 0% { transform: translateY(-3px); opacity: 0; } 20%, 80% { opacity: 1; } 100% { transform: translateY(20px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .flow-dot, .join-dot { display: none; } }
+html[data-motion="reduce"] { .flow-dot, .join-dot { display: none; } }
 
 /* Map labels ride cobe's CSS anchors; hidden where anchor positioning is unsupported. */
 .globe-pin {
@@ -82,8 +83,11 @@
 }
 .globe-pin--hub { font-weight: 700; color: var(--color-ink); }
 @supports not (anchor-name: --a) { .globe-pin { display: none; } }
-::-webkit-scrollbar { width: 12px; height: 12px; }
-::-webkit-scrollbar-thumb { background: var(--color-grey-300); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+/* mouse only: on touch, WebKit reserves these 12px and the page then drifts sideways */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-thumb { background: var(--color-grey-300); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+}
 
 
 :root { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
@@ -94,9 +98,10 @@
 @keyframes ping { 75%, 100% { transform: scale(2.8); opacity: 0; } }
 
 /* Scroll reveal. Content is visible by default; only once JS marks the page ready do unseen blocks start hidden. */
-.reveal-ready [data-reveal] { opacity: 0; translate: 0 18px; filter: blur(6px); }
+.reveal-ready [data-reveal] { opacity: 0; translate: 0 18px; }
+@media (min-width: 768px) { .reveal-ready [data-reveal]:not([data-in]) { filter: blur(6px); } } /* phones: transform and opacity only */
 .reveal-ready [data-reveal][data-in] {
-  opacity: 1; translate: 0 0; filter: blur(0);
+  opacity: 1; translate: 0 0;
   transition: opacity 700ms var(--ease-out), translate 700ms var(--ease-out), filter 700ms var(--ease-out);
   transition-delay: calc(var(--i, 0) * 90ms);
 }
@@ -116,17 +121,35 @@
 .reveal-ready [data-reveal] .step-rule { scale: 0 1; }
 .reveal-ready [data-reveal][data-in] .step-rule { scale: 1 1; transition: scale 900ms var(--ease-out) calc(var(--i, 0) * 90ms + 150ms); }
 
+/* Numbered steps joined by one blue route that draws on to the next number as each step arrives. */
+.route-step { position: relative; }
+.route-step:not(:last-child)::before { content: ""; position: absolute; left: 19px; top: 48px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--color-primary); transform-origin: 0 0; }
+.reveal-ready [data-reveal].route-step::before { scale: 1 0; }
+.reveal-ready [data-reveal][data-in].route-step::before { scale: 1 1; transition: scale 700ms var(--ease-out) calc(var(--i, 0) * 90ms + 250ms); }
+
+/* Phones: a long stack of short cards becomes a row to swipe (site/Shell.tsx SnapRow); the next card always peeks in. */
+@media (max-width: 767px) {
+  .snap-row { display: flex; gap: 20px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory;
+    margin-inline: -24px; padding-inline: 24px; scroll-padding-inline: 24px; scrollbar-width: none; }
+  .snap-row::-webkit-scrollbar { display: none; }
+  .snap-row > * { flex: 0 0 80%; scroll-snap-align: start; }
+  .snap-row:focus-visible { outline-offset: -2px; }
+  .snap-row > .route-step::before { left: 52px; right: -8px; top: 19px; bottom: auto; width: auto; height: 2px; }
+  .reveal-ready .snap-row > [data-reveal].route-step:not([data-in])::before { scale: 0 1; }
+}
+
 /* Live connectors drift past; hover holds them still. */
-.marquee { overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+.marquee { overflow: hidden; padding-block: 1px; mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
 .marquee-track { display: flex; gap: 8px; width: max-content; animation: marquee var(--marquee-dur, 42s) linear infinite; }
 /* hover: hover only — a tap on a phone leaves :hover stuck, which froze the rows until the next tap elsewhere. */
 @media (hover: hover) { .marquee:hover .marquee-track { animation-play-state: paused; } }
 @keyframes marquee { to { transform: translateX(calc(-50% - 4px)); } }
 
-@media (prefers-reduced-motion: reduce) {
-  .reveal-ready [data-reveal], .reveal-ready [data-reveal] .rv { opacity: 1; translate: none; filter: none; }
-  .reveal-ready [data-reveal] .rv-draw { stroke-dashoffset: 0; }
-  .reveal-ready [data-reveal] .step-rule { scale: 1 1; }
+html[data-motion="reduce"] {
+  /* & is <html>, which also carries .reveal-ready */
+  &.reveal-ready [data-reveal], &.reveal-ready [data-reveal] .rv { opacity: 1; translate: none; filter: none; }
+  &.reveal-ready [data-reveal] .rv-draw { stroke-dashoffset: 0; }
+  &.reveal-ready [data-reveal] .step-rule, &.reveal-ready [data-reveal] .route-step::before { scale: 1 1; }
   .hub-dot::after { display: none; }
   .marquee { mask-image: none; }
   .marquee-track { flex-wrap: wrap; width: auto; }
@@ -178,7 +201,12 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
   dialog[open] { opacity: 0; transform: scale(0.97); }
   dialog[open]::backdrop { opacity: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .select-pop { transition: none; transform: none; } }
+/* Phones: dialogs come up from the bottom edge, the menu comes in from the left. */
+@starting-style {
+  dialog.drawer[open] { opacity: 1; transform: translateX(-100%); }
+  @media (width < 40rem) { dialog.sheet[open] { opacity: 1; transform: translateY(100%); } }
+}
+html[data-motion="reduce"] { .select-pop { transition: none; transform: none; } }
 
 /* Entrances: content rises in; .reveal opens a row's details by animating its grid track (no measured heights). */
 .rise { animation: rise 420ms var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 40ms); }  /* backwards, not both: a filling translate animation would trap fixed children (Select lists) */
@@ -186,7 +214,7 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
 .reveal { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 280ms var(--ease-out), opacity 200ms ease; }
 .reveal[data-open] { grid-template-rows: 1fr; opacity: 1; }
 .reveal > * { min-height: 0; overflow: hidden; }
-@media (prefers-reduced-motion: reduce) { .rise { animation: none; } .reveal { transition: none; } }
+html[data-motion="reduce"] { .rise { animation: none; } .reveal { transition: none; } }
 
 /* Data diagnosis report: the browser's "PDF로 저장" prints only the report */
 #print-report { display: none; }
@@ -198,7 +226,7 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
 
 /* site */
 /* Reduced motion: the marquee stops, so its single row must wrap instead of running off the edge. */
-@media (prefers-reduced-motion: reduce) { .marquee-track > ul { flex-wrap: wrap; justify-content: center; padding-inline: 24px; } }
+html[data-motion="reduce"] { .marquee-track > ul { flex-wrap: wrap; justify-content: center; padding-inline: 24px; } }
 
 /* Boot splash (components/Splash.tsx). Entrance about 0.9s, all from-keyframes with backwards fill, so the resting
    styles are the final frame (reduced motion simply shows it). Route draw animates stroke-dashoffset on a 32px SVG. */
@@ -224,7 +252,7 @@ dialog[open]::backdrop { transition: opacity 200ms ease; }
 @keyframes splash-rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes splash-bar { from { transform: scaleX(0); } }
 @keyframes splash-glow { 50% { opacity: 0.55; scale: 0.9; } }
-@media (prefers-reduced-motion: reduce) {
+html[data-motion="reduce"] {
   .splash { transition: opacity 200ms ease, visibility 0s 200ms !important; } /* a plain fade is the one motion kept */
   .splash-bar, .splash-glow { display: none; }
   .splash[data-done] .splash-lockup { transform: none; }

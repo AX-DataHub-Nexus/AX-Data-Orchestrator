@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .config import APP_ENV, EGRESS_IPS
-from . import freetier, metrics, ratelimit, storage, tracing
+from . import alerts, freetier, metrics, ratelimit, storage, tracing
 from .db import engine
 from .errors import UdcpError
 from .redact import install as install_redaction
@@ -31,12 +31,14 @@ from .audit import router as audit_router
 from .connections import router as connections_router
 from .members import router as members_router
 from .research import router as research_router
+from .datasets import MAX_RAW
 from .datasets import router as datasets_router
 from .assistant import router as assistant_router
 from .browse import router as browse_router
 from .tuning import router as tuning_router
 from .billing import router as billing_router
 from .pipelines import router as pipelines_router
+from .ontology import router as ontology_router
 from .apitokens import router as apitokens_router
 from .webhooks import router as webhooks_router
 from .moderation import router as moderation_router
@@ -92,6 +94,12 @@ app = FastAPI(title="UDCP Control Plane", version="0.1.0", lifespan=lifespan, re
 TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
 
 
+def _route(request: Request) -> str:
+    """Method and route template, never the real path (it can hold ids). "-": failed before a route matched."""
+    route = request.scope.get("route")
+    return f"{request.method} {route.path}" if route else getattr(request.state, "route", "-")
+
+
 @app.middleware("http")
 async def trace_id(request: Request, call_next):
     m = TRACEPARENT.match(request.headers.get("traceparent", ""))
@@ -101,6 +109,7 @@ async def trace_id(request: Request, call_next):
         response = await call_next(request)
     except Exception:  # the catch-all 500 handler answers outside this middleware
         metrics.count(500)
+        request.state.route = _route(request)  # that handler may see a copied scope without the route (OriginLock)
         raise
     metrics.count(response.status_code)
     response.headers["X-Trace-Id"] = request.state.trace_id
@@ -226,6 +235,8 @@ app.add_middleware(OriginLock)  # outermost: a refused request reaches nothing e
 
 
 def problem(request: Request, err: UdcpError) -> JSONResponse:
+    if err.entry["status"] == 500:  # our own fault; 502-504 name an outside system or a limit
+        alerts.report(err.code, _route(request), request.state.trace_id)
     # shortcut: technical detail shown in development only; gate on audit:read for operators later.
     body = err.to_problem(request.state.trace_id, show_detail=APP_ENV == "development")
     # X-Trace-Id set here too: the catch-all 500 handler runs outside the http middleware.
@@ -296,6 +307,7 @@ app.include_router(browse_router)
 app.include_router(tuning_router)
 app.include_router(billing_router)
 app.include_router(pipelines_router)
+app.include_router(ontology_router)
 app.include_router(apitokens_router)
 app.include_router(webhooks_router)
 app.include_router(platform_admin_router)
@@ -369,7 +381,7 @@ def _status_now() -> dict:
         with engine.connect() as c:
             c.execute(text("select 1"))
     parts = {"api": "UP", "database": up(db), "cache": up(lambda: ratelimit._client().ping()),
-             "storage": up(lambda: storage._call("HEAD", "status-probe").status_code < 500),
+             "storage": up(lambda: storage._call("HEAD", "status-probe").status_code in (200, 404)),
              "worker": up(_worker_alive)}
     body = {"status": "UP" if all(v == "UP" for v in parts.values()) else "DEGRADED", "components": parts,
             "at": datetime.now(timezone.utc).isoformat()}
@@ -381,6 +393,12 @@ def _status_now() -> dict:
 def egress_ips():
     """Public: the addresses Nexus connects from, for customers' firewall allowlists. Empty = not fixed yet."""
     return {"ips": EGRESS_IPS}
+
+
+@app.get("/api/v1/meta/limits")
+def limits():
+    """Public: the largest file this deployment takes, so the console checks it before sending."""
+    return {"upload_bytes": MAX_RAW}
 
 
 @app.get("/api/v1/meta/state-machines")

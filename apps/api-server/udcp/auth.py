@@ -19,6 +19,7 @@ class Principal:
     email: str | None
     grant: tuple | None = None  # API token: (tenant_id, role, state); it reaches only that workspace's APIs
     hd: str | None = None  # Google Workspace domain claim from the verified id token (signup domain rule)
+    email_verified: bool = False  # the id token said email_verified (sessions made before this field count as not)
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ def principal(request: Request, authorization: str | None = Header(default=None)
     if request.method not in SAFE_METHODS and not session._csrf_ok(request):
         raise UdcpError("PERM.DENIED", "missing CSRF header")
     request.state.free_sub = s["sub"]  # free-tier person share (freetier.EgressMeter)
-    return Principal(s["sub"], s.get("email"), hd=s.get("hd"))
+    return Principal(s["sub"], s.get("email"), hd=s.get("hd"), email_verified=s.get("email_verified") is True)
 
 
 def memberships_of(sub: str) -> list[dict]:

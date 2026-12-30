@@ -2,11 +2,13 @@
 import contextlib
 import json
 import logging
+import re
 
 import httpx
 import pytest
 
 from udcp import assistant, freechain
+from udcp.config import ROOT
 from udcp.errors import UdcpError
 
 KEYS = {"GROQ_API_KEY": "gsk_SECRET_groq_0001", "CEREBRAS_API_KEY": "csk_SECRET_cerebras_0002",
@@ -123,6 +125,56 @@ def test_streaming_fails_over_before_any_text_and_strips_gemini_fields(monkeypat
     assert "extra_content" not in sent[1][2][0]["tool_calls"][0] and "extra_content" in msgs[0]["tool_calls"][0]
 
 
+def test_status_shows_rest_and_last_error_without_calling_or_leaking(monkeypatch):
+    monkeypatch.setattr(freechain, "_last_error", {})
+    fake_post(monkeypatch, {"api.groq.com": resp(429, headers={"retry-after": "30"}), "api.cerebras.ai": resp(200, OK)})
+    assistant._call(None, "free", {"model": "auto", "messages": []})
+    monkeypatch.setattr(assistant.httpx, "post", lambda *a, **k: pytest.fail("status must not call a provider"))
+    st = {s["id"]: s for s in freechain.status()}
+    assert list(st) == [n for n, *_ in freechain.CHAIN]
+    assert 25 < st["groq"]["resting_s"] <= 30 and st["groq"]["last_error"]["code"] == "AI.RATE_LIMITED" and st["groq"]["last_error"]["at"]
+    assert st["cerebras"] == {"id": "cerebras", "configured": True, "resting_s": 0, "last_error": None}
+    assert st["cohere"]["configured"] is False and "SECRET" not in json.dumps(freechain.status())
+
+
 def test_model_ids_are_overridable(monkeypatch):
     monkeypatch.setenv("UDCP_AI_FREE_GROQ_MODEL", "llama-x")
     assert freechain.configured()[0] == ("groq", "https://api.groq.com/openai/v1", KEYS["GROQ_API_KEY"], "llama-x")
+
+
+def test_legal_pages_match_the_code():
+    """The consent version is the date the legal pages show, and the privacy table names every free AI provider."""
+    web = ROOT / "apps/control-center/src"
+    default = re.search(r'"UDCP_LEGAL_VERSION", "([^"]+)"', (ROOT / "apps/api-server/udcp/config.py").read_text())[1]
+    assert default == re.search(r"effective: '([^']+)'", (web / "lib/operator.ts").read_text())[1]
+    row = re.search(r"\['([^']+)', '[^']*무료 등급", (web / "pages/site/Legal.tsx").read_text())[1].lower()
+    assert [name for name, *_ in freechain.CHAIN if name not in row] == []
+
+
+def test_a_per_minute_limit_is_waited_out_once_and_is_not_a_billing_problem(monkeypatch):
+    """The body is what Gemini's free tier really answered on 2026-12-30; it used to rest the provider for ten minutes."""
+    from udcp.assistant import _status_error
+    limit = ('{"error":{"message":"You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: '
+             'generate_content_free_tier_requests, limit: 15, Generate content requests per minute limit exceeded","details":[{"quotaId":'
+             '"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},{"retryDelay": "21s"}]}}')
+    e = _status_error(429, limit)
+    assert e.code == "AI.RATE_LIMITED" and e.retry_after == "21"
+    assert _status_error(429, limit.replace("PerMinute", "PerDay").replace("per minute", "per day")).code == "AI.KEY_BILLING_INACTIVE"
+
+    calls, slept, told = [], [], []
+
+    def once(body, emit=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise assistant.UdcpError("AI.RATE_LIMITED", "x")
+        return {"ok": True}
+    monkeypatch.setattr(assistant, "_free_try", once)
+    monkeypatch.setattr(assistant.time, "sleep", slept.append)
+    monkeypatch.setattr(assistant.freechain, "wakes_in", lambda: 21.0)
+    assert assistant._free_call({}, lambda ev, d: told.append(d["text"])) == {"ok": True}
+    assert slept == [21.5] and "21초" in told[0]
+    calls.clear()
+    monkeypatch.setattr(assistant.freechain, "wakes_in", lambda: 600.0)
+    with pytest.raises(assistant.UdcpError):
+        assistant._free_call({})
+    assert len(slept) == 1

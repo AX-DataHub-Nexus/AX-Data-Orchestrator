@@ -67,7 +67,8 @@ PRESETS: dict[str, dict] = {
     "sample": dict(name="예시 데이터 (가상 주문)", category="REST API", kind="sample", endpoint=None, test_path=None,
                    auth=["none"], key_label="", key_placeholder="", docs_url=None,
                    note="실제 서비스 없이 둘러볼 수 있는 가상 주문·고객 데이터예요. 데이터셋 경로는 /orders(주문 200건), "
-                        "/customers(고객 50명)이고, 레코드 위치는 data예요. 외부로 나가는 호출은 없어요."),
+                        "/customers(고객 50명)이고, 레코드 위치는 data예요. 외부로 나가는 호출은 없어요.",
+                   samples=[dict(title="가상 주문", path="/orders", records_path="data"), dict(title="가상 고객", path="/customers", records_path="data")]),
     # crawling: any public site; datasets read the page at `path` and take its n-th HTML table (records_path table.N)
     "web_page": dict(name="웹 페이지 (표 수집)", category="수집", endpoint=None, test_path="", endpoint_only=True,
                      robots=True, auth=["none"], key_label="", key_placeholder="", hints={"endpoint": "https://www.example.go.kr"},
@@ -201,9 +202,21 @@ SLACK_ERRORS = {"invalid_auth": "AUTH_FAILED", "not_authed": "AUTH_FAILED", "tok
                 "account_inactive": "AUTH_FAILED", "missing_scope": "PERMISSION_DENIED", "ratelimited": "RATE_LIMITED"}
 
 
+QUERY_KINDS = {"postgres", "mysql"}  # shortcut: other engines once they have a tested read-only path
+
+
+def dataset_from(p: dict) -> str | None:
+    """How a connection of this preset becomes a dataset: a table ("query"), a GET path ("path"), or not at all.
+    The same rule as datasets._source_spec (test_datasets checks they agree for every preset)."""
+    kind = p.get("kind", "http")
+    return "query" if kind in QUERY_KINDS else "path" if kind in ("http", "sample") and not p.get("method") else None
+
+
 def public(key: str, p: dict) -> dict:
     return {"key": key, **{k: p.get(k) for k in ("name", "category", "auth", "key_label", "key_placeholder", "docs_url",
                                                  "user_label", "defaults", "hints", "note", "signup_url", "approval",
                                                  "description")},
             "kind": p.get("kind", "http"), "custom": p["endpoint"] is None and "kind" not in p and not p.get("endpoint_only"),
-            "endpoint_only": bool(p.get("endpoint_only"))}
+            "endpoint_only": bool(p.get("endpoint_only")), "dataset": dataset_from(p),
+            # ready-made requests of a directory source: the data page offers each as one press
+            "samples": [{k: s.get(k) for k in ("title", "path", "records_path", "page_param", "notes")} for s in p.get("samples", [])]}

@@ -34,8 +34,10 @@ class TenantIn(BaseModel):
 
 @router.get("/me")
 def me(p: Principal = Depends(principal)):
+    consents = consents_of(p.sub)
     return {"sub": p.sub, "email": p.email, "memberships": memberships_of(p.sub), "legal_version": LEGAL_VERSION,
-            "consent_required": consent_required(consents_of(p.sub)), "platform_admin": is_admin(p)}
+            "consent_required": consent_required(consents), "legal_updated": legal_updated(consents),
+            "platform_admin": is_admin(p)}
 
 
 CONSENT_DOCS = {"terms", "privacy", "age14"}
@@ -47,8 +49,14 @@ def consents_of(sub: str) -> list[dict]:
 
 
 def consent_required(rows: list[dict]) -> bool:
-    """Terms and privacy must be accepted at the current LEGAL_VERSION; the 14+ attestation once is enough."""
-    return not CONSENT_DOCS <= {r["doc"] for r in rows if r["version"] == LEGAL_VERSION or r["doc"] == "age14"}
+    """Sign-up consent, once per person at any version. A newer text never sends a member back to the sign-up steps:
+    the console announces it instead (terms art. 3, legal_updated)."""
+    return not CONSENT_DOCS <= {r["doc"] for r in rows}
+
+
+def legal_updated(rows: list[dict]) -> bool:
+    """A member who has not accepted the current LEGAL_VERSION yet: show the notice, block nothing."""
+    return not consent_required(rows) and not {"terms", "privacy"} <= {r["doc"] for r in rows if r["version"] == LEGAL_VERSION}
 
 
 class ConsentIn(BaseModel):
@@ -108,6 +116,7 @@ def export_tenant(request: Request, ctx: TenantCtx = Depends(tenant)):
     data (datasets have their own CSV download). Capped at WORKSPACE_EXPORT_MAX_BYTES."""
     from .connections import list_connections
     from .datasets import list_datasets
+    from .ontology import OntologyOut, get_ontology
     from .pipelines import list_pipelines
     require_role(ctx, OWNERS)
     if ctx.principal.grant:
@@ -117,7 +126,8 @@ def export_tenant(request: Request, ctx: TenantCtx = Depends(tenant)):
         ws = dict(s.execute(text("select id, slug, name, state, created_at from platform.tenants")).mappings().one())
         members = [dict(r) for r in s.execute(text("select email, role, created_at from platform.memberships order by created_at")).mappings()]
     out = {"exported_at": datetime.now(timezone.utc), "workspace": ws, "members": members,
-           "connections": list_connections(ctx), "datasets": list_datasets(ctx), "pipelines": list_pipelines(ctx)["items"]}
+           "connections": list_connections(ctx), "datasets": list_datasets(ctx), "pipelines": list_pipelines(ctx)["items"],
+           "ontology": OntologyOut.model_validate(get_ontology(ctx)).model_dump(mode="json")}
     resp = _download(out, f"nexus-{ws['slug']}.json")
     if len(resp.body) > WORKSPACE_EXPORT_MAX_BYTES:
         raise UdcpError("VAL.WORKSPACE_EXPORT_TOO_LARGE", f"{len(resp.body)} bytes")
@@ -258,7 +268,7 @@ def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(princ
         if max(owned, made) >= MAX_OWNED_TENANTS:
             raise UdcpError("PERM.DENIED", "workspace limit reached")
         if not ratelimit.take("service", "tenant_create", TENANTS_SERVICE_PER_DAY, 86400):  # open sign-up: all of Nexus
-            raise UdcpError("RATE.LIMITED", "service-wide workspace creation cap reached today")
+            raise UdcpError("RATE.DAILY_WORKSPACES", "service-wide workspace creation cap reached today")
         tid = c.execute(text("select platform.provision_tenant(:slug, :name, :sub, :email)"),
                         {"slug": body.slug, "name": body.name, "sub": p.sub, "email": p.email}).scalar_one()
     with tenant_session(tid) as s:

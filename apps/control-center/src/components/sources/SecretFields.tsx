@@ -6,10 +6,13 @@ import { type Secret } from '../../lib/secret'
 function ExpiryField({ value, onChange }: { value: Secret; onChange: (s: Secret) => void }) {
   const [today] = useState(() => new Date().toLocaleDateString('sv'))
   return (
-    <Field label="키 만료일 (선택)" hint="서비스에서 정한 만료일이 있으면 넣어 주세요. 그날 자정 전까지 쓰고, 지나면 쓰지 않고 파기해요.">
-      <input className={input} type="date" min={today} value={value.expires ?? ''}
-        onChange={(e) => onChange({ ...value, expires: e.target.value })} />
-    </Field>
+    <details className="rounded-2xl bg-grey-50 px-4 py-3">
+      <summary className="mb-1 cursor-pointer text-[15px] font-semibold text-body">키 만료일 정하기 (선택)</summary>
+      <Field label="키 만료일" hint="서비스에서 정한 만료일이 있으면 넣어 주세요. 그날 자정 전까지 쓰고, 지나면 쓰지 않고 파기해요.">
+        <input className={input} type="date" min={today} value={value.expires ?? ''}
+          onChange={(e) => onChange({ ...value, expires: e.target.value })} />
+      </Field>
+    </details>
   )
 }
 

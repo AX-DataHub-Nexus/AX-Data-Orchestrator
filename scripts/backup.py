@@ -21,7 +21,7 @@ holds a key that opens a backup. The private key stays offline:
   backup.py keygen <private key file>   new key pair: the private key goes to the file (0600), the public key is printed
   restore-check reads it from BACKUP_PRIVKEY_FILE (operator PC, local compose stack for the scratch DB).
 Old UDCPBK1 objects (BACKUP_KEY, symmetric) still open with BACKUP_KEY. Without BACKUP_PUBKEY, BACKUP_KEY seals (local development).
-  backup.py usage-check   free-plan counters vs caps (platform.free_*); exit 1 if any is at 80% or more
+  backup.py usage-check   free-plan counters (platform.free_*) and the database size vs caps; exit 1 if any is at 80% or more
 Free plans (UDCP_FREE_TIER_GUARD=on, ADR-0015 §8): every request is charged before it is sent (R2 class A/B on
 *.r2.cloudflarestorage.com targets, egress bytes on all), each upload to R2 is size-checked against the storage cap,
 and the R2 backup level is measured each run. At a cap the run stops with "SKIPPED (무료 한도)", exit 2, no last_ok.
@@ -211,12 +211,41 @@ def keygen(path: str) -> int:
     return 0
 
 
-def pg(cmd: str, stdin: bytes | None = None, service: str = "postgres") -> bytes:
-    """Run a shell line in a stack container (postgres: as the admin user, its env holds the credentials)."""
-    r = subprocess.run([*COMPOSE, "exec", "-T", service, "sh", "-c", cmd], input=stdin, capture_output=True, cwd=ROOT)
+def _run(args: list[str], stdin: bytes | None = None) -> bytes:
+    r = subprocess.run(args, input=stdin, capture_output=True, cwd=ROOT)
     if r.returncode:
         raise RuntimeError(f"postgres: {r.stderr.decode(errors='replace')[-400:]}")
     return r.stdout
+
+
+def pg(cmd: str, stdin: bytes | None = None, service: str = "postgres") -> bytes:
+    """Run a shell line in a stack container (postgres: as the admin user, its env holds the credentials)."""
+    return _run([*COMPOSE, "exec", "-T", service, "sh", "-c", cmd], stdin)
+
+
+# Keep at or above backup.yml's pg_dump: pg_restore only promises to read dumps up to its own version, and the local server
+# may be older. A newer client restores into an older server (checked: 18 into 17).
+RESTORE_IMAGE = "postgres:18"
+# Neon's platform role cloud_admin owns default privileges that grant to neon_superuser; neither role exists elsewhere.
+NEON_ONLY = re.compile(r"\d+; \d+ \d+ DEFAULT ACL \S+ DEFAULT PRIVILEGES FOR [A-Z ]+ cloud_admin")
+
+
+def restorable(toc: str) -> str:
+    """`pg_restore -l` output without Neon's own default-privilege entries; every other line stays as it is."""
+    return "".join(line for line in toc.splitlines(keepends=True) if not NEON_ONLY.fullmatch(line.rstrip()))
+
+
+def restore(dump: bytes) -> None:
+    """The dump into SCRATCH on the compose Postgres, with RESTORE_IMAGE's client in that container's network (its
+    loopback is trusted). Everything goes through stdin and a tmpfs, so no plaintext dump is written to disk."""
+    toc = _run(["docker", "run", "--rm", "-i", RESTORE_IMAGE, "pg_restore", "-l"], dump).decode()
+    keep = restorable(toc)
+    print(f"restore-check: left out {len(toc.splitlines()) - len(keep.splitlines())} Neon-only default privilege entries")
+    container, user = _run([*COMPOSE, "ps", "-q", "postgres"]).decode().strip(), pg('printf %s "$POSTGRES_USER"').decode()
+    lst = keep.encode()
+    _run(["docker", "run", "--rm", "-i", "--network", f"container:{container}", "--tmpfs", "/tmp", RESTORE_IMAGE, "sh", "-c",
+          f"head -c {len(lst)} > /tmp/toc && exec pg_restore -h 127.0.0.1 -U {shlex.quote(user)} -d {SCRATCH} "
+          "--exit-on-error -L /tmp/toc"], lst + dump)
 
 
 def sql(db: str, query: str) -> bytes:
@@ -257,7 +286,12 @@ def dump(db: str) -> bytes:
     return r.stdout
 
 
-def mark(key: str) -> None:
+def mark(key: str, kind: str) -> None:
+    """Record a success for alerting: platform.ops_mark (the operator console) and Valkey (Grafana). Never fails the run."""
+    try:
+        sql(DBS[0], f"select platform.ops_mark('{kind}')")
+    except (RuntimeError, OSError) as e:
+        print(f"backup: WARNING could not record {kind} in the database ({type(e).__name__}; is migration 0041 applied?)")
     try:
         redis.Redis(host=os.environ.get("VALKEY_HOST", "127.0.0.1"), port=int(os.environ.get("VALKEY_PORT", "6379")),
                     password=os.environ.get("VALKEY_PASSWORD") or None, socket_timeout=2).set(key, int(time.time()))
@@ -371,7 +405,7 @@ def backup() -> int:
     failed += objects()
     measure_r2()
     if not failed:
-        mark("udcp:backup:last_ok")
+        mark("udcp:backup:last_ok", "backup")
     return 1 if failed else 0
 
 
@@ -413,7 +447,7 @@ def restore_check() -> int:
              "where schemaname = 'platform') x")
     try:
         pg(f'dropdb -U "$POSTGRES_USER" --if-exists {SCRATCH} && createdb -U "$POSTGRES_USER" {SCRATCH}')
-        pg(f'pg_restore -U "$POSTGRES_USER" -d {SCRATCH} --exit-on-error', stdin=dump)
+        restore(dump)
         got = {}
         for d in (SCRATCH, db):  # db is the live one: PG_DUMP_DSN when set, the scratch copy is always local
             v = sql(d, "select version_num from platform.alembic_version").decode().strip()
@@ -434,15 +468,17 @@ def restore_check() -> int:
               f"{'too few rows ' if short else ''}{'' if opened else 'a restored secret could not be opened '}{'' if files_ok else 'a dataset file could not be opened'}")
         return 1
     print("restore-check: PASS")
-    mark("udcp:backup:restore_ok")
+    mark("udcp:backup:restore_ok", "restore_check")
     return 0
 
 
 def usage_check() -> int:
     """Free-plan counters this month (the alert that replaces Grafana: a failed scheduled job mails the repo owner)."""
     from udcp import freetier
+    from udcp.platform_admin import NEON_CAPS
+    size = freetier._db("select pg_database_size(current_database()) as v").v
     bad = []
-    for name, (used, cap) in freetier.usage().items():
+    for name, (used, cap) in (freetier.usage() | {"neon_storage_bytes": (size, NEON_CAPS["neon_storage_bytes"])}).items():
         print(f"usage: {name:<18} {used:>15,} / {cap:>15,}  {100 * used / cap:5.1f}%")
         bad += [name] if cap and used >= 0.8 * cap else []
     print(f"usage: {'FAILED at 80% or more: ' + ' '.join(bad) if bad else 'OK'}")
@@ -453,12 +489,16 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "keygen" and len(sys.argv) == 3:
         sys.exit(keygen(sys.argv[2]))
-    if cmd == "usage-check":
-        sys.exit(usage_check())
-    if cmd not in ("backup", "restore-check"):
+    if cmd not in ("backup", "restore-check", "usage-check"):
         sys.exit(__doc__)
     try:
-        sys.exit(backup() if cmd == "backup" else restore_check())
+        sys.exit({"backup": backup, "restore-check": restore_check, "usage-check": usage_check}[cmd]())
     except UdcpError as e:  # a free-plan cap: stop here instead of paying (no last_ok mark, so the backup alert fires)
         print(f"{cmd}: SKIPPED (무료 한도: {e.entry['ko']} {e.detail})")
         sys.exit(2)
+    except Exception as e:  # noqa: BLE001 -- the Actions log is public and driver errors carry the database host
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            raise
+        print(f"{cmd}: FAILED ({type(e).__name__}, line {e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else '?'}). "
+              "Run it on your own machine for the details.")
+        sys.exit(1)

@@ -13,7 +13,7 @@ from udcp.main import app
 
 pytestmark = pytest.mark.skipif(not idp.reachable(), reason="SKIPPED: Valkey not reachable (make up)")
 client = TestClient(app, raise_server_exceptions=False)
-PUBLIC = {"/api/v1/health", "/api/v1/livez", "/api/v1/meta/state-machines", "/api/v1/meta/egress", "/api/v1/auth/login",
+PUBLIC = {"/api/v1/health", "/api/v1/livez", "/api/v1/meta/state-machines", "/api/v1/meta/egress", "/api/v1/meta/limits", "/api/v1/auth/login",
           "/api/v1/auth/callback", "/api/v1/auth/session", "/api/v1/auth/logout",
           "/api/v1/auth/dev-login", "/api/v1/status", "/api/v1/hooks/{cid}"}  # status: public page; hooks: HMAC-signed
 

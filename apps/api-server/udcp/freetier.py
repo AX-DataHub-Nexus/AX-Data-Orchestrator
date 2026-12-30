@@ -9,6 +9,7 @@ month): for R2 this prevents a bill, for Render egress (5 GB a month) an outage 
   workspace, then the whole platform. A workspace's person is its creator. Any database error refuses (fail closed);
   nothing falls back to "allow" (unlike ratelimit.take).
 - R2 operations: storage.py and scripts/backup.py call charge_s3 (PUT/POST/LIST = class A, GET/HEAD = class B).
+- Firecrawl credits: firecrawl.py charges them before each call; a refusal there falls back to the built-in reader.
 - Outbound bytes: install() wraps httpx's transport, so every request to an outside host is charged before it is sent
   (R2 uploads, egress.py connectors, AI calls, metrics push, login).
 - API responses: EgressMeter (main.py) adds what each response sends. Global egress >= SOFT: downloads and API-token
@@ -22,6 +23,7 @@ month): for R2 this prevents a bill, for Render egress (5 GB a month) an outage 
 - Months: UTC for every counter (Render's billing cycle start 확인 필요).
 - Guard only when UDCP_FREE_TIER_GUARD=on (render.yaml). Off: nothing is counted and nothing refused.
 """
+import contextlib
 import contextvars
 import ipaddress
 import logging
@@ -45,14 +47,20 @@ EGRESS_SOFT = int(_env("UDCP_FREE_EGRESS_SOFT_MB", "3000")) * MB      # download
 EGRESS_HARD = int(_env("UDCP_FREE_EGRESS_MB", "3500")) * MB           # everything but ESSENTIAL stops
 EGRESS_RESERVE = int(_env("UDCP_FREE_EGRESS_RESERVE_MB", "4000")) * MB  # backups and essential calls only
 STORAGE_CAP = int(float(_env("UDCP_FREE_R2_STORAGE_GB", "8")) * GB)
+# Firecrawl free: 1,000 credits per billing month, which starts on the sign-up day (docs.firecrawl.dev/billing). One such
+# month touches two UTC months, so at most half may be used in each: never more than 500, whatever the setting says.
+FIRECRAWL = max(1, min(int(_env("UDCP_FREE_FIRECRAWL_CREDITS", "450")), 500))
 # shares (security review 2026-12-28 H1): (person, workspace) caps per counter; workspace storage is datasets.STORAGE_QUOTA
-SHARES = {"r2_class_a": (CLASS_A // 10, CLASS_A // 20), "r2_class_b": (None, CLASS_B // 20), "egress_bytes": (200 * MB, 200 * MB)}
-GLOBAL = {"r2_class_a": CLASS_A, "r2_class_b": CLASS_B, "egress_bytes": EGRESS_HARD}
+SHARES = {"r2_class_a": (CLASS_A // 10, CLASS_A // 20), "r2_class_b": (None, CLASS_B // 20), "egress_bytes": (200 * MB, 200 * MB),
+          "firecrawl_credits": (max(5, FIRECRAWL // 20), max(5, FIRECRAWL // 5))}
+GLOBAL = {"r2_class_a": CLASS_A, "r2_class_b": CLASS_B, "egress_bytes": EGRESS_HARD, "firecrawl_credits": FIRECRAWL}
+ALWAYS = {"firecrawl_credits"}  # counted with the guard off too: a development key has the same free plan
 STORAGE_PERSON = int(_env("UDCP_FREE_STORAGE_PERSON_MB", "500")) * MB
 OVERHEAD = 1500  # bytes per outbound request beyond headers and body: TCP/TLS handshake and framing
 S3_CLASS = {"PUT": "r2_class_a", "POST": "r2_class_a", "LIST": "r2_class_a", "GET": "r2_class_b", "HEAD": "r2_class_b"}
 ESSENTIAL = ("/api/v1/health", "/api/v1/auth/")
 DOWNLOADS = ("/export.", "/rows")
+SOFT_ONLY = ("/api/v1/ontology/objects/",)  # stop at the soft limit like downloads, but take no heavy slot: a screen reads several
 HEAVY_SLOTS = 2  # downloads and API-token calls at once per process (review H-1): the door check stays meaningful
 IP_LIMITED = ("/api/v1/health", "/api/v1/auth/session")  # cheap anonymous calls, per client IP (review M-3)
 IP_RATE = 60  # a minute
@@ -113,7 +121,7 @@ def _charge(counter: str, n: int, strict: bool, tenant=None, sub: str | None = N
 
 def charge(counter: str, n: int = 1, tenant=None, sub: str | None = None) -> None:
     """Count n units before the action; raise RATE.FREE_TIER_REACHED instead if they do not fit."""
-    if not on() or n <= 0:
+    if n <= 0 or not (on() or counter in ALWAYS):
         return
     cap = EGRESS_RESERVE if counter == "egress_bytes" and reserve.get() else GLOBAL[counter]
     if level(counter) >= cap:
@@ -236,11 +244,17 @@ def cached_usage() -> dict[str, tuple[int, int]]:
     return {c: (level(c), cap) for c, cap in GLOBAL.items()}
 
 
-def usage() -> dict[str, tuple[int, int]]:
-    """counter -> (used, cap) for the whole platform this month; storage is the current level."""
-    out = {c: (_db("select platform.free_used(:m, :c) as v", m=month(c), c=c).v, cap) for c, cap in GLOBAL.items()}
-    out["r2_storage_bytes"] = (_db("select total from platform.stored_bytes_of(null)").total, STORAGE_CAP)
-    return out
+def usage(conn=None) -> dict[str, tuple[int, int]]:
+    """counter -> (used, cap) for the whole platform this month; storage is the current level. One statement, on the
+    caller's connection when it has one."""
+    from sqlalchemy import text
+
+    from .db import engine
+    sql = "select " + ", ".join(f"platform.free_used(:m, '{c}') as {c}" for c in GLOBAL) + \
+        ", (select total from platform.stored_bytes_of(null)) as r2_storage_bytes"
+    with contextlib.nullcontext(conn) if conn is not None else engine.connect() as c:
+        row = c.execute(text(sql), {"m": month("")}).mappings().one()
+    return {k: (row[k], cap) for k, cap in (GLOBAL | {"r2_storage_bytes": STORAGE_CAP}).items()}
 
 
 class EgressMeter:
@@ -276,7 +290,7 @@ class EgressMeter:
             except Exception as e:  # noqa: BLE001  cannot tell how much is left: refuse (fail closed)
                 log.warning("free-tier level unreadable (%s)", type(e).__name__)
                 return await self._refuse(send)
-            if g >= EGRESS_HARD or (g >= EGRESS_SOFT and heavy):
+            if g >= EGRESS_HARD or (g >= EGRESS_SOFT and (heavy or path.startswith(SOFT_ONLY))):
                 n = await self._refuse(send)
                 return await run_in_threadpool(record, n)
         if heavy:

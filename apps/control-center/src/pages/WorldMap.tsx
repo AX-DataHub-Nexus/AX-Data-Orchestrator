@@ -1,5 +1,6 @@
 import createGlobe, { type Arc } from 'cobe'
 import { useEffect, useRef, type CSSProperties } from 'react'
+import { useReducedMotion } from '../lib/motion'
 
 // Illustration: sources around the world feeding one data platform, drawn as a flat dotted world map (cobe, flatten: 1).
 // Pins carry no figures; a connector that is not live yet would say 곧 열려요.
@@ -22,11 +23,10 @@ const PERIOD = 3200 // ms for one pulse to cross its route
 
 export function WorldMap() {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const still = useReducedMotion()  // arcs drawn in full, hub at rest
 
   useEffect(() => {
     const el = canvas.current!
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const still = reduce  // reduced motion: arcs drawn in full, hub at rest
     const small = !matchMedia('(min-width: 768px)').matches  // phones: fewer dots, lower resolution, 30fps
     let last = 0
     let w = el.offsetWidth
@@ -82,12 +82,12 @@ export function WorldMap() {
     ro.observe(el)
 
     return () => { cancelAnimationFrame(frame); io.disconnect(); ro.disconnect(); map.destroy() }
-  }, [])
+  }, [still])
 
   return (
     // Mobile: a band under the copy, unpositioned so pins place against the viewport-wide figure.
     // md+: the map fills the hero as its backdrop, bottom-aligned, faded where the copy sits.
-    <div className="-ml-[30%] w-[160%] md:map-backdrop md:absolute md:inset-x-0 md:bottom-0 md:mx-auto md:w-full md:max-w-[1680px]">
+    <div className="-ml-[15%] w-[130%] md:map-backdrop md:absolute md:inset-x-0 md:bottom-0 md:mx-auto md:w-full md:max-w-[1680px]">
       <div className="relative aspect-[2/1] w-full">
         <canvas ref={canvas} role="img" aria-label="세계 여러 곳의 API, 데이터베이스, 파일 저장소에서 데이터가 하나의 플랫폼으로 모이는 모습을 그린 지도"
           className="size-full" />
@@ -97,7 +97,7 @@ export function WorldMap() {
       </span>
       {SOURCES.filter((s) => s.name).map((s) => (
         <span key={s.id} className="globe-pin" style={{ positionAnchor: `--cobe-m-${s.id}`, '--v': `var(--cobe-visible-m-${s.id}, 0)` } as CSSProperties}>
-          <b className="font-bold text-ink">{s.name}</b><span className="text-sub">{s.note}</span>
+          <b className="font-bold text-ink">{s.name}</b><span className="text-sub max-md:hidden">{s.note}</span>
         </span>
       ))}
     </div>

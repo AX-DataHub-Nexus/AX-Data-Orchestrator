@@ -5,6 +5,7 @@ import { Icon } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
 import { Dialog, useConfirm } from '../lib/dialog'
 import { toNum } from '../lib/labels'
+import { useWide } from '../lib/media'
 import { Select } from '../lib/select'
 import { btn, Chip, Empty, ErrorBox, inputSm, PageTitle } from '../lib/ui'
 import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, toB64, readRecipe, planError, invalid } from '../components/pipelines/model'
@@ -30,17 +31,6 @@ const ARIA = {
   'node.a11yDescription.ariaLiveMessage': ({ direction }: { direction: string }) => `블록을 ${({ up: '위', down: '아래', left: '왼쪽', right: '오른쪽' } as Record<string, string>)[direction] ?? ''}로 옮겼어요`,
   'edge.a11yDescription.default': 'Enter로 연결을 고르고 Delete로 지워요.',
 }
-const wideQuery = '(min-width: 1024px)'
-function useWide() {
-  const [wide, setWide] = useState(() => matchMedia(wideQuery).matches)
-  useEffect(() => {
-    const m = matchMedia(wideQuery)
-    const on = () => setWide(m.matches)
-    m.addEventListener('change', on)
-    return () => m.removeEventListener('change', on)
-  }, [])
-  return wide
-}
 
 // A toolbar dropdown on <details>: a native disclosure for keyboard and screen readers; picking an item closes it.
 function Menu({ label, icon, children }: { label: string; icon: 'download' | 'menu'; children: React.ReactNode }) {
@@ -65,7 +55,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const [nodes, setNodes, onNodesChange] = useNodesState<Step>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
   const [picked, setPicked] = useState<string | null>(null)
-  const [conns, setConns] = useState<(Connection & { kind?: string })[]>([])
+  const [conns, setConns] = useState<(Connection & { kind?: string; dataset?: Preset['dataset'] })[]>([])
   const [datasets, setDatasets] = useState<DatasetSummary[]>([])
   const [result, setResult] = useState<RunResult | null>(null)
   const [columns, setColumns] = useState<string[]>([])
@@ -81,7 +71,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
 
   const load = useCallback(() => api<{ items: Pipeline[] }>('/pipelines', { tenant }).then((r) => setItems(r.items), setError), [tenant])
   const sources = useCallback(() => Promise.all([api<Connection[]>('/connections', { tenant }), api<DatasetSummary[]>('/datasets', { tenant }), api<Preset[]>('/connection-presets')])
-    .then(([c, d, p]) => { setConns(c.map((x) => ({ ...x, kind: p.find((q) => q.key === x.preset)?.kind }))); setDatasets(d) }, setError), [tenant])
+    .then(([c, d, p]) => { setConns(c.map((x) => { const q = p.find((y) => y.key === x.preset); return { ...x, kind: q?.kind, dataset: q?.dataset } })); setDatasets(d) }, setError), [tenant])
   useEffect(() => {
     api<AiModels>('/assistant/models', { tenant }).then(setModels, () => setModels(null))  // no AI configured: the AI step says so on run
     // a connection or dataset made in another tab shows up when the user comes back
@@ -130,10 +120,10 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [setNodes, setEdges, ask])
+  const out = current ? datasets.find((d) => d.source.pipeline_id === current) : undefined  // this pipeline's stored result
   const copyRecipe = async () => {
     // The recipe carries no workspace data, so it opens in the reader's own workspace; the API docs belong to this one.
     const url = `${window.location.origin}/app/pipelines${RECIPE}${toB64(JSON.stringify({ name, graph: toGraph(nodes, edges) }))}`
-    const out = current ? datasets.find((d) => d.source.pipeline_id === current) : undefined
     const docs = out ? `${window.location.origin}${appUrl(`/app/api-docs?dataset=${out.id}`)}` : null
     setApiDocs(docs)
     try { await navigator.clipboard.writeText(docs ? `레시피: ${url}\nAPI 문서: ${docs}` : url); setRecipe('copied') } catch (err) { setError(err) }
@@ -232,19 +222,29 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     if (!id) return
     try { await download(`/pipelines/${id}/export.${fmt}`, tenant, `${name.trim() || 'pipeline'}.${fmt}`) } catch (err) { setError(err) }
   }
-  const [stored, setStored] = useState<string | null>(null)
+  // asked fresh: this page stays open for long, and another tab or person may have stored or deleted a result since
+  const resultsOf = async (id: string) => (await api<DatasetSummary[]>('/datasets', { tenant })).filter((d) => d.source.pipeline_id === id)
+  const [stored, setStored] = useState<{ pipeline: string; dataset: string; again: boolean } | null>(null)
   const saveAsDataset = async () => {  // the worker runs it and keeps the result: refresh, schedule, API like any dataset
     const id = saved && current ? current : await save()
     if (!id) return
     setBusy(true); setError(null)
     try {
-      await api('/datasets', { tenant, method: 'POST', body: JSON.stringify({ pipeline_id: id, name: `${name.trim() || '파이프라인'} 결과`.slice(0, 100) }) })
-      setStored(id)
+      const old = (await resultsOf(id))[0]
+      if (old) await api(`/datasets/${old.id}/refresh`, { tenant, method: 'POST' })
+      const d = old ?? await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({ pipeline_id: id, name: `${name.trim() || '파이프라인'} 결과`.slice(0, 100) }) })
+      setStored({ pipeline: id, dataset: d.id, again: !!old })
+      void sources()
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const remove = async () => {
-    if (!current || !(await ask({ title: `'${name}' 파이프라인을 지울까요?`, body: '원본 데이터는 그대로예요.', ok: '삭제', tone: 'danger' }))) return
-    try { await api(`/pipelines/${current}`, { tenant, method: 'DELETE' }); void open(null, true); void load() } catch (err) { setError(err) }
+    if (!current) return
+    try {
+      const made = (await resultsOf(current)).map((d) => `'${d.name}'`).join(', ')
+      const body = made ? `이 파이프라인으로 만든 ${made} 데이터셋은 남지만, 더 이상 새로고침되지 않아요. 원본 데이터는 그대로예요.` : '원본 데이터는 그대로예요.'
+      if (!(await ask({ title: `'${name}' 파이프라인을 지울까요?`, body, ok: '삭제', tone: 'danger' }))) return
+      await api(`/pipelines/${current}`, { tenant, method: 'DELETE' }); void open(null, true); void load()
+    } catch (err) { setError(err) }
   }
   // without dragging: a block's inputs are picked from a list, and the block is removed with a button
   const removeBlock = (id: string) => {
@@ -276,7 +276,17 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const pgConns = conns.filter((c) => c.kind === 'postgres' && live.has(c.id))
   const liveSets = datasets.filter((d) => d.version_id && (d.connection_id === null || live.has(d.connection_id)))  // a pipeline's stored result has no connection
   // an API connection becomes pipeline input once its data is fetched into a dataset; offer that step instead of hiding it
-  const apiConns = conns.filter((c) => c.kind !== 'postgres' && !datasets.some((d) => d.connection_id === c.id && d.version_id))
+  const waiting = conns.filter((c) => c.kind !== 'postgres' && c.kind !== 'webhook_out' && !datasets.some((d) => d.connection_id === c.id && d.version_id))
+  const apiConns = waiting.filter((c) => c.dataset)
+  const listConns = waiting.filter((c) => !c.dataset)  // files, documents, caches: their list can be seen, but no dataset is made from them
+  const connRow = (c: (typeof conns)[number]) => {
+    const [does, why] = !live.has(c.id) ? ['연결 확인', '연결 확인이 끝나야 쓸 수 있어요'] : c.dataset && canEdit ? ['가져오기', '데이터를 데이터셋으로 먼저 가져와요'] : ['보기', '무엇이 있는지 목록을 봐요']
+    return (
+      <button key={c.id} className={rowBtn} title={`${c.name} · ${why}`} onClick={() => navigate(live.has(c.id) ? `/app/data?connection=${c.id}` : '/app/sources')}>
+        <Icon name="link" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 flex-1 truncate">{c.name}</span>
+        <span className="shrink-0 text-[12px] font-semibold text-primary-text">{does}</span></button>
+    )
+  }
   const rowBtn = 'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-body transition-colors hover:bg-grey-100 disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11'
   const rows = result?.result
   const ariaEdges = edges.map((e) => ({ ...e, ariaLabel: `${nodeName(e.source)}에서 ${nodeName(e.target)}(으)로 연결` }))
@@ -349,7 +359,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
               title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
-            {canEdit && <button data-item className={item} disabled={busy || !hasOutput || (!!current && stored === current)} onClick={() => void saveAsDataset()}><Icon name="table" />{stored === current && current ? '데이터셋에 저장함' : '데이터셋으로 저장'}</button>}
+            {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 새로고침' : '데이터셋으로 저장'}</button>}
           </Menu>
           {current && canEdit && <Menu label="더 보기" icon="menu">
             <button data-item className={`${item} text-err`} onClick={() => void remove()}><Icon name="trash" />파이프라인 삭제</button>
@@ -361,7 +371,12 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       </div>
       <p role="status" className="sr-only">{busy ? '실행 중이에요' : result ? (result.result ? `실행 완료, 전체 ${result.result.total}행` : "실행 실패, '오류'가 표시된 블록의 설정을 확인하세요") : ''}</p>
 
-      <div role="status">{recipe && (
+      <div role="status">{stored && stored.pipeline === current && (
+        <p className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body last:mb-0">
+          {stored.again ? '이미 만든 결과 데이터셋을 새로 채우고 있어요.' : '결과를 데이터셋으로 만들고 있어요.'}
+          <button className={btn('grey', 'sm')} onClick={() => navigate(`/app/data?dataset=${stored.dataset}`)}>데이터셋 보기</button>
+        </p>
+      )}{recipe && (
         <p className="rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">
           {recipe === 'opened' ? '링크로 받은 레시피를 열었어요. 아직 저장되지 않았어요. 블록과 SQL을 확인한 뒤 실행하거나 저장해 주세요. 이 워크스페이스에 없는 데이터를 쓰는 블록은 실행할 때 찾을 수 없다고 나와요.'
             : recipe === 'bad' ? '레시피 링크를 읽지 못했어요. 링크가 잘렸는지 확인해 주세요.'
@@ -378,7 +393,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
         <aside aria-label="블록" className="grid min-w-0 content-start divide-y divide-grey-100 rounded-[var(--radius-card)] border border-grey-200 bg-white">
           <div className="grid min-w-0 gap-1 p-3">
             <StepHead n={1}>데이터 고르기</StepHead>
-            {liveSets.length === 0 && pgConns.length === 0 && apiConns.length === 0 && <p className="px-2 text-[12px] leading-relaxed text-sub">지금 연결된 데이터가 없어요. '데이터 연결'에서 연결 확인을 먼저 해 주세요.</p>}
+            {liveSets.length === 0 && pgConns.length === 0 && waiting.length === 0 && <p className="px-2 text-[12px] leading-relaxed text-sub">지금 연결된 데이터가 없어요. '데이터 연결'에서 연결 확인을 먼저 해 주세요.</p>}
             {liveSets.map((d) => (
               <button key={d.id} disabled={!canEdit} className={rowBtn} title={d.name} onClick={() => add('source.dataset', { dataset_id: d.id, label: d.name })}>
                 <Icon name="table" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">{d.name}</span></button>
@@ -388,12 +403,9 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
                 <Icon name="db" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">{c.name}</span></button>
             ))}
             {apiConns.length > 0 && <p className="mt-2 px-2 text-[12px] font-semibold text-sub">가져오기가 필요한 연결</p>}
-            {apiConns.map((c) => (
-              <button key={c.id} className={rowBtn} title={`${c.name} · ${live.has(c.id) ? '데이터를 데이터셋으로 먼저 가져와요' : '연결 확인이 끝나야 쓸 수 있어요'}`}
-                onClick={() => navigate(live.has(c.id) ? `/app/data?connection=${c.id}` : '/app/sources')}>
-                <Icon name="link" className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 flex-1 truncate">{c.name}</span>
-                <span className="shrink-0 text-[12px] font-semibold text-primary-text">{live.has(c.id) ? '가져오기' : '연결 확인'}</span></button>
-            ))}
+            {apiConns.map(connRow)}
+            {listConns.length > 0 && <p className="mt-2 px-2 text-[12px] font-semibold text-sub">목록 보기만 돼요</p>}
+            {listConns.map(connRow)}
           </div>
           <div className="grid min-w-0 gap-1 p-3">
             <StepHead n={2}>가공하기</StepHead>

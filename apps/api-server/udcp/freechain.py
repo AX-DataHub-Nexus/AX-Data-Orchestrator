@@ -7,6 +7,7 @@ Base URLs are fixed here, never set by a user, so they do not go through the egr
 """
 import os
 import time
+from datetime import datetime, timezone
 
 # (name, base URL, key env var, default model). Every model here takes tools and streaming (docs/architecture/10).
 CHAIN = (
@@ -22,6 +23,8 @@ COOLDOWN = 60.0  # seconds a rate-limited provider rests when it sends no Retry-
 MAX_COOLDOWN = 3600.0
 _resting: dict[str, float] = {}  # name -> monotonic time it may be tried again. shortcut: per process, Valkey if several API processes
 
+_last_error: dict[str, dict] = {}  # name -> {code, at}, this process only
+
 
 def configured() -> list[tuple[str, str, str, str]]:
     """(name, base, key, model) of every provider whose key is set, in chain order."""
@@ -32,6 +35,23 @@ def configured() -> list[tuple[str, str, str, str]]:
 def available() -> list[tuple[str, str, str, str]]:
     now = time.monotonic()
     return [p for p in configured() if _resting.get(p[0], 0) <= now]
+
+
+def wakes_in() -> float | None:
+    """Seconds until a resting provider may be asked again; None when none is configured."""
+    now = time.monotonic()
+    return min((max(0.0, _resting.get(p[0], 0) - now) for p in configured()), default=None)
+
+
+def failed(name: str, code: str) -> None:
+    _last_error[name] = {"code": code, "at": datetime.now(timezone.utc).isoformat()}
+
+
+def status() -> list[dict]:
+    """For the operator console, from this process's memory only: no provider is called and no key is shown."""
+    now = time.monotonic()
+    return [{"id": n, "configured": bool(os.environ.get(env)), "resting_s": max(0, round(_resting.get(n, 0) - now)),
+             "last_error": _last_error.get(n)} for n, _, env, _ in CHAIN]
 
 
 def rest(name: str, retry_after: str | None) -> None:

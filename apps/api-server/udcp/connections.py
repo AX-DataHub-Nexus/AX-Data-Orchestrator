@@ -5,6 +5,8 @@ no endpoint returns a secret, only a masked hint. Every change is audited withou
 State changes go through state_machine.transition() (hard rule 4).
 """
 import base64
+import hmac
+import logging
 import json
 import re
 import ssl
@@ -14,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -26,8 +28,10 @@ from .config import APP_ENV
 from .db import tenant_session
 from .errors import UdcpError
 from .presets import PRESETS, SLACK_ERRORS, public
+from .sources import SOURCES
 from .state_machine import transition
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1")
 EDITORS = {"owner", "admin", "editor"}
 AuthType = Literal["api_key", "bearer", "basic", "oauth2", "none"]  # oauth2: client credentials grant
@@ -353,7 +357,8 @@ def update(cid: uuid.UUID, body: ConnectionPatch, request: Request, ctx: TenantC
             if changes["config"].get("ssh", {}).pop("public_key", None):  # its private half was just destroyed
                 s.execute(text("update platform.connections set config = cast(:c as jsonb) where id = :id"),
                           {"c": json.dumps(changes["config"]), "id": cid})
-            _move(s, ctx, conn, "NOT_CONFIGURED", "destination.changed", trace)
+            # without a key there is nothing to enter again: it only has to be tested again
+            _move(s, ctx, conn, "CONFIGURED" if conn["auth_type"] == "none" else "NOT_CONFIGURED", "destination.changed", trace)
         record(s, ctx.tenant_id, ctx.principal.sub, "connection.updated", "connection", str(cid),
                {"fields": sorted(changes), "secret_destroyed": rebound}, trace)
         return _out(s.execute(text(LIST + " where c.id = :id"), {"id": cid}).mappings().one())
@@ -411,12 +416,13 @@ KST = timezone(timedelta(hours=9))
 def fill_dates(path: str, now: datetime | None = None) -> str:
     """Date placeholders in a path, filled at each request so tests and scheduled refreshes keep moving (Korean
     open APIs reject old base dates): {today} {yesterday} {today-N} as YYYYMMDD, {today_iso} {yesterday_iso} as
-    YYYY-MM-DD, {hour_ago_date}+{hour_ago} for the last full hour (date, HH00). Korean time."""
+    YYYY-MM-DD, {this_month} {last_month} as YYYYMM, {hour_ago_date}+{hour_ago} for the last full hour (date, HH00). Korean time."""
     now = (now or datetime.now(timezone.utc)).astimezone(KST)
     h = now - timedelta(hours=1)
     path = re.sub(r"\{today-(\d{1,3})\}", lambda m: (now - timedelta(days=int(m.group(1)))).strftime("%Y%m%d"), path)
     for k, v in (("{today}", now.strftime("%Y%m%d")), ("{yesterday}", (now - timedelta(days=1)).strftime("%Y%m%d")),
                  ("{today_iso}", now.strftime("%Y-%m-%d")), ("{yesterday_iso}", (now - timedelta(days=1)).strftime("%Y-%m-%d")),
+                 ("{this_month}", now.strftime("%Y%m")), ("{last_month}", (now.replace(day=1) - timedelta(days=1)).strftime("%Y%m")),
                  ("{hour_ago_date}", h.strftime("%Y%m%d")), ("{hour_ago}", h.strftime("%H00"))):
         path = path.replace(k, v)
     return path
@@ -432,8 +438,9 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
         | cfg.get("headers", {})
     a = conn["auth_type"]
     if a == "api_key" and (p.get("key_query") or p.get("key_in_path")):
-        # data.go.kr hands out the same key URL-encoded and plain: either works once decoded here
-        v = unquote(secret["value"]) if "%" in secret["value"] else secret["value"]
+        v = plain_key(secret["value"])
+        if p.get("key_pattern") and not re.fullmatch(p["key_pattern"], v):
+            raise UdcpError("AUTH.KEY_FORMAT", "the key cannot be one this source issues")  # not sent
         if p.get("key_in_path"):  # e.g. ECOS, Seoul: /api/{key}/json/...; only these presets fill the placeholder
             url = url.replace("{key}", quote(v, safe=""))
         else:
@@ -457,7 +464,6 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
 def post_event(conn, secret: dict, event: dict) -> egress.Reply:
     """One signed delivery to a webhook_out connection (same signature format as inbound hooks: GitHub's)."""
     import hashlib
-    import hmac
     body = json.dumps(event, ensure_ascii=False, default=str).encode()
     sig = "sha256=" + hmac.new(secret["value"].encode(), body, hashlib.sha256).hexdigest()
     return egress.get(conn["config"]["endpoint"], {"Content-Type": "application/json", "User-Agent": "UDCP-webhook/1",
@@ -496,6 +502,13 @@ def oauth_token(cfg: dict, secret: dict) -> str:
     return token
 
 
+def plain_key(v: str) -> str:
+    """The key as issued: data.go.kr hands out the same key plain and URL-encoded, and a copied one may be encoded twice."""
+    for _ in range(2):
+        v = unquote(v) if re.search("%[0-9A-Fa-f]{2}", v) else v
+    return v.strip()
+
+
 _STATE_CODE = {"AUTH_FAILED": "AUTH.INVALID_CREDENTIALS", "PERMISSION_DENIED": "PERM.DENIED",
                "RATE_LIMITED": "RATE.LIMITED"}
 
@@ -505,6 +518,12 @@ def classify(preset: dict, status: int | None, body: bytes, exc: Exception | Non
     RATE_LIMITED, TIMEOUT, CONNECTION_FAILED (+ DEGRADED, set by monitoring, never by a single test)."""
     if exc is not None:
         return egress.classify_exc(exc)
+    # gateways name the reason in the body, with 200 or with 401/403/429 (data.go.kr: XML or JSON; older services write
+    # the names with spaces). It says more than the status does.
+    head = body[:4096]
+    for marker, state, *code in preset.get("error_markers", ()):
+        if marker in head or marker in head.replace(b" ", b"_"):
+            return state, code[0] if code else _STATE_CODE.get(state, "NET.UNEXPECTED_RESPONSE")
     if status == 401:
         return "AUTH_FAILED", "AUTH.INVALID_CREDENTIALS"
     if status == 403:
@@ -512,10 +531,6 @@ def classify(preset: dict, status: int | None, body: bytes, exc: Exception | Non
     if status == 429:
         return "RATE_LIMITED", "RATE.LIMITED"
     if status is not None and 200 <= status < 300:
-        # public-data gateways answer 200 with an error document (data.go.kr: XML even when JSON was asked for)
-        for marker, state in preset.get("error_markers", ()):
-            if marker in body[:4096]:
-                return state, _STATE_CODE.get(state, "NET.UNEXPECTED_RESPONSE")
         if field := preset.get("ok_field"):
             try:
                 data = json.loads(body)
@@ -568,8 +583,35 @@ def unsealed(ctx: TenantCtx, cid: uuid.UUID, trace: str | None):
     return conn, secret, tested_version
 
 
+def _key_is_known_good(ctx: TenantCtx, conn, secret: dict) -> bool:
+    """This very key already opens another API of the same source here: this connection is CONNECTED (a new key resets
+    that), or another connected one holds the same key. Opened like for any call, compared in memory in constant time;
+    only yes or no leaves this function."""
+    if conn["state"] == "CONNECTED":
+        return True
+    with tenant_session(ctx.tenant_id) as s:
+        others = s.execute(text("select c.id, v.version, v.kek_id, v.wrapped_dek, v.ciphertext from platform.connections c "
+                                "join platform.secret_versions v on v.connection_id = c.id and v.status = 'current' "
+                                "where c.preset = :p and c.state = 'CONNECTED' and c.id <> :c "
+                                "and (v.expires_at is null or v.expires_at > now()) limit 10"),
+                           {"p": conn["preset"], "c": conn["id"]}).all()
+    mine = plain_key(secret["value"]).encode()
+    for o in others:
+        try:
+            theirs = vault.unseal(vault.Sealed(o.kek_id, bytes(o.wrapped_dek), bytes(o.ciphertext)), vault.aad(ctx.tenant_id, o.id, o.version))
+        except Exception as e:  # noqa: BLE001 - another connection's broken secret says nothing about this one
+            log.warning("sibling secret of %s cannot be opened: %s", o.id, type(e).__name__)
+            continue
+        if hmac.compare_digest(mine, plain_key(theirs["value"]).encode()):
+            return True
+    return False
+
+
 @router.post("/connections/{cid}/test")
-def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant),
+         path: str | None = Query(default=None, max_length=300, pattern=r"^/[^\s#]*$")):
+    """`path`: test with the very request the import will make (directory sources and web pages). One key can open one
+    API of a portal and not the next (data.go.kr approves each), so the fixed test path would answer the wrong question."""
     require_role(ctx, EDITORS)
     _take_test_slot(ctx.tenant_id, ctx.principal.sub)
     conn, secret, tested_version = unsealed(ctx, cid, request.state.trace_id)
@@ -623,12 +665,20 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
         else:
             state, code = dbprobe.classify_clickhouse(status, body, reply.headers)
     else:
-        headers, token_err = {}, None
+        headers, token_err, reason = {}, None, None
         try:
-            url, headers = _request(conn, secret)  # oauth2: fetches the access token first
+            own = path if conn["preset"] in SOURCES or conn["preset"] == "web_page" else None
+            if own and preset.get("key_in_path") and "{key}" not in own:
+                own = None  # would go out without its key: the fixed path still tells whether the key works
+            url, headers = _request(conn, secret, own)  # oauth2: fetches the access token first
             reply = egress.get(url, headers, method=preset.get("method", "GET"), content=preset.get("body"))
             status, body = reply.status, reply.body
-        except UdcpError as e:  # the oauth2 token endpoint refused or failed
+            if classify(preset, status, body, None)[1] == "AUTH.KEY_OR_APPROVAL":  # the source cannot tell; often we can
+                if _key_is_known_good(ctx, conn, secret):
+                    reason = "PERM.NOT_APPROVED"
+                elif len(plain_key(secret["value"])) % 4:  # both kinds of key it issues are whole base64 or 64 hex digits
+                    reason = "AUTH.KEY_FORMAT"
+        except UdcpError as e:  # the oauth2 token endpoint refused or failed, or the key cannot be right
             token_err = e
         except Exception as e:  # classified below; message never returned (may contain hostnames/IPs)
             exc = e
@@ -636,9 +686,11 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
             headers.clear()
             del secret
         if token_err:
-            state, code = ("AUTH_FAILED" if token_err.code == "AUTH.INVALID_CREDENTIALS" else "CONNECTION_FAILED"), token_err.code
+            state, code = ("AUTH_FAILED" if token_err.code in ("AUTH.INVALID_CREDENTIALS", "AUTH.KEY_FORMAT") else "CONNECTION_FAILED"), token_err.code
         else:
             state, code = classify(preset, status, body, exc)
+            if reason:
+                state, code = "AUTH_FAILED" if reason == "AUTH.KEY_FORMAT" else state, reason
     result = {"result": state, "error_code": code, "http_status": status,
               "latency_ms": round((time.monotonic() - started) * 1000), "at": datetime.now(timezone.utc).isoformat()}
     if isinstance(exc, sshtunnel.HostKeyUnknown):  # public, and what the operator compares on the bastion
@@ -650,6 +702,8 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
         if current != tested_version or now["config"] != conn["config"] or now["auth_type"] != conn["auth_type"]:
             # The key or destination changed while we were testing: this result is about the old one.
             return result | {"superseded": True}
+        if code == "PERM.NOT_APPROVED" and now["state"] == "CONNECTED":
+            return result  # one API's approval is missing; the key and the datasets that use it are fine
         _move(s, ctx, now, state, code or "test.ok", request.state.trace_id)
         s.execute(text("update platform.connections set last_test = cast(:r as jsonb) where id = :id"),
                   {"r": json.dumps(result), "id": cid})

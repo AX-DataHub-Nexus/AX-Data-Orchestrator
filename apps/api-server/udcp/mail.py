@@ -1,6 +1,7 @@
 """Outbound email: plain text + HTML, over SMTP or the Brevo HTTPS API (MAIL_TRANSPORT). Every delivery failure
 becomes NET.MAIL_FAILED with only the exception type as detail. Invitation links carry the token in the URL fragment
 (#) so it never reaches server logs."""
+import json
 import logging
 import smtplib
 import ssl
@@ -94,7 +95,7 @@ def invitation(to: str, workspace: str, inviter: str | None, role: str, token: s
 
 def send_invitation(to: str, workspace: str, inviter: str | None, role: str, token: str) -> None:
     # shortcut: synchronous inside the request so a failure rolls the invitation back; move to the outbox if mail gets slow.
-    _deliver(invitation(to, workspace, inviter, role, token))
+    _deliver(invitation(to, workspace, inviter, role, token), "invitation")
 
 
 def send(to: list[str], subject: str, body: str) -> None:
@@ -107,20 +108,46 @@ def send(to: list[str], subject: str, body: str) -> None:
     _deliver(_message(MAIL_FROM, subject, body, _html(title, "\n".join(lines), link, "Nexus에서 열기"), bcc=to))
 
 
-def _deliver(msg: EmailMessage) -> None:
+def _deliver(msg: EmailMessage, kind: str = "notice") -> None:
     try:
         _brevo(msg) if MAIL_TRANSPORT == "brevo" else _smtp(msg)
     except (OSError, UnicodeError, httpx.HTTPError) as e:  # SMTPException is an OSError; no host or address leaks
-        log.warning("mail delivery failed via %s: %s", MAIL_TRANSPORT, type(e).__name__)
-        raise UdcpError("NET.MAIL_FAILED", f"{MAIL_TRANSPORT}: {type(e).__name__}") from None
-    count_sent(sum(1 for _, a in getaddresses([msg["To"] or "", msg["Bcc"] or ""]) if a))  # Brevo counts To and Bcc
+        reason = f"{MAIL_TRANSPORT}: {type(e).__name__}"
+        count_failed(reason)
+        raise UdcpError("NET.MAIL_FAILED", reason) from None
+    except UdcpError as e:  # a refusal by Brevo or a missing key (this module's own words), or another module's code only
+        count_failed(e.detail if e.code == "NET.MAIL_FAILED" else e.code)
+        raise
+    count_sent(sum(1 for _, a in getaddresses([msg["To"] or "", msg["Bcc"] or ""]) if a), kind)  # Brevo counts To and Bcc
 
 
-def count_sent(n: int) -> None:
-    """Recipients sent this UTC day (Brevo free: 300 a day), for the operator console. Best-effort: never fails a mail."""
-    key = f"udcp:mail:sent:{int(time.time() // 86_400)}"
+RECENT = "udcp:mail:recent"
+
+
+def count_sent(n: int, kind: str = "notice") -> None:
+    """Recipients sent this UTC day (Brevo free: 300 a day) and by kind, plus the last 50 sends (time, kind, recipient
+    count; never addresses or bodies), for the operator console. Kept 15 days. Best-effort: never fails a mail."""
+    day = int(time.time() // 86_400)
+    key, kinds = f"udcp:mail:sent:{day}", f"udcp:mail:kind:{day}"
+    entry = json.dumps({"at": time.time(), "kind": kind, "n": n})
     try:
-        _client().pipeline().incrby(key, n).expire(key, 2 * 86_400).execute()
+        _client().pipeline().incrby(key, n).expire(key, 15 * 86_400).hincrby(kinds, kind, n).expire(kinds, 15 * 86_400) \
+            .lpush(RECENT, entry).ltrim(RECENT, 0, 49).execute()
+    except Exception as e:  # noqa: BLE001
+        log.warning("mail counter unavailable (%s)", type(e).__name__)
+
+
+LAST_FAILURE = "udcp:mail:last_failure"
+
+
+def count_failed(reason: str) -> None:
+    """Mails that failed this UTC day and the last reason ("brevo HTTP 401", never an address), for the operator
+    console. Kept 15 days. Best-effort: the caller still gets the mail's own error."""
+    log.warning("mail delivery failed: %s", reason)
+    key = f"udcp:mail:failed:{int(time.time() // 86_400)}"
+    try:
+        _client().pipeline().incr(key).expire(key, 15 * 86_400) \
+            .set(LAST_FAILURE, json.dumps({"at": time.time(), "reason": reason}), ex=15 * 86_400).execute()
     except Exception as e:  # noqa: BLE001
         log.warning("mail counter unavailable (%s)", type(e).__name__)
 

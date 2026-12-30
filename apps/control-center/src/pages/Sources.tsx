@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type Connection, type Preset, type Role, type TestResult } from '../lib/api'
 import { Dialog, dialogFooter } from '../lib/dialog'
 import { Icon } from '../lib/icons'
-import { ago, RESULT_TEXT, STATE } from '../lib/labels'
-import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { ago, resultText, STATE, usage } from '../lib/labels'
+import { navigate } from '../lib/nav'
+import { btn, Card, Chip, Empty, ErrorBox, Field, input, PageTitle, Skeleton } from '../lib/ui'
 import { type Secret, wire } from '../lib/secret'
 import { SecretFields } from '../components/sources/SecretFields'
 import { Mark } from '../components/sources/Mark'
@@ -17,6 +18,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [rotating, setRotating] = useState<Connection | null>(null)
+  const [editing, setEditing] = useState<Connection | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
   const [delBusy, setDelBusy] = useState(false)
   const [delErr, setDelErr] = useState<unknown>(null)
@@ -31,7 +33,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
     api<Preset[]>('/connection-presets').then(setPresets, setError)
   }, [load])
 
-  const presetName = (k: string) => presets.find((p) => p.key === k)?.name ?? k
+  const preset = (k: string) => presets.find((p) => p.key === k)
+  const presetName = (k: string) => preset(k)?.name ?? k
 
   async function check(c: Connection) {
     setTesting(c.id)
@@ -56,7 +59,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
       {!list ? (!error && <Card className="p-4 md:p-4"><Skeleton className="h-[72px]" count={3} /></Card>)
       : list.length === 0 ? (
         <Empty icon="plug" title="아직 연결한 데이터가 없어요"
-          body={canEdit ? '처음이라면 지금 쓰는 DB나 OpenAPI 문서가 있는 서비스부터 연결해 보세요. 읽기 전용 계정이면 충분해요.' : '편집자 이상이 데이터를 연결하면 여기에 보여요.'}
+          body={canEdit ? '환율 같은 공개 데이터는 키 없이 한 번 눌러 연결돼요. 쓰는 DB나 서비스는 읽기 전용 계정이면 충분해요.' : '편집자 이상이 데이터를 연결하면 여기에 보여요.'}
           action={<>{canEdit && <button className={btn()} onClick={() => setAdding(true)}>첫 데이터 연결하기</button>}
             <a className={btn('grey')} href="/docs" target="_blank" rel="noreferrer">연결 가이드 보기</a></>} />
       ) : (
@@ -74,7 +77,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-semibold">{c.name}</span>
                       <span className="block truncate text-[13px] tabular-nums text-sub">
-                        {presetName(c.preset)}{c.secret_hint && ` · ${c.secret_hint}`}
+                        {[usage(preset(c.preset)), presetName(c.preset)].filter(Boolean).join(' · ')}{c.secret_hint && ` · ${c.secret_hint}`}
                         {c.secret_expires_at && ` · ${expiryText(c.secret_expires_at, now)}`}
                         {c.last_test && ` · ${ago(c.last_test.at)} 확인`}
                       </span>
@@ -84,7 +87,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                   </button>
                   {!expanded && tone === 'err' && (
                     <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-3.5 md:pl-[76px]">
-                      <span className="text-[14px] text-err">{RESULT_TEXT[c.state]}</span>
+                      <span className="text-[14px] text-err">{resultText(c.state, c.last_test?.error_code)}</span>
                       {canEdit && <button className={btn('grey', 'sm')} disabled={testing === c.id} onClick={() => void check(c)}>
                         {testing === c.id ? '확인하는 중…' : '다시 확인'}</button>}
                     </div>
@@ -92,20 +95,27 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                   {expanded && (
                     <div className="px-5 pb-5 md:pl-[76px]">
                       <p role="status" className={`text-[15px] font-medium ${r ? 'mb-4' : ''} ${r?.result === 'CONNECTED' ? 'text-ok' : 'text-err'}`}>
-                        {r && (r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : RESULT_TEXT[r.result])}
+                        {r && (r.superseded ? '확인하는 동안 키가 바뀌었어요. 다시 확인해 주세요.' : resultText(r.result, r.error_code))}
                         {r?.result === 'CONNECTED' && ` · ${r.latency_ms}ms`}
                       </p>
                       <SshPanel c={c} r={r ?? c.last_test} canEdit={canEdit} tenant={tenant} onPinned={() => void check(c)} onError={setError} />
                       {c.preset === 'webhook' && <HookPanel id={c.id} waiting={(r ?? c.last_test)?.error_code === 'NET.NO_EVENTS'} />}
-                      {canEdit ? (
-                        <div className="flex flex-wrap gap-2">
-                          <button className={btn('weak', 'sm')} disabled={testing === c.id || c.state === 'NOT_CONFIGURED'} onClick={() => void check(c)}>
-                            {testing === c.id ? '확인하는 중…' : '연결 확인'}
-                          </button>
-                          {c.auth_type !== 'none' && <button className={btn('grey', 'sm')} onClick={() => setRotating(c)}>키 바꾸기</button>}
-                          <button className={btn('danger', 'sm')} onClick={() => setDeleting(c)}>삭제</button>
-                        </div>
-                      ) : <p className="text-[14px] text-sub">뷰어는 연결을 볼 수만 있어요.</p>}
+                      {/* phones: one row to swipe instead of three lines of buttons */}
+                      <div className="-mx-5 flex items-center gap-2 overflow-x-auto px-5 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
+                        {c.state === 'CONNECTED' && preset(c.preset)?.kind !== 'webhook_out' && (
+                          <button className={btn('primary', 'sm')} onClick={() => navigate(`/app/data?connection=${c.id}`)}>데이터 보기</button>
+                        )}
+                        {canEdit ? (
+                          <>
+                            <button className={btn('weak', 'sm')} disabled={testing === c.id || c.state === 'NOT_CONFIGURED'} onClick={() => void check(c)}>
+                              {testing === c.id ? '확인하는 중…' : '연결 확인'}
+                            </button>
+                            <button className={btn('grey', 'sm')} onClick={() => setEditing(c)}>정보 고치기</button>
+                            {c.auth_type !== 'none' && <button className={btn('grey', 'sm')} onClick={() => setRotating(c)}>키 바꾸기</button>}
+                            <button className={btn('danger', 'sm')} onClick={() => setDeleting(c)}>삭제</button>
+                          </>
+                        ) : <p className="text-[14px] text-sub">뷰어는 연결을 볼 수만 있어요.</p>}
+                      </div>
                     </div>
                   )}
                 </li>
@@ -115,9 +125,18 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
         </Card>
       )}
 
-      <AddDialog open={adding} presets={presets} tenant={tenant} conns={list ?? []} onClose={() => setAdding(false)}
+      <AddDialog open={adding} presets={presets} tenant={tenant} conns={list ?? []} onClose={() => { setAdding(false); void load() }}
         onDone={(id, r) => { setAdding(false); setOpen(id); setResults((m) => ({ ...m, [id]: r })); void load() }}
         />
+      <EditDialog key={editing?.id} conn={editing} tenant={tenant} onClose={() => setEditing(null)}
+        onDone={(c, moved) => {
+          setEditing(null)
+          if (!moved) { void load(); return }
+          setResults((m) => { const { [c.id]: _, ...rest } = m; return rest })
+          void load()
+          if (c.state === 'NOT_CONFIGURED') setRotating(c)
+          else void check(c)
+        }} />
       <RotateDialog conn={rotating} tenant={tenant} onClose={() => setRotating(null)}
         onDone={() => { const id = rotating?.id; setRotating(null); setResults((m) => { const { [id ?? '']: _, ...rest } = m; return rest }); void load() }} />
       <Dialog open={!!deleting} onClose={() => { if (!delBusy) { setDeleting(null); setDelErr(null) } }} title={`${deleting?.name ?? ''} 연결을 삭제할까요?`}>
@@ -143,6 +162,62 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
 function expiryText(iso: string, now: number) {
   const days = Math.ceil((new Date(iso).getTime() - now) / 86_400_000)
   return days <= 0 ? '키 만료됨' : `키 만료 D-${days}`
+}
+
+// The address part of a connection's config. Everything else (login, database, TLS) is set when the connection is made.
+const ADDRESS: { key: string; label: string; pattern?: string }[] = [
+  { key: 'endpoint', label: '주소' },
+  { key: 'host', label: '호스트', pattern: '^[A-Za-z0-9](?:[A-Za-z0-9.\\-]*[A-Za-z0-9])?$' },
+  { key: 'port', label: '포트', pattern: '^[0-9]{1,5}$' },
+  { key: 'bucket', label: '버킷 이름', pattern: '^[a-z0-9][a-z0-9.\\-]{1,61}[a-z0-9]$' },
+  { key: 'region', label: '리전', pattern: '^[a-z0-9\\-]{2,30}$' },
+]
+
+function EditDialog({ conn, tenant, onClose, onDone }: { conn: Connection | null; tenant: string; onClose: () => void; onDone: (c: Connection, moved: boolean) => void }) {
+  const config = conn?.config ?? {}
+  const fields = ADDRESS.filter((f) => config[f.key] != null && !(f.key === 'port' && config.srv))
+  const [name, setName] = useState(conn?.name ?? '')
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, String(config[f.key])])))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const changed = fields.filter((f) => values[f.key].trim() !== String(config[f.key]))
+  // same rule as the server's: the key goes when it would be sent somewhere else. With its own endpoint, a bucket is not an address.
+  const needsKey = conn?.auth_type !== 'none' && changed.some((f) => !(['bucket', 'region'].includes(f.key) && config.endpoint))
+  return (
+    <Dialog open={!!conn} onClose={onClose} title="연결 정보 고치기">
+      {conn && (
+        <form className="grid gap-5" onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true); setError(null)
+          try {
+            const { port, ...rest } = config
+            const next = { ...rest, ...(port != null && !config.srv ? { port } : {}), ...Object.fromEntries(changed.map((f) => [f.key, f.key === 'port' ? Number(values.port) : values[f.key].trim()])) }
+            const c = await api<Connection>(`/connections/${conn.id}`, { tenant, method: 'PATCH', body: JSON.stringify({ name: name.trim(), ...(changed.length ? { config: next } : {}) }) })
+            onDone(c, changed.length > 0)
+          } catch (err) { setError(err); setBusy(false) }
+        }}>
+          <Field label="이름"><input className={input} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></Field>
+          {fields.map((f) => (
+            <Field key={f.key} label={f.label}>
+              <input className={input} type={f.key === 'endpoint' ? 'url' : 'text'} inputMode={f.key === 'port' ? 'numeric' : undefined} spellCheck={false} required pattern={f.pattern}
+                value={values[f.key]} onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))} />
+            </Field>
+          ))}
+          {fields.length > 0 && conn.auth_type !== 'none' && (
+            <p role="status" className={`rounded-2xl px-4 py-3 text-[14px] leading-relaxed ${needsKey ? 'bg-warn-weak font-medium text-warn' : 'bg-grey-50 text-body'}`}>
+              {needsKey ? '저장하면 지금 키를 바로 파기해요. 키가 새 주소로 새어 나가지 않게 하려는 거예요. 저장한 다음 키를 다시 넣어 주세요.'
+                : '주소를 바꾸면 키를 다시 넣어야 해요. 이름만 바꾸면 키는 그대로예요.'}
+            </p>
+          )}
+          <ErrorBox error={error} />
+          <div className={dialogFooter}>
+            <button type="button" className={btn('grey', 'lg')} disabled={busy} onClick={onClose}>취소</button>
+            <button className={btn('primary', 'lg')} disabled={busy || !name.trim() || (name.trim() === conn.name && !changed.length)}>{busy ? '저장하는 중…' : '저장하기'}</button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  )
 }
 
 function RotateDialog({ conn, tenant, onClose, onDone }: { conn: Connection | null; tenant: string; onClose: () => void; onDone: () => void }) {

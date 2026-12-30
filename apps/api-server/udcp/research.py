@@ -6,14 +6,15 @@ The document is fetched through egress (pinned IP, no redirects, size cap) and p
 untrusted data: nothing in it is executed or followed outside the document itself ($ref is local only).
 """
 import json
+import re
 import uuid
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote_plus, urlencode, urljoin, urlsplit
 
 import yaml
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from . import egress, profile
+from . import egress, profile, webtable
 from .audit import record, require_role
 from .auth import TenantCtx, tenant
 from .db import tenant_session
@@ -66,7 +67,7 @@ def _fields(doc: dict, schema, depth: int = 0) -> list[dict]:
     return out
 
 
-def _records(doc: dict, schema) -> tuple[str | None, list[dict]]:
+def _records(doc: dict, schema, depth: int = 0) -> tuple[str | None, list[dict]]:
     """Where the list of records sits in a response: '' = the body is the list, 'data' = body.data, None = no list."""
     schema = _ref(doc, schema)
     if schema.get("type") == "array":
@@ -75,6 +76,11 @@ def _records(doc: dict, schema) -> tuple[str | None, list[dict]]:
         p = _ref(doc, p)
         if p.get("type") == "array" and _fields(doc, p.get("items")):
             return _s(name, 100), _fields(doc, p.get("items"))
+    if depth < 4:  # an envelope such as data.go.kr's response.body.items.item
+        for name, p in (schema.get("properties") or {}).items():
+            inner, fields = _records(doc, p, depth + 1) if _ref(doc, p).get("properties") else (None, [])
+            if inner is not None:
+                return f"{_s(name, 100)}.{inner}".rstrip("."), fields
     return None, _fields(doc, schema)
 
 
@@ -124,6 +130,34 @@ def _base_url(doc: dict, v3: bool, spec_url: str) -> str | None:
         base = f"{_s(schemes[0], 10)}://{host}{_s(doc.get('basePath'), 200)}"
     u = urlsplit(base)
     return base.rstrip("/") if u.scheme in ("http", "https") and u.hostname else None
+
+
+# Hosts where every subdomain is somebody else's site: two names under one of these are not the same owner.
+_SHARED = ("github.io", "githubusercontent.com", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app", "web.app",
+           "firebaseapp.com", "herokuapp.com", "onrender.com", "run.app", "appspot.com", "cloudfront.net", "amazonaws.com",
+           "azurewebsites.net", "azure-api.net", "windows.net", "hf.space", "readthedocs.io", "gitbook.io", "notion.site",
+           "tistory.com", "blogspot.com", "wordpress.com", "fly.dev", "surge.sh", "replit.app", "ngrok.io", "ngrok-free.app")
+_SECOND = {"co", "or", "go", "ac", "ne", "re", "pe", "com", "org", "net", "gov", "edu"}  # go.kr, co.uk, com.au
+
+
+def same_site(a, b) -> bool:
+    """Both https and run by the same owner as far as the names tell: one host, or two under one registered domain.
+    A key is only ever asked for an address that passes this against the page or document it was read from.
+    shortcut: a short list instead of the Public Suffix List; an unlisted shared host is the gap, use the PSL if one turns up."""
+    ua, ub = (urlsplit(x) if isinstance(x, str) else urlsplit("") for x in (a, b))
+    ha, hb = (ua.hostname or "").lower().rstrip("."), (ub.hostname or "").lower().rstrip(".")
+    if ua.scheme != "https" or ub.scheme != "https" or not ha or not hb:
+        return False
+    if ha == hb:
+        return True
+
+    def owner(host: str) -> str | None:
+        parts = host.split(".")
+        if any(host == s or host.endswith("." + s) for s in _SHARED) or parts[-1].isdigit() or ":" in host:
+            return None
+        n = 3 if len(parts[-1]) == 2 and len(parts) > 2 and (parts[-2] in _SECOND or len(parts[-2]) == 2) else 2
+        return ".".join(parts[-n:]) if len(parts) >= n else None
+    return owner(ha) is not None and owner(ha) == owner(hb)
 
 
 def analyze(doc, spec_url: str) -> dict:
@@ -227,3 +261,175 @@ def research_openapi(body: ResearchIn, request: Request, ctx: TenantCtx = Depend
                {"host": urlsplit(body.url).hostname}, request.state.trace_id)
     result = fetch(body.url)
     return (rank(result, wanted) if wanted else result) | {"source_url": body.url}
+
+
+_DATE_SAMPLE = ((re.compile(r"^20\d{6}$"), "{yesterday}"), (re.compile(r"^20\d\d-\d\d-\d\d$"), "{yesterday_iso}"))
+# the real estate APIs' own two variables: the form (connectform.data_go_kr) fills the place, never this page
+_ASKED = {"lawd_cd": "{LAWD_CD}", "deal_ymd": "{last_month}"}
+_FORMAT_PARAM = {"returntype", "_type", "type", "datatype", "resulttype", "format"}
+
+
+def _query(params: list[dict], fmt: str) -> str | None:
+    """The request variables of a data.go.kr API filled from its own specification; None when a required one has no
+    sample value there (nothing is made up)."""
+    out, asked = [], False
+    want = "json" if "JSON" in fmt else "xml"
+    for p in params:
+        name, low = p["name"], p["name"].lower()
+        if low == "servicekey" or not re.fullmatch(r"[^\s=&#?]{1,60}", name):
+            continue
+        v = "1" if low == "pageno" else "100" if low == "numofrows" else (want.upper() if low == "datatype" else want) if low in _FORMAT_PARAM \
+            else _ASKED.get(low)
+        asked |= low in _FORMAT_PARAM
+        if v is None:
+            if not p["required"]:
+                continue
+            v = next((to for rx, to in _DATE_SAMPLE if rx.match(p["sample"])), None) or quote_plus(p["sample"])
+            if not v or v == "-":
+                return None
+        out.append(f"{name}={v}")
+    if not asked and want == "json" and fmt != "JSON":
+        out.append("_type=json")  # the gateway's usual switch where the page names no format variable
+    return "&".join(out)
+
+
+def _item(node, depth: int = 0) -> dict:
+    """The properties of the row object ('item') in a data.go.kr response schema: header > body > items > item."""
+    if not isinstance(node, dict) or depth > 12:
+        return {}
+    row = node.get("item")
+    if isinstance(row, dict) and isinstance(p := row.get("properties") or (row.get("items") or {}).get("properties"), dict):
+        return p
+    return next((p for v in node.values() if (p := _item(v, depth + 1))), {})
+
+
+def data_go_kr_detail(url: str) -> dict:
+    """One Open API page of data.go.kr: what it holds, its request address, variables and answer columns, approval and
+    cost, all as the page states them. `path` is None when the page does not give enough for a request."""
+    html = webtable.decode(webtable.fetch(url, 1024 * 1024))
+    md, p = webtable.markdown(html.encode(), url)
+    fact = {k: (m.group(1).strip() if (m := re.search(rf"^- {k}\n([^\n-][^\n]*)", md, re.M)) else "") for k in
+            ("설명", "데이터 포맷", "키워드", "비용부과유무", "업데이트 주기", "심의유형", "API 유형")}
+    title = next((x[2:].strip() for x in md.splitlines() if x.startswith("# ")), p.title)
+    out = {"title": title[:150], "summary": fact["설명"][:600], "keywords": fact["키워드"][:200], "format": fact["데이터 포맷"],
+           "approval": fact["심의유형"][:100], "cost": fact["비용부과유무"][:50], "cycle": fact["업데이트 주기"][:50],
+           "columns": [], "path": None, "elsewhere": "LINK" in fact["API 유형"]}  # LINK: the agency's own site and key
+    spec = re.search(r"const swaggerJson = `(.*?)`;", html, re.S)
+    base = re.search(r"https?://apis\.data\.go\.kr(/[A-Za-z0-9_./-]{3,200})", md)
+    if spec and spec.group(1).strip():
+        try:  # a JSON document inside a JavaScript template literal
+            raw = json.loads(re.sub(r"\\([\\`$])", r"\1", spec.group(1)))
+            doc = analyze(raw, url)
+        except (ValueError, UdcpError):
+            return out
+        op = next(iter(doc["operations"]), None)
+        root = urlsplit(doc["base_url"] or "")
+        if not op or root.hostname != "apis.data.go.kr":
+            return out
+        out["columns"] = [f["description"] or f["name"] for f in op["fields"] if f["name"] not in ("header", "body")] \
+            or [str(p.get("description") or k) for k, p in _item(raw.get("paths")).items() if isinstance(p, dict)]  # inside an envelope
+        params = [p | {"sample": ""} for p in op["params"] if p["in"] == "query"]
+        if '"numOfRows"' in spec.group(1) and not any(p["name"].lower() == "numofrows" for p in params):
+            params += [{"name": n, "required": True, "sample": ""} for n in ("pageNo", "numOfRows")]  # named in the answer only
+        query = _query(params, out["format"])
+        path = root.path.rstrip("/") + op["path"]
+    elif base:
+        tables = [webtable._rows(t) for t in p.tables]
+        spec_tables = [t for t in tables if t and "항목명(영문)" in t[0]][:2]
+        if len(spec_tables) < 2:
+            return out
+        out["columns"] = [r.get("항목명(국문)", "") for r in spec_tables[1]
+                          if r["항목명(영문)"].lower() not in ("resultcode", "resultmsg", "numofrows", "pageno", "totalcount", "items", "item")]
+        query = _query([{"name": r["항목명(영문)"], "required": r.get("항목구분", "").startswith("필"), "sample": r.get("샘플데이터", "")}
+                        for r in spec_tables[0]], out["format"])
+        path = base.group(1)
+    else:
+        return out
+    out["columns"] = [c[:60] for c in out["columns"] if c][:60]
+    if query is not None and ("JSON" in out["format"] or "XML" in out["format"]) and len(query) <= 250 and "{" not in path:
+        out["path"] = f"{path}?{query}"
+    return out
+
+
+FILE_PAGE = re.compile(r"https://www\.data\.go\.kr/data/(\d{1,12})/fileData\.do")
+_FILE_BUTTON = r"fn_fileDataDown\(\s*'%s'\s*,\s*'([^']{1,100})'\s*,\s*'([^']{0,60})'\s*,\s*'(\d{1,6})'"
+READABLE = ("CSV", "TSV", "XLSX", "JSON", "XML", "ZIP")  # what profile.rows_from reads, as the portal names formats
+
+
+def _file_button(html: str, pk: str) -> tuple[str, ...] | None:
+    """(detail id, file id, number) of the page's own download button; none when the agency's site holds the file."""
+    m = re.search(_FILE_BUTTON % pk, html)
+    return m.groups() if m else None
+
+
+def data_go_kr_file_page(url: str) -> dict:
+    """One file entry of data.go.kr as its page describes it (schema.org Dataset): columns, licence, format, cycle.
+    `here`: the portal itself hands the file out; `ready`: and in a format read here. Nothing is downloaded."""
+    m = FILE_PAGE.fullmatch(url)
+    if not m:
+        raise UdcpError("VAL.INVALID_INPUT", "not a data.go.kr file page")
+    html = webtable.decode(webtable.fetch(url, 1024 * 1024))
+    doc: dict = {}
+    for raw in re.findall(r"<script[^>]*ld\+json[^>]*>(.*?)</script>", html, re.S):
+        try:
+            d = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(d, dict) and d.get("@type") == "Dataset":
+            doc = d
+
+    def named(key: str) -> list[dict]:
+        v = doc.get(key)
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+    lic = doc.get("license")
+    fmt = str(doc.get("encodingFormat") or "").upper()[:30]
+    here = _file_button(html, m[1]) is not None
+    return {"title": str(doc.get("name") or "")[:150], "summary": str(doc.get("description") or "")[:600],
+            "keywords": str(doc.get("keywords") or "")[:200], "format": fmt, "updated": str(doc.get("dateModified") or "")[:10],
+            "license": str(lic.get("name") or "")[:80] if isinstance(lic, dict) else "",
+            "cycle": next((str(p.get("value") or "")[:50] for p in named("additionalProperty") if p.get("name") == "업데이트 주기"), ""),
+            "columns": [str(c["name"])[:60] for c in named("variableMeasured") if c.get("name")][:60],
+            "here": here, "ready": here and any(f in READABLE for f in re.split(r"\W+", fmt))}
+
+
+def data_go_kr_file(url: str, budget: int) -> bytes:
+    """The newest file of a data.go.kr file page, got the way the page's own button gets it: no sign-in, robots.txt
+    checked for every address. The file id changes with each upload, so it is looked up every time.
+    The portal asks for a captcha when it wants a person: then this stops, and never asks for the file anyway."""
+    m = FILE_PAGE.fullmatch(url)
+    button = m and _file_button(webtable.decode(webtable.fetch(url, 1024 * 1024)), m[1])
+    if not button:
+        raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the page has no download button of its own")
+    root = "https://www.data.go.kr"
+
+    def ask(path: str, form: dict) -> dict:
+        try:
+            if not webtable.allowed(root + path):
+                raise UdcpError("DATA.ROBOTS_DISALLOWED", "robots.txt disallows this address")
+            r = egress.get(root + path, webtable.HEADERS | {"Content-Type": "application/x-www-form-urlencoded"},
+                           max_body=256 * 1024, method="POST", content=urlencode(form).encode())
+        except UdcpError:
+            raise
+        except Exception as e:  # noqa: BLE001 - DNS, TLS, timeout: one catalog code
+            raise UdcpError(egress.classify_exc(e)[1], type(e).__name__) from None
+        if r.status == 403:  # the page shows its captcha for this
+            raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the portal asks for a person (403)")
+        try:
+            got = json.loads(r.body) if r.status == 200 else None
+        except ValueError:
+            got = None
+        if not isinstance(got, dict):
+            raise UdcpError("NET.UNEXPECTED_RESPONSE", f"HTTP {r.status}")
+        return got
+    detail, file_id, number = button
+    got = ask("/tcs/dss/selectFileDataDownload.do", {"publicDataPk": m[1], "publicDataDetailPk": detail, "atchFileId": file_id,
+                                                     "fileDetailSn": number, "publicDataTyCode": "PR0051"})
+    file = {"atchFileId": str(got.get("atchFileId") or ""), "fileDetailSn": str(got.get("fileDetailSn") or "")}
+    if got.get("status") is not True or not all(re.fullmatch(r"\w{1,60}", v) for v in file.values()):
+        raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the portal gave no file")
+    if ask("/cmm/cmm/check-limit.json", file).get("needCaptcha") is not False:
+        raise UdcpError("DATA.DOWNLOAD_BY_HAND", "the portal asks for a person (captcha)")
+    body = webtable.fetch(f"{root}/cmm/cmm/fileDownload.do?{urlencode(file)}", budget)
+    if len(body) >= budget:
+        raise UdcpError("VAL.FILE_TOO_LARGE", f"file larger than {budget // (1024 * 1024)} MB")
+    return body

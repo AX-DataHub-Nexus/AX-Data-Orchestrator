@@ -26,19 +26,19 @@ from contextlib import contextmanager, nullcontext
 from functools import cache
 from itertools import islice
 from typing import BinaryIO, Literal
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import egress, filerows, freetier, profile, ratelimit, sample, storage, vault, xlsx
+from . import egress, filerows, freetier, profile, ratelimit, research, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
 from .config import APP_ENV, CONSOLE_URL
-from .connections import EDITORS, _request, classify
+from .connections import EDITORS, _request, classify, plain_key
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
 from .presets import PRESETS
@@ -164,6 +164,11 @@ def column_names(rows: Iterable[dict]) -> list[str]:
     return list(out)
 
 
+def cut(*marks: bool | None) -> bool | None:
+    """Several truncation marks as one: True if any is cut, else None (not known) if any is unknown, else False."""
+    return True if any(marks) else None if None in marks else False
+
+
 def _active_job(s, dataset_id) -> uuid.UUID | None:
     """The dataset's ingest that is waiting or running, if any."""
     return s.execute(text("""select id from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
@@ -172,7 +177,7 @@ def _active_job(s, dataset_id) -> uuid.UUID | None:
 
 def _take_run_slot(tenant_id) -> None:
     if not ratelimit.take(tenant_id, "dataset_run", RUNS_PER_DAY, 86400):
-        raise UdcpError("RATE.LIMITED", f"{RUNS_PER_DAY} dataset runs a day per workspace")
+        raise UdcpError("RATE.DAILY_RUNS", f"{RUNS_PER_DAY} dataset runs a day per workspace")
 
 
 def _queue(s, tenant_id, actor: str, dataset_id, trace: str | None, extra: dict | None = None) -> uuid.UUID:
@@ -210,6 +215,23 @@ def _queue_dependents(s, tid, did, upstream: list[str]) -> list[str]:
         queue_once(s, tid, "system:worker", dep, None, {"upstream": chain})
         queued.append(str(dep))
     return queued
+
+
+def _lock_ontology(s, tid) -> None:
+    from .ontology import lock
+    lock(s, tid)
+
+
+def _queue_bind(s, tid, did, unchanged=None) -> None:
+    """Published object types that read this dataset move to its new version once ontology.bind has checked it. A bind
+    that already runs may have looked at the version before, so only a waiting one counts.
+    unchanged: the version a refresh found again; bound types behind it without a reason had a bind that failed."""
+    s.execute(text("""insert into platform.jobs (tenant_id, kind, payload)
+        select :t, 'ontology.bind', jsonb_build_object('dataset_id', cast(:d as text))
+        where exists (select 1 from platform.ontology_bindings where dataset_id = cast(:d as uuid)
+                      and (cast(:v as uuid) is null or dataset_version_id <> :v and last_error_code is null))
+          and not exists (select 1 from platform.jobs where kind = 'ontology.bind' and dataset_id = :d and state in ('QUEUED', 'RETRYING'))"""),
+        {"t": tid, "d": str(did), "v": unchanged})
 
 
 def _source_spec(body: DatasetIn, preset: dict) -> dict:
@@ -256,7 +278,7 @@ def create_dataset(ctx: TenantCtx, body: DatasetIn, trace: str | None) -> dict:
         source = _source_spec(body, PRESETS[conn.preset] if conn else {}) | _write_mode(body)
         brief_fields(s, body.brief_id)  # must exist in this tenant
         if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
+            raise UdcpError("RATE.DATASET_LIMIT", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
         _take_run_slot(ctx.tenant_id)
         did = s.execute(text("""insert into platform.datasets (tenant_id, connection_id, brief_id, name, source, created_by)
             values (:t, :c, :b, :n, cast(:src as jsonb), :by) returning id"""),
@@ -309,7 +331,7 @@ async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
     # whole service each day. shortcut: fixed daily counts (40 parts ~ 60 MB a person), tune with real sign-up numbers.
     if not (ratelimit.take(tid, f"upload_part:{ctx.principal.sub}", UPLOAD_PARTS_PER_DAY, 86_400)
             and ratelimit.take("service", "upload_part", UPLOAD_PARTS_SERVICE_PER_DAY, 86_400)):
-        raise UdcpError("RATE.LIMITED", "upload parts per day reached")
+        raise UdcpError("RATE.DAILY_UPLOADS", "upload parts per day reached")
     if part < parts - 1:
         await run_in_threadpool(freetier.check_storage, tid, len(buf))
         await run_in_threadpool(storage.put, _staging(tid, upload_id, part), bytes(buf))
@@ -355,10 +377,10 @@ def _create_upload(ctx: TenantCtx, data: bytes, name: str, filename: str, entry:
     tid, did = ctx.tenant_id, uuid.uuid4()
     with tenant_session(tid) as s:
         if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
-            raise UdcpError("RATE.QUOTA_EXCEEDED", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
+            raise UdcpError("RATE.DATASET_LIMIT", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
         used = s.execute(text("select coalesce(sum(bytes), 0) from platform.dataset_versions")).scalar()
     if used + len(data) > STORAGE_QUOTA:
-        raise UdcpError("RATE.QUOTA_EXCEEDED", f"storage quota: {used + len(data)} of {STORAGE_QUOTA} bytes")
+        raise UdcpError("RATE.STORAGE_FULL", f"storage quota: {used + len(data)} of {STORAGE_QUOTA} bytes")
     freetier.check_storage(tid, len(data))
     _take_run_slot(tid)
     key = storage.put(_staged(tid, did), data)
@@ -468,9 +490,9 @@ def dataset(did: uuid.UUID, ctx: TenantCtx = Depends(tenant)):
 
 
 def _version(ctx: TenantCtx, did, version=None):
-    """(id, data_key, row_count, fields) of the latest version, or of `version` when it belongs to this dataset."""
+    """(id, data_key, row_count, fields, truncated) of the latest version, or of `version` when it belongs to this dataset."""
     with tenant_session(ctx.tenant_id) as s:
-        v = s.execute(text("select id, data_key, row_count, fields from platform.dataset_versions where dataset_id = :d "
+        v = s.execute(text("select id, data_key, row_count, fields, truncated from platform.dataset_versions where dataset_id = :d "
                            + ("and id = :v " if version else "") + "order by created_at desc limit 1"),
                       {"d": did, "v": version}).one_or_none()
     if v is None:
@@ -523,6 +545,8 @@ def _spill(key: str, data: bytes) -> None:
 
 
 def _forget(key: str) -> None:
+    from . import objindex  # it imports this module
+    objindex.forget(key)
     with _cache_lock:
         _cache.pop(key, None)
         if old := _disk.pop(key, None):
@@ -696,11 +720,14 @@ def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(te
     no run lands a version on a dataset that is gone. Pipelines that read it fail on their next run (not found)."""
     require_role(ctx, EDITORS)
     with tenant_session(ctx.tenant_id) as s:
+        _lock_ontology(s, ctx.tenant_id)  # before the row: publish takes them in this order
         d = s.execute(text("select name from platform.datasets where id = :d for update"), {"d": did}).one_or_none()
         if d is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         if _active_job(s, did):
-            raise UdcpError("CONFLICT.IN_USE", "an ingest is waiting or running")
+            raise UdcpError("CONFLICT.DATASET_BUSY", "an ingest is waiting or running")
+        if s.execute(text("select 1 from platform.ontology_bindings where dataset_id = :d limit 1"), {"d": did}).first():
+            raise UdcpError("CONFLICT.USED_BY_ONTOLOGY", "a published object type reads this dataset")
         keys = s.execute(text("delete from platform.dataset_versions where dataset_id = :d returning raw_key, data_key"),
                          {"d": did}).all()
         s.execute(text("delete from platform.datasets where id = :d"), {"d": did})
@@ -861,10 +888,10 @@ def _scrub(secret: dict | None) -> list[bytes]:
     out: set[bytes] = set()
     for k in ("value", "password", "username", "client_secret"):  # pair presets (KAMIS) send both halves in the URL
         v = (secret or {}).get(k) or ""
-        v = unquote(v) if "%" in v else v
-        forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"),  # JSON may escape / as \/
-                 re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), quote(v, safe="")))  # %2b as well as %2B
-        out |= {x.encode() for x in forms if len(x) >= 8}
+        for v in {v, plain_key(v)}:
+            forms = (v, quote(v, safe=""), quote_plus(v), v.replace("/", "\\/"),  # JSON may escape / as \/
+                     re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), quote(v, safe="")))  # %2b as well as %2B
+            out |= {x.encode() for x in forms if len(x) >= 8}
     return sorted(out, key=len, reverse=True)
 
 
@@ -886,7 +913,9 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
     ranged, size = _ranged(url), src.get("page_size", 100)
     param, nxt = src.get("page_param"), src.get("next_path")
     link = nxt == LINK  # the next page's URL is in the Link header (RFC 8288 rel="next"), e.g. GitHub
-    pages = src.get("max_pages", 1) if param or ranged or link else 1
+    portal_file = not rp and research.FILE_PAGE.fullmatch(url)  # its file, the newest one now; with table.N, the page itself
+    pages = src.get("max_pages", 1) if (param or ranged or link) and not portal_file else 1
+    link_next = None
     bodies, rows_, seen, doc, token, used = [], [], set(), None, None, 2  # used: RAW bytes so far, with [ , ]
     capped = False  # more rows may exist than were read: reported as truncated
     try:
@@ -904,7 +933,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
             else:
                 page_url = _with_param(url, param, token if nxt else n)
             try:
-                body, link_next = _get(preset, page_url, headers, MAX_RAW - used)
+                body, link_next = (research.data_go_kr_file(url, MAX_RAW), None) if portal_file else \
+                    _get(preset, page_url, headers, MAX_RAW - used)
             except UdcpError:
                 if not bodies:
                     raise
@@ -912,7 +942,17 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
                 break
             for k in scrub:
                 body = body.replace(k, b"[REDACTED]")
-            got, doc = profile.rows_from(body, rp)
+            try:
+                got, doc = profile.rows_from(body, rp, MAX_RAW)
+                if scrub and body[:2] == b"PK" and filerows.holds(body, scrub, got, MAX_RAW):
+                    raise UdcpError("VAL.UNSUPPORTED_FILE", "the packed file repeats the key; not stored")
+                capped |= doc is None and filerows.full(got)
+            except UdcpError as e:
+                if not bodies:
+                    raise
+                # past the last page data.go.kr sends an empty items or NODATA (03): the end. Anything else is a cut
+                capped |= not re.search(r"^no list at|with no rows$|=0?3$", e.detail or "")
+                break
             bodies.append(body)
             used += len(body) + 1
             rows_ += got
@@ -924,7 +964,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
                     break
                 seen.add(str(token))
         else:
-            capped = pages > 1  # stopped at max_pages with rows still coming
+            # stopped at max_pages with rows still coming; a single page says itself whether more follow
+            capped |= pages > 1 or ranged or bool(link_next) or profile._more_pages(doc, len(rows_))
     finally:
         headers.clear()
     full = capped or len(rows_) >= profile.MAX_ROWS  # rows_from also stops at MAX_ROWS: more may have been there
@@ -933,7 +974,7 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
     return rows_[:profile.MAX_ROWS], doc, b"[" + b",".join(bodies) + b"]", full
 
 
-def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool]:
+def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool | None]:
     """Run the dataset's pipeline as the person who made the dataset, with their current role (one who left the
     workspace stops it). AI steps reuse their saved plan and never call the AI here, like the CSV export."""
     from .auth import Principal
@@ -947,7 +988,7 @@ def _from_pipeline(tid, ds) -> tuple[list[dict], bytes, bool]:
     out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)
     result = result_of(out)
     rows_ = result["rows"]
-    truncated = result.get("truncated") or result.get("total", len(rows_)) > len(rows_)
+    truncated = cut(out["nodes"][out["target"]]["truncated"], result["total"] > len(rows_))
     body = json.dumps({"pipeline_id": str(p["id"]), "graph": p["graph"], "rows": rows_}, ensure_ascii=False, default=str).encode()
     if len(body) >= MAX_RAW:
         raise UdcpError("VAL.INVALID_INPUT", f"result larger than {_MB}; add a limit or select step")
@@ -1012,7 +1053,12 @@ def _from_source(tid, ds) -> tuple[list[dict], object, bytes, bool]:
         req = None if preset.get("kind") == "sample" else _request(conn, secret, ds["source"]["path"])
         scrub = _scrub(secret)
         del secret
-        rows_, doc, body, truncated = _fetch_http(preset, req, ds, scrub)
+        try:
+            rows_, doc, body, truncated = _fetch_http(preset, req, ds, scrub)
+        except UdcpError as e:  # a key that has worked is not the problem: this API's approval is
+            if e.code == "AUTH.KEY_OR_APPROVAL" and conn["state"] == "CONNECTED":
+                raise UdcpError("PERM.NOT_APPROVED", e.detail) from None
+            raise
         rows_ = profile.coerce(rows_)
     return rows_, doc, body, truncated
 
@@ -1037,51 +1083,71 @@ def _merge(last_key: str, new: list[dict], source: dict) -> tuple[list[dict], bo
     return rows_[-profile.MAX_ROWS:], len(rows_) > profile.MAX_ROWS
 
 
-def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool, wanted, source: dict | None = None) -> dict:
+def _upstream(job) -> list[str]:
+    return [str(x) for x in (getattr(job, "payload", None) or {}).get("upstream") or []][:UPSTREAM_DEPTH]
+
+
+def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool | None, wanted, source: dict | None = None) -> dict:
     """Profile the rows and land a version (RAW + JSONL), fenced by the job's lease; prune old versions.
     RAW always keeps what this read returned; the version holds the rows after the dataset's write mode."""
     source = source or {}
     with tenant_session(tid) as s:
-        last = s.execute(text("select id, content_sha256, fields, row_count, data_key from platform.dataset_versions "
+        last = s.execute(text("select id, content_sha256, fields, row_count, data_key, truncated from platform.dataset_versions "
                               "where dataset_id = :d order by created_at desc limit 1"), {"d": did}).one_or_none()
     if not rows_ and last is not None and last.row_count:  # an empty reply must not replace good data (and prune it)
         raise UdcpError("DATA.NO_RECORDS", "the source returned no rows; the previous version is kept")
     if source.get("write_mode") in ("append", "upsert") and last is not None:
-        rows_, cut = _merge(last.data_key, rows_, source)
-        truncated = truncated or cut
+        rows_, dropped = _merge(last.data_key, rows_, source)
+        truncated = cut(truncated, dropped, last.truncated)  # rows missing from an earlier read are still missing
     data = "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows_).encode()
     digest = hashlib.sha256(data).digest()
     if last is not None and last.content_sha256 == digest:  # same rows as the latest version: nothing new to keep
+        # but the source may have grown past a limit, or come back under it: only the mark changes
+        with tenant_session(tid) as s:
+            _lock_ontology(s, tid)
+            _queue_bind(s, tid, did, unchanged=last.id)
+            changed = s.execute(text("""update platform.dataset_versions set truncated = :c where id = :v and truncated is distinct from :c
+                and exists (select 1 from platform.jobs where id = :j and lease_owner = :me and lease_until > now())"""),
+                {"c": truncated, "v": last.id, "j": job.id, "me": job.owner}).rowcount
+            if changed:  # datasets computed from this one carry its mark
+                _queue_dependents(s, tid, did, _upstream(job))
         return {"version_id": str(last.id), "rows": len(rows_), "truncated": truncated, "unchanged": True}
     stored = gzip.compress(data, 6)  # read back by _jsonl, which also takes the plain JSONL of older versions
     size = len(body) + len(stored)
     with tenant_session(tid) as s:  # versions this landing prunes do not count: a full workspace can still refresh
         used = s.execute(text("""select coalesce(sum(bytes), 0) from platform.dataset_versions where id not in (
-            select id from platform.dataset_versions where dataset_id = :d order by created_at desc offset :k)"""),
+            select id from platform.dataset_versions where dataset_id = :d order by created_at desc offset :k)
+            or id in (select dataset_version_id from platform.ontology_bindings where dataset_id = :d)"""),
             {"d": did, "k": KEEP_VERSIONS - 1}).scalar()
     freetier.check_storage(tid, size)  # person share and the R2 free plan (ADR-0015 §8)
     if used + size > STORAGE_QUOTA:
-        raise UdcpError("RATE.QUOTA_EXCEEDED", f"storage quota: {used + size} of {STORAGE_QUOTA} bytes")
+        raise UdcpError("RATE.STORAGE_FULL", f"storage quota: {used + size} of {STORAGE_QUOTA} bytes")
     fields, prof, suggestions = profile.analyze(rows_, doc, wanted)
     suggestions += profile.drift(last.fields if last else None, fields)
     version = uuid.uuid4()
     raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
     data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl.gz", stored)
     with tenant_session(tid) as s:
+        # before the insert, whose FK locks the dataset row (delete_dataset), and before pruning: a publish may be
+        # binding the oldest version right now
+        _lock_ontology(s, tid)
         # fenced like the worker's transitions: a run that lost its lease (reaper, deadline) must not land a version
         landed = s.execute(text("""insert into platform.dataset_versions (id, tenant_id, dataset_id, job_id, raw_key,
-            data_key, row_count, fields, profile, suggestions, content_sha256, bytes)
-            select :id, :t, :d, :j, :rk, :dk, :n, cast(:f as jsonb), cast(:p as jsonb), cast(:sg as jsonb), :h, :b
+            data_key, row_count, fields, profile, suggestions, content_sha256, bytes, truncated)
+            select :id, :t, :d, :j, :rk, :dk, :n, cast(:f as jsonb), cast(:p as jsonb), cast(:sg as jsonb), :h, :b, :cut
             where exists (select 1 from platform.jobs where id = :j and lease_owner = :me and lease_until > now())"""),
             {"id": version, "t": tid, "d": did, "j": job.id, "rk": raw_key, "dk": data_key, "n": len(rows_),
              "f": json.dumps(fields, ensure_ascii=False, default=str), "p": json.dumps(prof),
-             "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "b": size, "me": job.owner}).rowcount
+             "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "b": size, "me": job.owner,
+             "cut": truncated}).rowcount
         if landed:
             record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
             old = s.execute(text("""delete from platform.dataset_versions where id in (select id from platform.dataset_versions
-                where dataset_id = :d order by created_at desc offset :k) returning raw_key, data_key"""),
-                {"d": did, "k": KEEP_VERSIONS}).all()
-            dependents = _queue_dependents(s, tid, did, [str(x) for x in (getattr(job, "payload", None) or {}).get("upstream") or []][:UPSTREAM_DEPTH])
+                where dataset_id = :d order by created_at desc offset :k)
+                and id not in (select dataset_version_id from platform.ontology_bindings where dataset_id = :d)
+                returning raw_key, data_key"""), {"d": did, "k": KEEP_VERSIONS}).all()
+            _queue_bind(s, tid, did)
+            dependents = _queue_dependents(s, tid, did, _upstream(job))
     if not landed:
         _drop_objects(tid, [(raw_key, data_key)])
         raise UdcpError("CONFLICT.STATE_CHANGED", "lease lost before the version was stored")

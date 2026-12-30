@@ -412,5 +412,49 @@
     "CLOSED"
    ]
   }
+ },
+ "ontology_version": {
+  "initial": "DRAFT",
+  "terminal": [
+   "RETIRED",
+   "DISCARDED"
+  ],
+  "transitions": {
+   "DRAFT": [
+    "READY",
+    "DISCARDED"
+   ],
+   "READY": [
+    "PUBLISHED",
+    "DRAFT",
+    "DISCARDED"
+   ],
+   "PUBLISHED": [
+    "RETIRED"
+   ]
+  }
+ },
+ "ontology_proposal_item": {
+  "initial": "PROPOSED",
+  "terminal": [
+   "SUPERSEDED"
+  ],
+  "transitions": {
+   "PROPOSED": [
+    "ACCEPTED",
+    "EDITED",
+    "REJECTED",
+    "SUPERSEDED"
+   ],
+   "ACCEPTED": [
+    "PROPOSED"
+   ],
+   "EDITED": [
+    "PROPOSED"
+   ],
+   "REJECTED": [
+    "PROPOSED"
+   ]
+  }
  }
 }

@@ -88,7 +88,19 @@
   "retryable": false,
   "recovery_action": "ROTATE_SECRET",
   "ko": "인증정보가 올바르지 않습니다. Integration Hub에서 키를 확인하세요."
+ }, "AUTH.KEY_FORMAT": {
+  "status": 401,
+  "retryable": false,
+  "recovery_action": "ROTATE_SECRET",
+  "ko": "키가 온전하지 않은 것 같아요. 일부가 빠졌거나 다른 글자가 섞였을 수 있어요. 발급 화면에서 키 전체를 다시 복사해 넣어 주세요."
+ }, "AUTH.KEY_OR_APPROVAL": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "REQUEST_ACCESS",
+  "ko": "제공 기관이 이 키를 받아 주지 않았어요. 이 데이터의 활용신청이 아직 승인되지 않았거나 키가 잘못 복사된 경우예요. 마이페이지에서 승인 상태를 먼저 확인해 주세요."
  },
+
+
  "AUTH.MFA_REQUIRED": {
   "status": 401,
   "retryable": false,
@@ -179,11 +191,23 @@
   "recovery_action": "FIX_INPUT",
   "ko": "이 항목을 쓰는 데이터셋이 있어요. 그 데이터셋을 먼저 지운 뒤 다시 시도하세요."
  },
+ "CONFLICT.DATASET_BUSY": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "지금 데이터를 가져오는 중이라 이 데이터셋을 지울 수 없어요. 가져오기가 끝나거나 실행 이력에서 취소한 뒤 다시 시도해 주세요."
+ },
  "CONFLICT.STATE_CHANGED": {
   "status": 409,
   "retryable": true,
   "recovery_action": "RELOAD",
   "ko": "상태가 이미 변경되었습니다. 새로고침 후 다시 시도하세요."
+ },
+ "DATA.DOWNLOAD_BY_HAND": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이 파일은 지금 자동으로 받을 수 없어요. 제공 사이트가 사람 확인(보안문자)을 요구하거나 파일을 주는 방식을 바꿨어요. 원문 페이지에서 직접 내려받아 대화창의 + 버튼으로 올려 주세요."
  },
  "DATA.DUPLICATE": {
   "status": 409,
@@ -400,7 +424,13 @@
   "retryable": false,
   "recovery_action": "REQUEST_ACCESS",
   "ko": "이 작업을 수행할 권한이 없습니다."
+ }, "PERM.NOT_APPROVED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "REQUEST_ACCESS",
+  "ko": "이 데이터의 활용신청 승인이 확인되지 않아요. 제공 기관의 마이페이지에서 신청했는지, 승인이 났는지 확인해 주세요."
  },
+
  "PERM.SCOPE_MISSING": {
   "status": 403,
   "retryable": false,
@@ -411,13 +441,79 @@
   "status": 429,
   "retryable": true,
   "recovery_action": "WAIT_RETRY_AFTER",
-  "ko": "요청 한도를 초과했습니다. 잠시 후 자동으로 재시도합니다."
+  "ko": "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
+ }, "RATE.PROVIDER_DAILY": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "제공 기관이 정한 오늘 호출 횟수를 다 썼어요. 내일 다시 시도해 주세요. 키는 바꾸지 않아도 돼요."
  },
+
  "RATE.QUOTA_EXCEEDED": {
   "status": 429,
   "retryable": false,
   "recovery_action": "RAISE_QUOTA",
   "ko": "사용 할당량을 모두 사용했습니다."
+ },
+ "RATE.DAILY_RUNS": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "오늘 데이터를 가져올 수 있는 횟수를 모두 썼어요. 매일 오전 9시(한국 시간)에 다시 채워져요."
+ },
+ "RATE.DAILY_UPLOADS": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "오늘 올릴 수 있는 파일 양을 모두 썼어요. 매일 오전 9시(한국 시간)에 다시 채워져요."
+ },
+ "RATE.DAILY_INVITES": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "오늘 보낼 수 있는 초대 수를 모두 썼어요. 매일 오전 9시(한국 시간)에 다시 채워져요."
+ },
+ "RATE.DAILY_INVITES_TO_ADDRESS": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "이 이메일 주소로는 오늘 초대를 더 보낼 수 없어요. 내일 오전 9시(한국 시간) 이후에 다시 보내 주세요."
+ },
+ "RATE.DAILY_WORKSPACES": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "오늘 새로 만들 수 있는 워크스페이스 수가 모두 찼어요. 매일 오전 9시(한국 시간)에 다시 열려요."
+ },
+ "RATE.DAILY_ONTOLOGY": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "오늘 온톨로지에서 이 작업을 할 수 있는 횟수를 모두 썼어요. 매일 오전 9시(한국 시간)에 다시 채워져요."
+ },
+ "RATE.DATASET_LIMIT": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "RAISE_QUOTA",
+  "ko": "이 워크스페이스에 만들 수 있는 데이터셋 수가 꽉 찼어요. 쓰지 않는 데이터셋을 지운 뒤 다시 시도해 주세요."
+ },
+ "RATE.STORAGE_FULL": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "RAISE_QUOTA",
+  "ko": "이 워크스페이스의 저장 공간이 꽉 찼어요. 쓰지 않는 데이터셋을 지운 뒤 다시 시도해 주세요."
+ },
+ "RATE.OPEN_INVITES": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "RAISE_QUOTA",
+  "ko": "수락을 기다리는 초대가 너무 많아요. 필요 없는 초대를 취소한 뒤 다시 시도해 주세요."
+ },
+ "RATE.API_TOKENS": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "RAISE_QUOTA",
+  "ko": "만들 수 있는 API 토큰 수가 꽉 찼어요. 쓰지 않는 토큰을 폐기한 뒤 다시 시도해 주세요."
  },
  "RATE.FREE_TIER_REACHED": {
   "status": 503,
@@ -634,5 +730,95 @@
   "retryable": false,
   "recovery_action": "CONTACT_ADMIN",
   "ko": "워크스페이스 정의가 너무 커서 한 번에 내보낼 수 없어요. 운영자에게 문의해 주세요."
+ },
+ "VAL.ONTOLOGY_NAME_TAKEN": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "같은 영문 이름이 이미 있어요. 다른 이름으로 바꿔 주세요."
+ },
+ "VAL.ONTOLOGY_KEY_REQUIRED": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "객체를 하나씩 구분할 열(키)을 먼저 골라 주세요."
+ },
+ "VAL.ONTOLOGY_LINK_TARGET": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이어지는 객체를 먼저 승인해 주세요."
+ },
+ "VAL.ONTOLOGY_NAME_FIXED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이미 게시한 영문 이름은 바꿀 수 없어요. 앱과 스크립트가 이 이름을 쓰고 있을 수 있어요. 한글 이름은 바꿀 수 있어요."
+ },
+ "VAL.ONTOLOGY_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "온톨로지 정의가 너무 커졌어요. 객체 30개, 관계 60개, 규칙 1,000개까지예요. 쓰지 않는 객체, 관계, 규칙이나 규칙의 허용값을 줄인 뒤 다시 시도해 주세요."
+ },
+ "VAL.ONTOLOGY_DERIVED_LIMIT": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "계산해서 만드는 속성은 객체 하나에 20개까지, 거기에 직접 넣는 글자는 200자까지예요. 줄인 뒤 다시 시도해 주세요."
+ },
+ "VAL.ONTOLOGY_PAGE_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "한 번에 불러올 내용이 너무 많아요. 한 번에 보는 개수를 줄여 다시 시도해 주세요."
+ },
+ "VAL.ONTOLOGY_CELL_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "한 칸에 글이 너무 길게 들어 있어요. 한 칸에 10만 자까지 읽을 수 있어요. 가공에서 그 열을 빼거나 줄여 주세요."
+ },
+ "VAL.ONTOLOGY_TOO_SLOW": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "데이터가 많아 정해진 시간 안에 끝내지 못했어요. 데이터를 몇 개만 골라 다시 시도하거나 규칙과 관계를 줄여 주세요."
+ },
+ "VAL.ONTOLOGY_DATA_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "데이터가 너무 커서 객체로 읽을 수 없어요. 5만 행, 그리고 행 수와 열 수를 곱해 40만 칸까지예요. 가공에서 열이나 행을 줄여 주세요."
+ },
+ "VAL.ONTOLOGY_NOT_CHECKED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "게시하기 전에 검사를 통과해야 해요. 검사를 다시 실행해 주세요."
+ },
+ "CONFLICT.DRAFT_EXISTS": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "편집 중인 초안이 있어요. 그 초안을 게시하거나 버린 뒤 다시 시도해 주세요."
+ },
+ "CONFLICT.USED_BY_ONTOLOGY": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "게시된 온톨로지가 이 데이터를 쓰고 있어요. 온톨로지에서 이 데이터를 쓰는 객체를 빼고 게시한 뒤 지워 주세요."
+ },
+ "CONFLICT.CURSOR_EXPIRED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "RELOAD",
+  "ko": "읽는 사이 데이터가 새로 바뀌었어요. 목록을 처음부터 다시 불러와 주세요."
+ },
+ "DATA.TRUNCATED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_SOURCE",
+  "ko": "원본의 일부 행만 가져왔어요. 빠진 데이터가 있을 수 있어요."
  }
 }

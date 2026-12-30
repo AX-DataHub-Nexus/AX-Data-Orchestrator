@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- Home page film. seek(t) draws the frame at t seconds; render.mjs captures it frame by frame. Open the file to preview.
+     Data: the product's built-in example orders (apps/api-server/udcp/sample.py, O0003 to O0008); totals are the real
+     sums of quantity by product over its 200 rows without the 33 cancelled ones. -->
+<html lang="ko"><meta charset="utf-8"><title>Nexus film</title>
+<link rel="stylesheet" href="../node_modules/pretendard/dist/web/variable/pretendardvariable.css">
+<style>
+  :root { --ink:#191f28; --body:#4e5968; --sub:#646e7b; --line:#e5e8eb; --blue:#2a6de6; --weak:#ebf3fe; }
+  * { box-sizing:border-box; margin:0 }
+  body { width:1200px; height:900px; overflow:hidden; background:#f9fafb; color:var(--ink); font:500 38px/1 "Pretendard Variable",sans-serif; letter-spacing:-.02em; position:relative }
+  body>*, .row, .row>*, #card>* { position:absolute; white-space:nowrap }
+  #head { left:80px; top:72px; font-size:74px; font-weight:700; letter-spacing:-.04em; line-height:100px; height:104px; overflow:hidden; width:1100px }
+  #head span { position:absolute; left:0; top:0 }
+  .panel { background:#fff; border:2px solid var(--line); border-radius:28px }
+  .chip { display:inline-block; font-size:28px; font-weight:600; padding:10px 16px; border-radius:12px }
+  .ok { color:#08764a; background:#e8f7ef } .bluechip { color:#1d5fd6; background:var(--weak) }
+  .mono { font-family:"DejaVu Sans Mono",monospace; letter-spacing:-.03em }
+  svg { fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+  #card { overflow:hidden }
+  .row { left:0; height:64px; width:100%; background:#fff }
+  .row b { font-weight:600; line-height:64px; top:0 } .row i { font-style:normal; line-height:64px; top:0; text-align:right; font-variant-numeric:tabular-nums }
+  .row u { text-decoration:none; line-height:64px; top:0; color:var(--sub); font-size:34px }
+  .hl { background:var(--weak); inset:0 }
+  .th { font-size:27px; color:var(--sub) }
+  #code { left:44px; top:30px; font-size:35px; line-height:58px; white-space:pre; color:var(--body) }
+  #code em { visibility:hidden; font:600 38px/44px "Pretendard Variable"; letter-spacing:-.02em }
+  #v1, #v2 { font-weight:600; line-height:44px }
+</style>
+<body>
+<h1 id="head"></h1>
+<svg id="route" width="1200" height="900" viewBox="0 0 1200 900" style="left:0;top:0"><path id="p" d="M440 415 H490 Q520 415 520 445 V500 Q520 530 550 530 H600" stroke="#2a6de6" stroke-width="5" pathLength="1" stroke-dasharray="1"/></svg>
+<div id="src" class="panel" style="left:80px;top:320px;width:360px;height:190px">
+  <svg viewBox="0 0 24 24" width="56" height="56" style="position:absolute;left:30px;top:32px;color:#2a6de6"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+  <b style="position:absolute;left:104px;top:28px;font-weight:700">예시 데이터</b><span style="position:absolute;left:104px;top:76px;font-size:29px;color:var(--sub)">가상 주문</span>
+  <span id="conn" class="chip ok" style="position:absolute;left:30px;top:122px">연결됨</span>
+</div>
+<div id="card" class="panel">
+  <div id="thead"><b style="position:absolute;left:36px;top:30px;font-weight:700">주문</b><span id="count" class="chip bluechip" style="position:absolute;top:22px;font-variant-numeric:tabular-nums"></span></div>
+  <div id="cols" class="th mono"><span style="position:absolute;left:36px;top:92px">product</span><span id="cq" style="position:absolute;top:92px">quantity</span><span id="cs" style="position:absolute;top:92px">status</span></div>
+  <div id="agent" style="left:36px;top:34px"><span style="display:flex;align-items:center;gap:16px;font-size:32px;font-weight:600;color:var(--sub)"><svg viewBox="0 0 24 24" width="42" height="42" style="color:#2a6de6"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>Nexus 에이전트</span><p style="margin-top:34px;font-size:42px">취소를 뺀 주문에서 60개로 가장 많아요.</p></div>
+  <pre id="code" class="mono">{ "rows": [
+    { "product": "<em id="e1">모니터 암</em>",
+      "quantity": <em id="e2">60</em> },
+    …
+  ],
+  "total": 6, … }</pre>
+</div>
+<div id="ask" class="panel" style="left:80px;top:196px;width:1040px;height:98px;border-color:#2a6de6"><span id="typed" style="position:absolute;left:36px;top:28px"></span><i id="caret" style="position:absolute;top:26px;width:4px;height:44px;background:var(--blue)"></i></div>
+<div id="bubble" style="right:80px;top:196px;height:98px;padding:29px 36px;border-radius:32px 32px 10px 32px;background:var(--weak)">가장 많이 팔린 상품은?</div>
+<div id="api" style="left:80px;top:196px;height:98px;width:1040px"><span class="chip mono" style="background:#e5e8eb;position:absolute;top:22px">GET</span><span class="mono" style="position:absolute;left:104px;top:30px;font-size:33px">/api/v1/datasets/…/rows</span><span id="ok200" class="chip ok" style="position:absolute;right:0;top:22px">200 OK</span></div>
+<div id="v1">모니터 암</div><div id="v2">60</div>
+<svg id="mark" viewBox="0 0 32 32" width="200" height="200" style="left:275px;top:330px"><path id="n" d="M10 17.8V9l12 14V14.2" stroke="#fff" stroke-width="3.3" pathLength="1" stroke-dasharray="1"/><circle id="n1" cx="10" cy="22.8" r="2.35" fill="#fff" stroke="none"/></svg>
+<div id="dot" style="border-radius:99px;background:var(--blue)"></div>
+<div id="word" style="font-size:150px;font-weight:700;letter-spacing:-.045em;top:354px">Nexus</div>
+<script>
+const $ = (id) => document.getElementById(id), c01 = (x) => Math.min(1, Math.max(0, x)), mix = (a, b, p) => a + (b - a) * p
+const io = (t, a, d) => { const x = c01((t - a) / d); return x < .5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2 }  // moves
+const out = (t, a, d) => 1 - (1 - c01((t - a) / d)) ** 4  // arrivals
+const show = (el, o, y = 0) => { el.style.opacity = o; el.style.visibility = o > .001 ? 'visible' : 'hidden'; el.style.transform = `translateY(${y}px)` }
+const box = (el, x, y, w, h) => Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
+const blend = (a, b, p) => `color-mix(in srgb, ${b} ${p * 100}%, ${a})`
+
+// the subject holds, only the verb is replaced
+const VERBS = [[0, '연결하고'], [4.5, '정리하고'], [10.1, '말로 물어보고'], [14.9, 'API로 써요']]
+$('head').innerHTML = '<span id="subj">주문 데이터를</span>' + VERBS.map((v) => `<span class="v">${v[1]}</span>`).join('')
+
+const T = { clean: 4.5, cancel: 7.0, merge: 7.9, ask: 10.1, pick: 11.3, api: 14.9, end: 19 }
+// raw rows O0003..O0008: product, quantity, status, slot, slot after grouping, the product's total; the last two arrive while grouping
+const ROWS = [['모니터 암', 3, 'paid', 0, 0, 60], ['무선 이어폰', 1, 'paid', 1, 1, 51], ['기계식 키보드', 1, 'shipped', 2, 5, 34], ['모니터 암', 3, 'shipped', 3, 0, 60],
+  ['노트북 거치대', 1, 'cancelled', 4, null], ['보조 배터리', 2, 'paid', 5, 2, 44], ['노트북 거치대', 1, '', 7, 3, 41], ['USB-C 케이블', 1, '', 7.6, 4, 40]]
+const rows = ROWS.map((r) => {
+  const d = document.createElement('div'); d.className = 'row'
+  d.innerHTML = `<div class="hl"></div><b style="left:36px">${r[0]}</b><i></i><u>${r[2]}</u>`; $('card').append(d); return d
+})
+rows[0].style.zIndex = 1  // the same product's other row slides in under it
+const REQ = '취소는 빼고, 상품별로 묶어 줘'
+const path = $('p'), len = path.getTotalLength()
+const dots = ROWS.slice(0, 6).map(() => { const d = document.createElement('div'); d.style.cssText = 'width:22px;height:22px;border-radius:99px;background:#2a6de6'; document.body.append(d); return d })
+
+window.DURATION = 21.6
+window.seek = (t) => {
+  const end = io(t, T.end, .5)
+  document.querySelectorAll('.v').forEach((el, i) => {
+    const inn = i ? out(t, VERBS[i][0], .5) : 1, off = VERBS[i + 1] ? io(t, VERBS[i + 1][0] - .12, .34) : 0
+    el.style.left = $('subj').offsetWidth + 20 + 'px'; el.style.transform = `translateY(${(1 - inn) * 110 - off * 110}px)`
+  })
+  show($('head'), 1 - end, -20 * end)
+
+  // 1. connect: the route reaches the table, then the rows ride it
+  const leave = io(t, T.clean, .6)
+  show($('src'), 1 - leave); $('src').style.transform = `translateX(${-460 * leave}px)`
+  path.style.strokeDashoffset = 1 - io(t, .15, .7); $('route').style.opacity = t < .16 ? 0 : 1 - c01(leave * 3)
+  $('conn').style.opacity = c01((t - .8) / .15); $('conn').style.scale = mix(.8, 1, out(t, .8, .3))
+  dots.forEach((d, i) => {
+    const x = (t - 1 - i * .3) / .5, p = path.getPointAtLength(len * io(x, 0, 1))
+    d.style.visibility = x > 0 && x < 1 ? 'visible' : 'hidden'; d.style.left = p.x - 11 + 'px'; d.style.top = p.y - 11 + 'px'
+  })
+
+  // the one card every step reuses: table -> cleaned table -> answer -> response -> mark
+  const a = io(t, T.clean, .7), b = io(t, T.pick + .5, .6), c = io(t, T.api, .6)
+  const card = $('card'), w = mix(mix(520, 1040, a), 200, end)
+  box(card, mix(mix(600, 80, a), 275, end), mix(mix(250, 326, a), 330, end), w, mix(mix(mix(560, 340, b), 420, c), 200, end))
+  card.style.borderRadius = mix(28, 50, end) + 'px'; card.style.background = blend('#fff', '#191f28', end); card.style.borderColor = blend('#e5e8eb', '#191f28', end)
+
+  // 2. clean: the sentence does the work
+  const sent = out(t, T.clean + .35, .4)
+  show($('ask'), sent * (1 - io(t, T.ask, .3)), 24 * (1 - sent))
+  const n = Math.floor(c01((t - T.clean - .7) / 1.35) * REQ.length)
+  $('typed').textContent = REQ.slice(0, n)
+  $('caret').style.left = 42 + $('typed').offsetWidth + 'px'; $('caret').style.opacity = n < REQ.length ? 1 : 0
+  const drop = io(t, T.cancel, .55), m = io(t, T.merge, .9), solo = io(t, T.pick + .35, .4)
+  $('count').textContent = (t < T.cancel + .3 ? Math.round(200 * c01((t - 1.5) / 1.5)) : t < T.merge + .5 ? 167 : 6) + '행'
+  $('count').style.left = w - 40 - $('count').offsetWidth + 'px'
+  show($('thead'), 1 - solo); show($('cols'), 1 - solo)
+  const qx = mix(316, mix(640, 1000, m), a), sx = mix(338, 740, a)  // quantity's right edge, status' left edge
+  $('cq').style.left = qx - $('cq').offsetWidth + 'px'; $('cs').style.left = sx + 'px'; $('cs').style.opacity = 1 - c01(m * 4)
+  const doomed = c01((t - T.clean - 1.3) / .3)  // "취소는 빼고" has been typed: those rows turn red
+  rows.forEach((d, i) => {
+    const [, q, , slot, to, sum] = ROWS[i], late = i > 5, dead = to === null, inn = late ? 1 : out(t, 1.5 + i * .3, .35)
+    let s = slot, o = late ? m : inn
+    if (dead) o *= 1 - drop
+    else { if (i === 5) s -= drop; s = mix(s, to, m) }
+    if (i === 3) o *= 1 - c01((m - .7) / .3)
+    if (i) o *= 1 - solo; else o = 1 - c01(c * 6)
+    d.style.top = mix(134 + s * 64, 224, i ? 0 : b) + 'px'; d.style.opacity = o
+    d.style.transform = dead ? `translateX(${drop * 160}px)` : `translateY(${(1 - inn) * 16}px)`
+    const [hl, , num, st] = d.children
+    hl.style.opacity = i ? 0 : out(t, T.pick, .3)
+    num.textContent = dead ? q : Math.round(mix(q, sum, m)); num.style.width = '120px'; num.style.left = qx - 120 + 'px'
+    st.style.left = sx + 'px'; st.style.opacity = 1 - c01(m * 4)
+    if (dead) { d.style.color = blend('#191f28', '#c4202e', doomed); st.style.color = blend('#646e7b', '#c4202e', doomed) }
+  })
+
+  // 3. ask: the answering row stays, the rest leaves
+  const q = out(t, T.ask + .25, .45), ag = out(t, T.pick + .85, .5), gone = 1 - c01(c * 3)
+  show($('bubble'), q * gone, 24 * (1 - q))
+  show($('agent'), ag * gone, 16 * (1 - ag))
+
+  // 4. use: the row's two values walk into the response
+  const k = io(t, T.api + .05, .7), ap = out(t, T.api + .3, .4), cx = 82, cy = 328  // the card's inner corner while it holds the response
+  show($('code'), out(t, T.api + .45, .5) * (1 - c01(end * 4)))
+  show($('api'), ap * (1 - c01(end * 3)), 20 * (1 - ap)); $('ok200').style.opacity = c01((t - T.api - 1) / .15)
+  const seat = (id) => [cx + $('code').offsetLeft + $(id).offsetLeft, cy + $('code').offsetTop + $(id).offsetTop]
+  const walk = (id, x, stays) => {
+    const [tx, ty] = seat('e' + id), el = $('v' + id)
+    el.style.visibility = c > 0 && end < stays ? 'visible' : 'hidden'
+    el.style.left = mix(x, tx, k) + 'px'; el.style.top = mix(cy + 224 + 10, ty, k) + 'px'; el.style.color = blend('#191f28', '#2a6de6', k)
+  }
+  walk(1, cx + 36, .1); walk(2, cx + 1000 - $('v2').offsetWidth, .06)
+
+  // 5. the value lands as the blue node of the mark
+  const mv = io(t, T.end + .1, .6), [px, py] = seat('e2'), r = mix(22, 16.25, mv)
+  $('dot').style.visibility = end > 0 ? 'visible' : 'hidden'; $('dot').style.opacity = c01((end - .05) / .3)
+  box($('dot'), mix(px + 22, 275 + 137.5, mv) - r, mix(py + 22, 330 + 57.5, mv) - r, 2 * r, 2 * r)
+  $('n').style.strokeDashoffset = 1 - io(t, T.end + .5, .5); $('n').style.visibility = t > T.end + .52 ? 'visible' : 'hidden'
+  $('n1').style.opacity = c01((t - T.end - .4) / .15)
+  const wd = out(t, T.end + .7, .5); show($('word'), wd); $('word').style.left = 523 - 30 * (1 - wd) + 'px'
+}
+if (!location.hash) { const s = performance.now(); (function f() { seek(((performance.now() - s) / 1000) % DURATION); requestAnimationFrame(f) })() }
+</script>

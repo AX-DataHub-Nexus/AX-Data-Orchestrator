@@ -1,4 +1,7 @@
 """Mail content and transports without a network: HTML escaping, the Brevo API call (httpx mocked), error mapping."""
+import json
+import time
+
 import httpx
 import pytest
 
@@ -74,6 +77,29 @@ def test_brevo_failures_become_mail_failed(brevo, fail):
     with pytest.raises(UdcpError) as e:
         mail.send(["a@example.com"], "s", "b")
     assert e.value.code == "NET.MAIL_FAILED" and "test-key" not in str(e.value)
+
+
+def test_a_brevo_401_is_counted_and_still_raises(brevo, monkeypatch):
+    kv = mail._client()
+    key = f"udcp:mail:failed:{int(time.time() // 86_400)}"
+    before = int(kv.get(key) or 0)
+    brevo.response = lambda u: httpx.Response(401)
+    with pytest.raises(UdcpError):
+        mail.send(["a@example.com"], "s", "b")
+    last = json.loads(kv.get(mail.LAST_FAILURE))
+    assert int(kv.get(key)) == before + 1 and 0 < kv.ttl(key) <= 15 * 86_400
+    assert last["reason"] == "brevo HTTP 401" and abs(last["at"] - time.time()) < 60
+    for error, stored in ((httpx.ConnectError("no route to api.brevo.com for a@example.com"), "brevo: ConnectError"),
+                          (UdcpError("RATE.FREE_TIER_REACHED", "a@example.com"), "RATE.FREE_TIER_REACHED")):
+        brevo.response = lambda u, error=error: (_ for _ in ()).throw(error)
+        with pytest.raises(UdcpError):
+            mail.send(["a@example.com"], "s", "b")
+        assert json.loads(kv.get(mail.LAST_FAILURE))["reason"] == stored  # never an address, host or body
+    brevo.response = lambda u: httpx.Response(401, text="bad key for a@example.com")
+    monkeypatch.setattr(mail, "_client", lambda: (_ for _ in ()).throw(ConnectionError("valkey down")))
+    with pytest.raises(UdcpError) as e:  # the counter is best effort: the mail's own error still comes out
+        mail.send(["a@example.com"], "s", "b")
+    assert e.value.detail == "brevo HTTP 401"
 
 
 def test_brevo_without_a_key_fails_closed(brevo, monkeypatch):

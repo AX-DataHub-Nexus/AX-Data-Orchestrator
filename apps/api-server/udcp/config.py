@@ -48,9 +48,20 @@ EGRESS_IPS = parse_ips(os.environ.get("EGRESS_IPS", ""))
 
 # Terms and privacy policy version people accept (feature-gap M1): = console lib/operator.ts BIZ.effective. Raising it
 # asks everyone to accept again before their next workspace creation.
-LEGAL_VERSION = os.environ.get("UDCP_LEGAL_VERSION", "2026-12-29")
+LEGAL_VERSION = os.environ.get("UDCP_LEGAL_VERSION", "2027-01-06")
 # Optional mail (job failures) per workspace per UTC day (M3); security, invitation and deletion mail is not counted.
 OPTIONAL_MAIL_PER_DAY = int(os.environ.get("UDCP_OPTIONAL_MAIL_PER_DAY", "20"))
+# Worker housekeeping period, and the longest the sweeper sleeps. Production on Neon: 3600, so the DB can suspend (ADR-0016 §2).
+SWEEP_EVERY = int(os.environ.get("UDCP_SWEEP_EVERY", "30"))
 # Platform operators (ADR-0017): verified sign-in emails that see /admin. Empty: nobody.
 PLATFORM_ADMINS = frozenset(e.strip().lower() for e in os.environ.get("UDCP_PLATFORM_ADMINS", "").split(",") if e.strip())
+# More than one address is refused (nobody is operator) unless this is 1: production holds exactly the owner's email.
+PLATFORM_ADMINS_ALLOW_MANY = os.environ.get("UDCP_PLATFORM_ADMINS_ALLOW_MANY") == "1"
+
+
+def operators() -> frozenset[str]:
+    """Who may open /admin and gets operator mail. Fail closed: a stray second address grants and mails nothing."""
+    return PLATFORM_ADMINS if len(PLATFORM_ADMINS) <= 1 or PLATFORM_ADMINS_ALLOW_MANY else frozenset()
+
+
 WORKSPACE_EXPORT_MAX_BYTES = 5 * 1024 * 1024  # definitions only, never row data (M2)

@@ -22,7 +22,7 @@ export function SqlCard({ p, tenant, manager }: { p: Proposal; tenant: string; m
     catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <div className="mt-3 rounded-2xl border border-grey-200 bg-white p-4">
+    <div className="rounded-2xl border border-grey-200 bg-white p-4">
       <p className="mb-1 flex flex-wrap items-center gap-2 text-[14px] font-semibold"><Chip tone={i.danger ? 'err' : 'blue'}>DB 변경 제안</Chip>{i.connection_name}</p>
       {i.summary && <p className="mb-2 text-[14px] text-body"><span className="text-[12px] font-semibold text-sub">AI 설명 · 검증되지 않음 </span>{i.summary}</p>}
       <code className="block whitespace-pre-wrap break-all rounded-lg bg-grey-50 px-3 py-2 text-[13px] text-grey-800">{i.sql}</code>

@@ -6,26 +6,84 @@ inventing its own. Messages are Korean, for operators.
 """
 import json
 import re
+import unicodedata
+from xml.parsers import expat
 
 from .errors import UdcpError
 
-PII = re.compile(r"(^|_)(e?mail|phone|mobile|tel|(first|last|full|real|given|family|person|customer|member|user|"
-                 r"employee|contact|patient|student|recipient|holder)_?name|address|birth|birthday|ssn|rrn|resident|passport|"
-                 r"ip(_?addr)?)($|_)", re.I)
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+PHONE = re.compile(r"^\+?[\d\s().-]{9,20}$")
+RRN = re.compile(r"^\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(-?)[1-8*][\d*]{6}$")  # resident or foreigner number, tail may be starred
+CARD = re.compile(r"^\d{4}([ -]?)[\d*]{4}\1[\d*]{4}\1[\d*]{4}$|^\d{4}([ -])[\d*]{6}\2[\d*]{5}$")
+
+# Column names. English rules see snake_case, Korean ones the name without separators and digits.
+_WHO = (r"(고객|회원|사원|직원|임원|조합원|상담원|학생|교사|강사|교수|의사|가족|예금주|본인|신청인|수취인|수령인|수신인|발신인|대리인|"
+        r"보증인|임차인|임대인|의뢰인|(?<!사업)(?<!공급)(?<!제조)자)")
+PII_NAMES = [(kind, re.compile(en), re.compile(ko)) for kind, en, ko in (
+    ("email", r"email|(^|_)(e_)?mail($|_)", r"이메일|메일주소|전자우편"),
+    ("rrn", r"(^|_)(ssn|rrn|resident)($|_)", r"주민(등록)?번호|외국인(등록)?번호"),
+    ("card", r"(^|_)card_?(no|num|number)($|_)", r"카드번호"),
+    ("phone", r"phone|mobile|(^|_)tel($|_)", r"(전화|휴대폰|핸드폰)(번호|$)|연락처"),
+    ("personal", r"(^|_)((first|last|full|real|given|family|person|customer|member|user|employee|contact|patient|student|"
+                 r"recipient|holder)_?name|address|birth(day|date)?|dob|passport|ip(_?addr)?)($|_)",
+     r"^(한글|영문)?(이름|성명|성함)(한글|영문)?$|" + _WHO + r"(이름|성명|성함|명)|주소|(?<![발학재위파평민])생(년|일)|여권번호|운전면허번호|"
+     r"계좌번호|^(담당자|대표자|작성자|신청자|신청인|예금주|보호자|수령인|수취인|계약자)$"),
+)]
+NOT_PII = re.compile(r"(수|율|률|여부|_(count|cnt|rate|ratio))$")  # a count, a share or a yes/no about people
+WEB_ADDRESS = re.compile(r"(web|site|url|homepage)_?address|(ip|아이피|웹|홈페이지|사이트|url|인터넷|mac|도메인|링크|이미지|서버)_?주소")
 PEOPLE = re.compile(r"(^|_)(users?|customers?|members?|employees?|people|persons?|contacts?|patients?|students?|staff)($|_)", re.I)
+
+
+def _name_kind(col: str) -> str | None:
+    col = unicodedata.normalize("NFKC", col)
+    en = re.sub(r"[\W_]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", col)).lower()
+    ko = re.sub(r"(필수|선택)$", "", re.sub(r"[\W\d_]+", "", col).lower())
+    if NOT_PII.search(en) or NOT_PII.search(ko):
+        return None
+    en, ko = WEB_ADDRESS.sub("", en), WEB_ADDRESS.sub("", ko)
+    return next((kind for kind, rx_en, rx_ko in PII_NAMES if rx_en.search(en) or rx_ko.search(ko)), None)
 
 
 def pii_column(col: str, table: str = "") -> bool:
     """A bare `name` is a person's name only in a table of people (a product or workspace name is not personal data)."""
-    return bool(PII.search(col)) or (col.lower() == "name" and bool(PEOPLE.search(table)))
+    return bool(_name_kind(col)) or (col.lower() == "name" and bool(PEOPLE.search(table)))
+
+
+def _is_rrn(v: str) -> bool:
+    """Without the hyphen a barcode or a millisecond timestamp looks the same, so the check digit decides (numbers issued
+    since October 2020 have none: those need the hyphen or a telling column name)."""
+    m = RRN.match(v)
+    if not m or m[3] or "*" in v:
+        return bool(m)
+    return (11 - sum(int(d) * w for d, w in zip(v, (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5))) % 11) % 10 == int(v[12])
+
+
+def _is_card(v: str) -> bool:
+    if not CARD.match(v) or not v.isdigit():  # grouped or starred: the shape is enough; bare digits need the Luhn check
+        return bool(CARD.match(v))
+    return sum(int(d) if i % 2 else sum(divmod(int(d) * 2, 10)) for i, d in enumerate(v)) % 10 == 0
+
+
+def pii_kind(col: str, vals: list) -> str | None:
+    """email, rrn, card, phone or personal, by the shape of the non-empty values and then the column name."""
+    vals = [v for v in vals if isinstance(v, (str, int))]
+    strs = [v for v in vals if isinstance(v, str)]
+
+    def share(test, of) -> float:
+        return sum(bool(test(str(v).strip())) for v in of) / len(of) if of else 0
+    if share(EMAIL.match, strs) > 0.5:
+        return "email"
+    if share(_is_rrn, vals) > 0.8:
+        return "rrn"
+    if share(_is_card, vals) > 0.8:
+        return "card"
+    return _name_kind(col) or ("phone" if share(lambda v: PHONE.match(v) and not DATE.match(v), strs) > 0.8 else None)
 
 
 MAX_ROWS = 100_000
 MAX_FIELDS = 200
 DISTINCT_CAP = 10_000
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
-EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
-PHONE = re.compile(r"^\+?[\d\s().-]{9,20}$")
 PAGE_KEYS = {"next", "next_page", "nextpage", "next_cursor", "cursor", "next_page_token", "nextpagetoken",
              "has_more", "hasmore", "more", "continuation"}
 
@@ -44,7 +102,8 @@ def records(doc, path: str | None) -> list:
         if isinstance(node, dict):
             node = [node]
         if not isinstance(node, list):
-            raise UdcpError("DATA.NO_RECORDS", f"no list at {path}")
+            err = _error_reply(doc) if isinstance(doc, dict) else None
+            raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}" if err else f"no list at {path}")
         return node
     if isinstance(doc, list):
         return doc
@@ -54,6 +113,12 @@ def records(doc, path: str | None) -> list:
                 return v
         if doc and (err := _error_reply(doc)):
             raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}")
+        body = doc["response"].get("body") if isinstance(doc.get("response"), dict) else None
+        if isinstance(body, dict) and "items" in body:  # data.go.kr's envelope: items is the list, or holds it as item
+            node = body["items"].get("item") if isinstance(body["items"], dict) else body["items"]
+            if node:
+                return node if isinstance(node, list) else [node]
+            raise UdcpError("DATA.NO_RECORDS", "the source answered with no rows")
         if doc:
             return [doc]  # a single object becomes one row
     raise UdcpError("DATA.NO_RECORDS", "no list of records found")
@@ -72,7 +137,7 @@ def _error_reply(doc: dict, depth: int = 0) -> str | None:
             return k
     for k in _CODE_KEYS + (("code", "CODE") if any(m in doc for m in _MSG_KEYS) else ()):
         v = doc.get(k)
-        if isinstance(v, (str, int)) and str(v).upper() not in _OK_CODES:
+        if isinstance(v, (str, int)) and str(v).upper() not in _OK_CODES and str(v).strip("0"):  # 0000 is fine too
             return f"{k}={str(v)[:20]}"
     if depth < 2:
         for v in doc.values():
@@ -95,8 +160,113 @@ def flatten(rec, prefix: str = "", depth: int = 0) -> dict:
     return out
 
 
-def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
-    from . import webtable
+XML_DEPTH, XML_ELEMENTS = 32, 1_000_000  # real answers use ~6 levels; the 20 MB body cap leaves ~500k real elements
+
+
+def xml_doc(body: bytes) -> dict:
+    """An XML answer in the shape its JSON twin has: {root: {child: value}}. Repeated siblings become a list, an empty
+    element None, text stays text as sent (codes keep their zeros). Attributes count only where they are the data: on an
+    element with nothing inside, and as the name in odcloud's <col name="...">. A DTD or entity is refused, never expanded.
+    Built while parsing, so nothing but `body` and the result is held.
+    shortcut: attributes next to text or children (units, ids) are dropped; keep them when a real source needs one."""
+    head = re.match(rb"\s*<\?xml[^>]{0,200}encoding=[\"'](euc-kr|ks_c_5601-1987|cp949|ms949)[\"']", body[:300], re.I)
+    if head:  # older Korean services; expat does not know these
+        body = body.decode("cp949", "replace").encode()
+    p = expat.ParserCreate("utf-8" if head else None)
+    p.buffer_text = True
+    top: dict = {}
+    stack: list[list] = [[None, top, None, set()]]  # name, children, text, names already a list
+    left = XML_ELEMENTS
+
+    def refuse(*_):
+        raise UdcpError("DATA.NO_RECORDS", "XML with a DTD or entities is not read")
+
+    def start(tag, attrs):
+        nonlocal left
+        left -= 1
+        if left < 0 or len(stack) > XML_DEPTH:
+            raise UdcpError("VAL.INVALID_INPUT", "XML with too many or too deeply nested elements; narrow the request")
+        tag = tag.rpartition(":")[2]
+        if tag == "col" and "name" in attrs:
+            tag, attrs = attrs["name"], None
+        stack.append([tag, attrs, None, None])  # children replace the attributes once there are any
+
+    def text(data):
+        if stack[-1][0] is not None:
+            stack[-1][2] = (stack[-1][2] or "") + data
+
+    def end(_):
+        name, inner, chars, lists = stack.pop()
+        if lists is None:  # no child elements
+            attrs = {k: v for k, v in (inner or {}).items() if ":" not in k and k != "xmlns"}
+            inner = (chars or "").strip() or attrs or None
+        up = stack[-1]
+        if up[3] is None:
+            up[1], up[3] = {}, set()
+        kids, many = up[1], up[3]
+        if name not in kids:
+            kids[name] = inner
+        elif name in many:
+            kids[name].append(inner)
+        else:
+            kids[name] = [kids[name], inner]
+            many.add(name)
+
+    p.StartDoctypeDeclHandler = p.EntityDeclHandler = p.ExternalEntityRefHandler = refuse
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, text
+    try:
+        p.Parse(body, True)
+    except expat.ExpatError:
+        raise UdcpError("DATA.NO_RECORDS", "response is not well-formed XML") from None
+    if "html" in top:
+        raise UdcpError("DATA.NO_RECORDS", "response is a web page, not data")
+    return top
+
+
+_ROW_NAMES = {"item", "row", "record", "data", "list"}
+
+
+def _xml_records(doc: dict, path: str | None) -> list:
+    """records() for an XML document. XML cannot say "a list of one" or "an empty list", and wraps lists in one more
+    element than JSON, so: an error envelope is refused first, a path may leave out the root, and a wrapper element is
+    stepped into. Without a path: the first repeated element with children, else a lone item/row."""
+    if err := _error_reply(doc):
+        raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}")
+    root = next(iter(doc.values()))
+    if path:
+        try:
+            recs = records(doc, path)
+        except UdcpError:
+            recs = records(root, path)
+        while len(recs) == 1 and isinstance(recs[0], dict) and len(recs[0]) == 1:
+            inner = next(iter(recs[0].values()))
+            if not isinstance(inner, dict) and not (isinstance(inner, list) and isinstance(inner[0], dict)):
+                break
+            recs = inner if isinstance(inner, list) else [inner]
+        return recs
+    level, lone = [doc], None
+    while level:  # breadth first: the outermost list is the table, lists inside a record stay in it
+        below = []
+        for node in level:
+            for k, v in node.items():
+                if isinstance(v, list) and any(isinstance(x, dict) for x in v[:20]):
+                    return [x for x in v if x is not None]
+                if isinstance(v, dict):
+                    if lone is None and k.lower() in _ROW_NAMES:
+                        lone = v
+                    below.append(v)
+        level = below
+    if lone is not None:
+        return [lone]
+    if isinstance(root, dict) and not any(isinstance(v, dict) for v in root.values()) and any(root.values()):
+        return [root]  # one flat object is one row, as for JSON
+    raise UdcpError("DATA.NO_RECORDS", "the source answered with no rows")
+
+
+def rows_from(body: bytes, path: str | None, cap: int = 10 * 1024 * 1024) -> tuple[list[dict], object]:
+    """(rows, the parsed document) of a response: JSON, XML, a page's table (path table.N), or a file as uploads take it
+    (CSV, TSV, pipes, XLSX, ZIP). cap: bytes a ZIP or XLSX may unpack to. An HTML or text error is never a row."""
+    from . import filerows, webtable
     m = webtable.TABLE_PATH.match(path or "")
     if m and body.lstrip()[:1] == b"<":  # a web page: the n-th HTML table (JSON never starts with <)
         ts = webtable.tables(body)
@@ -104,11 +274,18 @@ def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
         if i >= len(ts):
             raise UdcpError("DATA.NO_RECORDS", f"the page has {len(ts)} tables")
         return ts[i][:MAX_ROWS], None
-    try:
-        doc = json.loads(body)
-    except (ValueError, RecursionError):
-        raise UdcpError("DATA.NO_RECORDS", "response is not JSON") from None
-    recs = records(doc, path)
+    if re.match(rb"(?:\xef\xbb\xbf)?\s*<", body):  # JSON never starts with <; some pages open with many blank lines
+        doc = xml_doc(body)
+        recs = _xml_records(doc, path)
+    else:
+        try:
+            doc = json.loads(body)
+        except (ValueError, RecursionError):
+            # a path into the document says JSON or XML was expected: then text is an error message, not a table
+            if (path and not m) or (got := filerows.from_body(body, cap)) is None:
+                raise UdcpError("DATA.NO_RECORDS", "response is not JSON, XML or a table file") from None
+            return got, None
+        recs = records(doc, path)
     return [flatten(r) for r in recs[:MAX_ROWS]], doc
 
 
@@ -209,20 +386,14 @@ def analyze(rows: list[dict], doc=None, wanted: list[str] | None = None) -> tupl
             f |= {"min": min(nums), "max": max(nums)}
         if strs and sum(bool(DATE.match(s)) for s in strs) / len(strs) > 0.9:
             f |= {"format": "date", "min": min(strs), "max": max(strs)}
-        lname = name.lower()
-        if (strs and sum(bool(EMAIL.match(s)) for s in strs) / len(strs) > 0.5) or "email" in lname:
-            f["pii"] = "email"
-        elif "phone" in lname or "mobile" in lname or (strs and not f.get("format")
-                                                       and sum(bool(PHONE.match(s)) for s in strs) / len(strs) > 0.8):
-            f["pii"] = "phone"
-        elif pii_column(name, "") and not nums:
-            f["pii"] = "personal"
-        if f.get("pii"):  # sample policy: a personal-data column shows its shape, never its values (min/max too)
-            f["sample"] = [_shape(str(v)) for v in present[:3]]
-            if f.get("format") != "date":
-                f.pop("min", None), f.pop("max", None)
+        if kind := pii_kind(name, present):  # sample policy: a personal-data column shows its shape, never its values (min/max too)
+            f |= {"pii": kind, "sample": [_shape(str(v)) for v in present[:3]]}
+            f.pop("min", None), f.pop("max", None)
         fields.append(f)
     return fields, {"rows": n, "columns": len(fields)}, suggest(fields, n, doc, wanted or [])
+
+
+PII_LABEL = {"email": "이메일", "phone": "전화번호", "rrn": "주민등록번호", "card": "카드번호", "personal": "이름·주소·생년월일 등"}
 
 
 def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
@@ -239,7 +410,7 @@ def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
     key = next((f for f in keys if _norm(f["name"]) in ("id", "uuid", "key") or _norm(f["name"]).endswith("id")),
                keys[0] if keys else None)
     if key and n > 1:
-        add("info", "KEY", f"'{key['name']}' 열은 모든 행에서 값이 달라요. 키로 쓰면 다음 적재부터 바뀐 행만 반영할 수 있어요.", key["name"])
+        add("info", "KEY", f"'{key['name']}' 열은 모든 행에서 값이 달라요. 행을 구분하는 키로 쓸 수 있어요. 바뀐 행만 반영하려면 데이터셋을 새로 만들 때 이 열을 키로 고르세요.", key["name"])
     elif n > 1:
         add("warn", "NO_KEY", "모든 행을 구분하는 열이 없어요. 중복 확인과 변경분 적재가 어려워요.")
     if _more_pages(doc, n):
@@ -252,9 +423,10 @@ def suggest(fields: list[dict], n: int, doc, wanted: list[str]) -> list[dict]:
         if f["type"] == "array":
             add("info", "NESTED_LIST", f"'{f['name']}' 열에는 목록이 들어 있어요. 별도 표로 나누면 집계하기 쉬워요.", f["name"])
         if f.get("format") == "date":
-            add("info", "DATE", f"'{f['name']}'은 날짜 열이에요({f['min'][:10]} ~ {f['max'][:10]}). 기간별 집계나 변경분 적재 기준으로 쓸 수 있어요.", f["name"])
+            span = f"({f['min'][:10]} ~ {f['max'][:10]})" if "min" in f else ""  # personal dates keep no range
+            add("info", "DATE", f"'{f['name']}'은 날짜 열이에요{span}. 기간별 집계나 변경분 적재 기준으로 쓸 수 있어요.", f["name"])
         if f.get("pii"):
-            add("warn", "PII", f"'{f['name']}' 열은 개인정보({'이메일' if f['pii'] == 'email' else '전화번호'})로 보여요. 공유하기 전에 가리는 걸 권해요.", f["name"])
+            add("warn", "PII", f"'{f['name']}' 열은 개인정보({PII_LABEL[f['pii']]})로 보여요. 공유하기 전에 가리는 걸 권해요.", f["name"])
     if wanted:
         c = coverage(wanted, fields)
         add("info" if not c["missing"] else "warn", "BRIEF_COVERAGE",

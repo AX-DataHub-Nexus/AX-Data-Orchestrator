@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from 'react'
-import { lastTrace } from '../lib/api'
+import { api, lastTrace } from '../lib/api'
 import { Dialog } from '../lib/dialog'
 import { NOTICE } from '../notice'
 import { CONTACT_HREF, STATUS_HREF } from '../lib/operator'
-import { btn, CopyButton } from '../lib/ui'
+import { btn, CopyButton, ErrorBox } from '../lib/ui'
 
 // M6: help and contact. Shows the trace id of the last failed call so a report can point at it.
 export function Help({ onTour, className, label = '도움말 · 문의' }: { onTour?: () => void; className: string; label?: ReactNode }) {
@@ -43,6 +43,27 @@ export function NoticeBanner() {
     <div role="region" aria-label="공지" className="flex items-start gap-3 rounded-2xl bg-primary-weak px-4 py-3 text-[14px] text-body">
       <p className="min-w-0 flex-1 py-1">{n.text}{n.href && <> <a href={n.href} target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">{n.link ?? '자세히'}</a></>}</p>
       <button type="button" className={btn('grey', 'sm')} onClick={() => { localStorage.setItem(NOTICE_KEY, n.version); setGone(true) }}>닫기</button>
+    </div>
+  )
+}
+
+/** Newer terms for someone who already signed up: a notice they can accept here. It never blocks the console. */
+export function LegalNotice({ version, onDone }: { version: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const accept = async () => {
+    setBusy(true); setError(null)
+    try { await api('/me/consents', { method: 'POST', body: JSON.stringify({ version, terms: true, privacy: true, age14: true }) }); onDone() }
+    catch (e) { setError(e) } finally { setBusy(false) }
+  }
+  const link = 'font-semibold text-primary-text underline underline-offset-2'
+  return (
+    <div role="region" aria-label="약관 변경 안내" className="grid gap-3 rounded-2xl bg-primary-weak px-4 py-3 text-[14px] text-body">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-[220px] flex-1">약관이 바뀌었어요({version} 시행). <a href="/terms" target="_blank" rel="noreferrer" className={link}>이용약관</a>과 <a href="/privacy" target="_blank" rel="noreferrer" className={link}>개인정보 처리방침</a>을 확인해 주세요.</p>
+        <button type="button" className={btn('grey', 'sm')} disabled={busy} onClick={() => void accept()}>{busy ? '저장하는 중…' : '동의하고 닫기'}</button>
+      </div>
+      <ErrorBox error={error} />
     </div>
   )
 }

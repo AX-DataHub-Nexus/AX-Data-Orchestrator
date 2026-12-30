@@ -22,6 +22,7 @@ docs 폴더의 목차입니다. 상세 설계 문서는 원래 작성한 언어(
 | [10-ai-provider-capability-matrix.md](architecture/10-ai-provider-capability-matrix.md) | AI 제공자별 실제 지원 범위 |
 | [11-multi-ai-orchestration.md](architecture/11-multi-ai-orchestration.md) | 멀티 AI 에이전트 오케스트레이션 |
 | [12-data-assistant-flow.md](architecture/12-data-assistant-flow.md) | 데이터 비서 흐름: 니즈, 리서치, 연결, 데이터셋, 방향 제안 |
+| [13-five-modules.md](architecture/13-five-modules.md) | 다섯 모듈: 첫 버전 범위, 위험, 무료 플랜 실현 가능성(제안) |
 | [roadmap.md](architecture/roadmap.md) | 단계별 로드맵 |
 | [test-plan.md](architecture/test-plan.md) | 테스트 계획과 완료 기준 |
 
@@ -44,6 +45,7 @@ docs 폴더의 목차입니다. 상세 설계 문서는 원래 작성한 언어(
 | [ADR-0014](adr/ADR-0014-credit-billing.md) | 구독 대신 크레딧 충전 |
 | [ADR-0015](adr/ADR-0015-free-split-hosting.md) | GCP e2-micro 무료 분산 호스팅(ADR-0016으로 대체, 파일 삭제) |
 | [ADR-0016](adr/ADR-0016-no-card-hosting.md) | 카드 없는 호스팅: Cloudflare Pages, Render, Neon, R2(작성 중) |
+| [ADR-0019](adr/ADR-0019-ontology-manager.md) | 온톨로지 관리자(채택) |
 
 ## database/
 

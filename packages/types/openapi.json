@@ -1917,6 +1917,7 @@
   "/api/v1/connections/{cid}/test": {
    "post": {
     "summary": "Test",
+    "description": "`path`: test with the very request the import will make (directory sources and web pages). One key can open one\nAPI of a portal and not the next (data.go.kr approves each), so the fixed test path would answer the wrong question.",
     "operationId": "test_api_v1_connections__cid__test_post",
     "parameters": [
      {
@@ -1927,6 +1928,24 @@
        "type": "string",
        "format": "uuid",
        "title": "Cid"
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300,
+         "pattern": "^/[^\\s#]*$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Path"
       }
      },
      {
@@ -4873,6 +4892,1513 @@
     }
    }
   },
+  "/api/v1/ontology": {
+   "get": {
+    "summary": "Get Ontology",
+    "operationId": "get_ontology_api_v1_ontology_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OntologyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/versions": {
+   "get": {
+    "summary": "List Versions",
+    "operationId": "list_versions_api_v1_ontology_versions_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/VersionOut"
+         },
+         "title": "Response List Versions Api V1 Ontology Versions Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/versions/{vid}": {
+   "get": {
+    "summary": "Get Version",
+    "operationId": "get_version_api_v1_ontology_versions__vid__get",
+    "parameters": [
+     {
+      "name": "vid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Vid"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VersionDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft": {
+   "get": {
+    "summary": "Get Draft",
+    "description": "The open draft with its proposals, or null.",
+    "operationId": "get_draft_api_v1_ontology_draft_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/DraftOut"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Get Draft Api V1 Ontology Draft Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Create Draft",
+    "operationId": "create_draft_api_v1_ontology_draft_post",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "summary": "Put Draft",
+    "description": "Replace the whole definition (rename, add or remove by hand).",
+    "operationId": "put_draft_api_v1_ontology_draft_put",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DefinitionIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftRef"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "Discard Draft",
+    "operationId": "discard_draft_api_v1_ontology_draft_delete",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/extract": {
+   "post": {
+    "summary": "Extract",
+    "description": "Draft proposals from datasets in the background; GET /runs shows progress, GET /draft the result.",
+    "operationId": "extract_api_v1_ontology_extract_post",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExtractIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/runs": {
+   "get": {
+    "summary": "List Runs",
+    "description": "The last 20 background jobs of the ontology, newest first.",
+    "operationId": "list_runs_api_v1_ontology_runs_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/RunOut"
+         },
+         "title": "Response List Runs Api V1 Ontology Runs Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft/items/{item_id}/accept": {
+   "post": {
+    "summary": "Accept Item",
+    "description": "Take the proposal as it is into the draft.",
+    "operationId": "accept_item_api_v1_ontology_draft_items__item_id__accept_post",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RowVersion"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft/items/{item_id}": {
+   "put": {
+    "summary": "Edit Item",
+    "description": "Accept with changes: `final` is the whole object, link or rule.",
+    "operationId": "edit_item_api_v1_ontology_draft_items__item_id__put",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FinalIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft/items/{item_id}/reject": {
+   "post": {
+    "summary": "Reject Item",
+    "operationId": "reject_item_api_v1_ontology_draft_items__item_id__reject_post",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RowVersion"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft/items/{item_id}/reset": {
+   "post": {
+    "summary": "Reset Item",
+    "description": "Undo the decision: back to PROPOSED, and out of the draft.",
+    "operationId": "reset_item_api_v1_ontology_draft_items__item_id__reset_post",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RowVersion"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft/validate": {
+   "post": {
+    "summary": "Validate Draft",
+    "description": "Check the draft against every row of the newest data. Passing makes it READY; GET /draft shows `validation`.",
+    "operationId": "validate_draft_api_v1_ontology_draft_validate_post",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/draft/publish": {
+   "post": {
+    "summary": "Publish",
+    "description": "Owners and admins, once the check passed (READY). Objects read exactly the dataset versions that were checked.",
+    "operationId": "publish_api_v1_ontology_draft_publish_post",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RowVersion"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OntologyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/objects/{object_type}": {
+   "get": {
+    "summary": "List Objects",
+    "description": "where=property:operator:value (repeatable, all must hold; operators eq ne gt gte lt lte contains empty not_empty,\nthe last two take no value). sort=property or -property.",
+    "operationId": "list_objects_api_v1_ontology_objects__object_type__get",
+    "parameters": [
+     {
+      "name": "object_type",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Object Type"
+      }
+     },
+     {
+      "name": "where",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 10,
+       "default": [],
+       "title": "Where"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 61
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sort"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ObjectPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/objects/{object_type}/{key}": {
+   "get": {
+    "summary": "Get Object",
+    "operationId": "get_object_api_v1_ontology_objects__object_type___key__get",
+    "parameters": [
+     {
+      "name": "object_type",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Object Type"
+      }
+     },
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Key"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ObjectDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/objects/{object_type}/{key}/links/{link}": {
+   "get": {
+    "summary": "Follow Link",
+    "description": "Objects at the other end. direction=to follows the link as it is defined, from goes back (\uace0\uac1d -> \uadf8 \uace0\uac1d\uc758 \uc8fc\ubb38);\nleft out, it is worked out from the object type (needed only for a link inside one type).",
+    "operationId": "follow_link_api_v1_ontology_objects__object_type___key__links__link__get",
+    "parameters": [
+     {
+      "name": "object_type",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Object Type"
+      }
+     },
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Key"
+      }
+     },
+     {
+      "name": "link",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Link"
+      }
+     },
+     {
+      "name": "direction",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "to",
+          "from"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Direction"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinkedPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ontology/openapi.json": {
+   "get": {
+    "summary": "Ontology Openapi",
+    "description": "An OpenAPI 3.1 document of the published ontology, typed per object type, for an API token with the 'ontology' scope.",
+    "operationId": "ontology_openapi_api_v1_ontology_openapi_json_get",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Ontology Openapi Api V1 Ontology Openapi Json Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/api-tokens": {
    "get": {
     "summary": "List Tokens",
@@ -5151,6 +6677,466 @@
     }
    }
   },
+  "/api/v1/admin/members": {
+   "get": {
+    "summary": "Members",
+    "operationId": "members_api_v1_admin_members_get",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
+     },
+     {
+      "name": "until",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Until"
+      }
+     },
+     {
+      "name": "has_workspace",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Has Workspace"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "signed_up_at",
+        "email",
+        "workspaces"
+       ],
+       "type": "string",
+       "default": "signed_up_at",
+       "title": "Sort"
+      }
+     },
+     {
+      "name": "desc",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Desc"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/members/{sub}": {
+   "get": {
+    "summary": "Member",
+    "operationId": "member_api_v1_admin_members__sub__get",
+    "parameters": [
+     {
+      "name": "sub",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Sub"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/members/{sub}/revoke-sessions": {
+   "post": {
+    "summary": "Revoke Sessions",
+    "operationId": "revoke_sessions_api_v1_admin_members__sub__revoke_sessions_post",
+    "parameters": [
+     {
+      "name": "sub",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Sub"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReasonIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/workspaces": {
+   "get": {
+    "summary": "Workspaces",
+    "operationId": "workspaces_api_v1_admin_workspaces_get",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "ACTIVE",
+          "SUSPENDED",
+          "DELETION_SCHEDULED"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "created_at",
+        "slug",
+        "members",
+        "bytes"
+       ],
+       "type": "string",
+       "default": "created_at",
+       "title": "Sort"
+      }
+     },
+     {
+      "name": "desc",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Desc"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/workspaces/{tid}": {
+   "get": {
+    "summary": "Workspace",
+    "operationId": "workspace_api_v1_admin_workspaces__tid__get",
+    "parameters": [
+     {
+      "name": "tid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Tid"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/admin/workspaces/{tid}/state": {
    "post": {
     "summary": "Change State",
@@ -5193,6 +7179,763 @@
       }
      }
     },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/usage": {
+   "get": {
+    "summary": "Usage",
+    "operationId": "usage_api_v1_admin_usage_get",
+    "parameters": [
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Month"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "egress_bytes",
+        "bytes",
+        "jobs",
+        "ai_messages",
+        "ai_tokens",
+        "r2_class_a",
+        "r2_class_b"
+       ],
+       "type": "string",
+       "default": "egress_bytes",
+       "title": "Sort"
+      }
+     },
+     {
+      "name": "desc",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Desc"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "json",
+        "csv"
+       ],
+       "type": "string",
+       "default": "json",
+       "title": "Format"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/jobs": {
+   "get": {
+    "summary": "Jobs",
+    "operationId": "jobs_api_v1_admin_jobs_get",
+    "parameters": [
+     {
+      "name": "group",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "failed",
+          "running",
+          "done"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Group"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tenant"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/jobs/{jid}": {
+   "get": {
+    "summary": "Job",
+    "operationId": "job_api_v1_admin_jobs__jid__get",
+    "parameters": [
+     {
+      "name": "jid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Jid"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/jobs/{jid}/cancel": {
+   "post": {
+    "summary": "Cancel Job",
+    "operationId": "cancel_job_api_v1_admin_jobs__jid__cancel_post",
+    "parameters": [
+     {
+      "name": "jid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Jid"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReasonIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/mail": {
+   "get": {
+    "summary": "Mail Stats",
+    "operationId": "mail_stats_api_v1_admin_mail_get",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/audit": {
+   "get": {
+    "summary": "Audit",
+    "operationId": "audit_api_v1_admin_audit_get",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tenant"
+      }
+     },
+     {
+      "name": "action",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60,
+         "pattern": "^[a-z_.]*$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Action"
+      }
+     },
+     {
+      "name": "actor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 255
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Actor"
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
+     },
+     {
+      "name": "until",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Until"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/operator-log": {
+   "get": {
+    "summary": "Operator Log",
+    "operationId": "operator_log_api_v1_admin_operator_log_get",
+    "parameters": [
+     {
+      "name": "acts_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Acts Only"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/system": {
+   "get": {
+    "summary": "System",
+    "operationId": "system_api_v1_admin_system_get",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/signup": {
+   "get": {
+    "summary": "Signup",
+    "operationId": "signup_api_v1_admin_signup_get",
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -5259,10 +8002,74 @@
     }
    }
   },
+  "/api/v1/admin/members/{sub}/block": {
+   "post": {
+    "summary": "Block Member",
+    "description": "Block one person by hand, with or without a workspace. 409 if they already are. The reason stays in the operator\ntrail; the person's workspaces only see the code operator.manual.",
+    "operationId": "block_member_api_v1_admin_members__sub__block_post",
+    "parameters": [
+     {
+      "name": "sub",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Sub"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReasonIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/admin/account-blocks/{bid}/lift": {
    "post": {
     "summary": "Lift Block",
-    "description": "Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.",
+    "description": "Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.\nRecorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.\nstill_blocked: another account with the same address is blocked too, so sign-in stays refused.",
     "operationId": "lift_block_api_v1_admin_account_blocks__bid__lift_post",
     "parameters": [
      {
@@ -5291,6 +8098,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/ReasonIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -5381,6 +8205,23 @@
     }
    }
   },
+  "/api/v1/meta/limits": {
+   "get": {
+    "summary": "Limits",
+    "description": "Public: the largest file this deployment takes, so the console checks it before sending.",
+    "operationId": "limits_api_v1_meta_limits_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/meta/state-machines": {
    "get": {
     "summary": "State Machines",
@@ -5414,6 +8255,91 @@
      "token"
     ],
     "title": "AcceptIn"
+   },
+   "Binding": {
+    "properties": {
+     "object_type_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Object Type Id"
+     },
+     "dataset_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Dataset Id"
+     },
+     "dataset_version_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Dataset Version Id"
+     },
+     "row_count": {
+      "type": "integer",
+      "title": "Row Count"
+     },
+     "data_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Data At"
+     },
+     "truncated": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Truncated"
+     },
+     "newer_data": {
+      "type": "boolean",
+      "title": "Newer Data"
+     },
+     "error_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error Code"
+     },
+     "error_message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error Message"
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Checked At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "object_type_id",
+     "dataset_id",
+     "dataset_version_id",
+     "row_count",
+     "data_at",
+     "truncated",
+     "newer_data",
+     "error_code",
+     "error_message",
+     "checked_at"
+    ],
+    "title": "Binding",
+    "description": "What one published object type reads. error_code: the newest data did not pass, so an earlier version is served."
    },
    "BriefIn": {
     "properties": {
@@ -5514,6 +8440,29 @@
      "message"
     ],
     "title": "ChatIn"
+   },
+   "ColumnPair": {
+    "properties": {
+     "from_column": {
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "From Column"
+     },
+     "to_column": {
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "To Column"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "from_column",
+     "to_column"
+    ],
+    "title": "ColumnPair"
    },
    "Config": {
     "properties": {
@@ -5979,6 +8928,46 @@
     ],
     "title": "DatasetIn"
    },
+   "Definition": {
+    "properties": {
+     "object_types": {
+      "items": {
+       "$ref": "#/components/schemas/ObjectType"
+      },
+      "type": "array",
+      "maxItems": 30,
+      "title": "Object Types"
+     },
+     "link_types": {
+      "items": {
+       "$ref": "#/components/schemas/LinkType"
+      },
+      "type": "array",
+      "maxItems": 60,
+      "title": "Link Types"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "Definition"
+   },
+   "DefinitionIn": {
+    "properties": {
+     "row_version": {
+      "type": "integer",
+      "title": "Row Version"
+     },
+     "definition": {
+      "$ref": "#/components/schemas/Definition"
+     }
+    },
+    "type": "object",
+    "required": [
+     "row_version",
+     "definition"
+    ],
+    "title": "DefinitionIn"
+   },
    "DeleteIn": {
     "properties": {
      "confirm": {
@@ -5992,6 +8981,231 @@
      "confirm"
     ],
     "title": "DeleteIn"
+   },
+   "Derived": {
+    "properties": {
+     "op": {
+      "type": "string",
+      "enum": [
+       "add",
+       "sub",
+       "mul",
+       "div",
+       "concat",
+       "year",
+       "month",
+       "if"
+      ],
+      "title": "Op"
+     },
+     "a": {
+      "type": "string",
+      "title": "A"
+     },
+     "b": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "B"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     },
+     "cmp": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "eq",
+         "ne",
+         "gt",
+         "gte",
+         "lt",
+         "lte",
+         "contains",
+         "empty",
+         "not_empty"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cmp"
+     },
+     "then": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Then"
+     },
+     "otherwise": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Otherwise"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "op",
+     "a"
+    ],
+    "title": "Derived",
+    "description": "A value computed from other properties of the same object. b or value is the second operand.\nadd|sub|mul|div: numbers \u00b7 concat: text \u00b7 year|month: of a date (month is '2026-12') \u00b7\nif: when `a cmp value` holds then `then`, else `otherwise`."
+   },
+   "DraftIn": {
+    "properties": {
+     "from_version_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "From Version Id"
+     }
+    },
+    "type": "object",
+    "title": "DraftIn"
+   },
+   "DraftOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "version_no": {
+      "type": "integer",
+      "title": "Version No"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "DRAFT",
+       "READY"
+      ],
+      "title": "State"
+     },
+     "row_version": {
+      "type": "integer",
+      "title": "Row Version"
+     },
+     "definition": {
+      "$ref": "#/components/schemas/Definition"
+     },
+     "validation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Validation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Item"
+      },
+      "type": "array",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "version_no",
+     "state",
+     "row_version",
+     "definition",
+     "validation",
+     "items"
+    ],
+    "title": "DraftOut"
+   },
+   "DraftRef": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "DRAFT",
+       "READY"
+      ],
+      "title": "State"
+     },
+     "row_version": {
+      "type": "integer",
+      "title": "Row Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "state",
+     "row_version"
+    ],
+    "title": "DraftRef"
    },
    "Edge": {
     "properties": {
@@ -6021,6 +9235,230 @@
      "target"
     ],
     "title": "Edge"
+   },
+   "Evidence": {
+    "properties": {
+     "ai": {
+      "type": "boolean",
+      "title": "Ai",
+      "default": false
+     },
+     "dataset": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dataset"
+     },
+     "dataset_version_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dataset Version Id"
+     },
+     "rows": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rows"
+     },
+     "truncated": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Truncated"
+     },
+     "key_checked_rows": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key Checked Rows"
+     },
+     "other_keys": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Other Keys"
+     },
+     "not_object": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Not Object"
+     },
+     "by": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "foreign_key",
+         "name",
+         "values"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "By"
+     },
+     "matched": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Matched"
+     },
+     "inclusion": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Inclusion"
+     },
+     "verified": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verified"
+     },
+     "skipped_columns": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Skipped Columns"
+     },
+     "broken": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Broken"
+     }
+    },
+    "additionalProperties": true,
+    "type": "object",
+    "title": "Evidence",
+    "description": "Why it was proposed. Which fields are set depends on the kind."
+   },
+   "ExtractIn": {
+    "properties": {
+     "dataset_ids": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "type": "array",
+        "maxItems": 30,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dataset Ids"
+     },
+     "ai": {
+      "type": "boolean",
+      "title": "Ai",
+      "default": true
+     }
+    },
+    "type": "object",
+    "title": "ExtractIn"
+   },
+   "FinalIn": {
+    "properties": {
+     "row_version": {
+      "type": "integer",
+      "title": "Row Version"
+     },
+     "final": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ObjectType"
+       },
+       {
+        "$ref": "#/components/schemas/LinkType"
+       },
+       {
+        "$ref": "#/components/schemas/RuleProposal"
+       }
+      ],
+      "title": "Final"
+     }
+    },
+    "type": "object",
+    "required": [
+     "row_version",
+     "final"
+    ],
+    "title": "FinalIn"
    },
    "Graph": {
     "properties": {
@@ -6101,6 +9539,207 @@
     ],
     "title": "InviteIn"
    },
+   "Issue": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "target_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Id"
+     },
+     "property": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Property"
+     },
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code",
+     "message"
+    ],
+    "title": "Issue"
+   },
+   "Item": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "object",
+       "link",
+       "rule"
+      ],
+      "title": "Kind"
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "rule",
+       "ai"
+      ],
+      "title": "Origin"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "PROPOSED",
+       "ACCEPTED",
+       "EDITED",
+       "REJECTED",
+       "SUPERSEDED"
+      ],
+      "title": "State"
+     },
+     "row_version": {
+      "type": "integer",
+      "title": "Row Version"
+     },
+     "proposed": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ObjectType"
+       },
+       {
+        "$ref": "#/components/schemas/LinkType"
+       },
+       {
+        "$ref": "#/components/schemas/RuleProposal"
+       }
+      ],
+      "title": "Proposed"
+     },
+     "final": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ObjectType"
+       },
+       {
+        "$ref": "#/components/schemas/LinkType"
+       },
+       {
+        "$ref": "#/components/schemas/RuleProposal"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Final"
+     },
+     "evidence": {
+      "$ref": "#/components/schemas/Evidence"
+     },
+     "decided_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decided By"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "origin",
+     "state",
+     "row_version",
+     "proposed",
+     "final",
+     "evidence",
+     "decided_by",
+     "updated_at"
+    ],
+    "title": "Item"
+   },
+   "ItemResult": {
+    "properties": {
+     "item": {
+      "$ref": "#/components/schemas/Item"
+     },
+     "draft": {
+      "$ref": "#/components/schemas/DraftRef"
+     },
+     "reopened": {
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "type": "array",
+      "title": "Reopened"
+     }
+    },
+    "type": "object",
+    "required": [
+     "item",
+     "draft",
+     "reopened"
+    ],
+    "title": "ItemResult"
+   },
+   "JobOut": {
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Job Id"
+     },
+     "already_queued": {
+      "type": "boolean",
+      "title": "Already Queued"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_id",
+     "already_queued"
+    ],
+    "title": "JobOut"
+   },
    "KeyIn": {
     "properties": {
      "key": {
@@ -6117,6 +9756,217 @@
      "key"
     ],
     "title": "KeyIn"
+   },
+   "LinkCheck": {
+    "properties": {
+     "link_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Link Id"
+     },
+     "rows": {
+      "type": "integer",
+      "title": "Rows"
+     },
+     "matched": {
+      "type": "integer",
+      "title": "Matched"
+     },
+     "verified": {
+      "type": "boolean",
+      "title": "Verified"
+     }
+    },
+    "type": "object",
+    "required": [
+     "link_id",
+     "rows",
+     "matched",
+     "verified"
+    ],
+    "title": "LinkCheck"
+   },
+   "LinkRef": {
+    "properties": {
+     "link": {
+      "type": "string",
+      "title": "Link"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "direction": {
+      "type": "string",
+      "enum": [
+       "to",
+       "from"
+      ],
+      "title": "Direction"
+     },
+     "object_type": {
+      "type": "string",
+      "title": "Object Type"
+     },
+     "many": {
+      "type": "boolean",
+      "title": "Many"
+     }
+    },
+    "type": "object",
+    "required": [
+     "link",
+     "label",
+     "direction",
+     "object_type",
+     "many"
+    ],
+    "title": "LinkRef"
+   },
+   "LinkType": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "api_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,59}$",
+      "title": "Api Name"
+     },
+     "label": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "default": ""
+     },
+     "from_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "From Id"
+     },
+     "to_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "To Id"
+     },
+     "on": {
+      "items": {
+       "$ref": "#/components/schemas/ColumnPair"
+      },
+      "type": "array",
+      "maxItems": 3,
+      "minItems": 1,
+      "title": "On"
+     },
+     "cardinality": {
+      "type": "string",
+      "enum": [
+       "1:1",
+       "N:1"
+      ],
+      "title": "Cardinality",
+      "default": "N:1"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "api_name",
+     "label",
+     "from_id",
+     "to_id",
+     "on"
+    ],
+    "title": "LinkType",
+    "description": "from -> to, each `from` object has at most one `to` object. N:M is an object type of its own with two links."
+   },
+   "LinkedPage": {
+    "properties": {
+     "object_type": {
+      "type": "string",
+      "title": "Object Type"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ObjectOut"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Cursor"
+     },
+     "ontology_version": {
+      "type": "integer",
+      "title": "Ontology Version"
+     },
+     "dataset_version_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Dataset Version Id"
+     },
+     "truncated": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Truncated"
+     },
+     "link": {
+      "type": "string",
+      "title": "Link"
+     },
+     "direction": {
+      "type": "string",
+      "enum": [
+       "to",
+       "from"
+      ],
+      "title": "Direction"
+     },
+     "verified": {
+      "type": "boolean",
+      "title": "Verified"
+     }
+    },
+    "type": "object",
+    "required": [
+     "object_type",
+     "items",
+     "total",
+     "next_cursor",
+     "ontology_version",
+     "dataset_version_id",
+     "truncated",
+     "link",
+     "direction",
+     "verified"
+    ],
+    "title": "LinkedPage"
    },
    "Node": {
     "properties": {
@@ -6184,6 +10034,283 @@
     ],
     "title": "NotifyIn"
    },
+   "ObjectDetail": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "properties": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Properties"
+     },
+     "violations": {
+      "items": {
+       "$ref": "#/components/schemas/Violation"
+      },
+      "type": "array",
+      "title": "Violations"
+     },
+     "object_type": {
+      "type": "string",
+      "title": "Object Type"
+     },
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/LinkRef"
+      },
+      "type": "array",
+      "title": "Links"
+     },
+     "ontology_version": {
+      "type": "integer",
+      "title": "Ontology Version"
+     },
+     "dataset_version_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Dataset Version Id"
+     },
+     "truncated": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Truncated"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "title",
+     "properties",
+     "violations",
+     "object_type",
+     "links",
+     "ontology_version",
+     "dataset_version_id",
+     "truncated"
+    ],
+    "title": "ObjectDetail"
+   },
+   "ObjectOut": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "properties": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Properties"
+     },
+     "violations": {
+      "items": {
+       "$ref": "#/components/schemas/Violation"
+      },
+      "type": "array",
+      "title": "Violations"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "title",
+     "properties",
+     "violations"
+    ],
+    "title": "ObjectOut"
+   },
+   "ObjectPage": {
+    "properties": {
+     "object_type": {
+      "type": "string",
+      "title": "Object Type"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ObjectOut"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Cursor"
+     },
+     "ontology_version": {
+      "type": "integer",
+      "title": "Ontology Version"
+     },
+     "dataset_version_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Dataset Version Id"
+     },
+     "truncated": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Truncated"
+     }
+    },
+    "type": "object",
+    "required": [
+     "object_type",
+     "items",
+     "total",
+     "next_cursor",
+     "ontology_version",
+     "dataset_version_id",
+     "truncated"
+    ],
+    "title": "ObjectPage"
+   },
+   "ObjectType": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "api_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,59}$",
+      "title": "Api Name"
+     },
+     "label": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "default": ""
+     },
+     "dataset_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Dataset Id"
+     },
+     "key": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 3,
+      "title": "Key"
+     },
+     "title_property": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title Property"
+     },
+     "properties": {
+      "items": {
+       "$ref": "#/components/schemas/Property"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Properties"
+     },
+     "rules": {
+      "items": {
+       "$ref": "#/components/schemas/Rule"
+      },
+      "type": "array",
+      "maxItems": 400,
+      "title": "Rules"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "api_name",
+     "label",
+     "dataset_id",
+     "key",
+     "properties"
+    ],
+    "title": "ObjectType"
+   },
+   "OntologyOut": {
+    "properties": {
+     "version": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/VersionOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "definition": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Definition"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "bindings": {
+      "items": {
+       "$ref": "#/components/schemas/Binding"
+      },
+      "type": "array",
+      "title": "Bindings"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "definition",
+     "bindings"
+    ],
+    "title": "OntologyOut",
+    "description": "version is null until something is published."
+   },
    "PipelineIn": {
     "properties": {
      "name": {
@@ -6224,6 +10351,102 @@
      "name"
     ],
     "title": "PipelineIn"
+   },
+   "Property": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "api_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,59}$",
+      "title": "Api Name"
+     },
+     "label": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "default": ""
+     },
+     "source_column": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Column"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "string",
+       "integer",
+       "number",
+       "boolean",
+       "date",
+       "datetime",
+       "enum",
+       "json"
+      ],
+      "title": "Type"
+     },
+     "unit": {
+      "type": "string",
+      "maxLength": 20,
+      "title": "Unit",
+      "default": ""
+     },
+     "pii": {
+      "type": "boolean",
+      "title": "Pii",
+      "default": false
+     },
+     "derived": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Derived"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "api_name",
+     "label",
+     "type"
+    ],
+    "title": "Property"
+   },
+   "ReasonIn": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reason"
+    ],
+    "title": "ReasonIn"
    },
    "ResearchIn": {
     "properties": {
@@ -6272,6 +10495,168 @@
     ],
     "title": "RoleIn"
    },
+   "RowVersion": {
+    "properties": {
+     "row_version": {
+      "type": "integer",
+      "title": "Row Version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "row_version"
+    ],
+    "title": "RowVersion"
+   },
+   "Rule": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "label": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Label"
+     },
+     "severity": {
+      "type": "string",
+      "enum": [
+       "info",
+       "warn",
+       "block"
+      ],
+      "title": "Severity",
+      "default": "info"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "required",
+       "range",
+       "allowed",
+       "compare"
+      ],
+      "title": "Kind"
+     },
+     "property": {
+      "type": "string",
+      "title": "Property"
+     },
+     "min": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Min"
+     },
+     "max": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max"
+     },
+     "values": {
+      "anyOf": [
+       {
+        "items": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "integer"
+          },
+          {
+           "type": "number"
+          },
+          {
+           "type": "boolean"
+          }
+         ]
+        },
+        "type": "array",
+        "maxItems": 100,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Values"
+     },
+     "op": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "eq",
+         "ne",
+         "gt",
+         "gte",
+         "lt",
+         "lte"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Op"
+     },
+     "other": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Other"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "label",
+     "kind",
+     "property"
+    ],
+    "title": "Rule",
+    "description": "required \u00b7 range (min and/or max) \u00b7 allowed (values) \u00b7 compare (property op other). Shown, never enforced here."
+   },
+   "RuleProposal": {
+    "properties": {
+     "object_type_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Object Type Id"
+     },
+     "rule": {
+      "$ref": "#/components/schemas/Rule"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "object_type_id",
+     "rule"
+    ],
+    "title": "RuleProposal",
+    "description": "A business rule proposed on its own (AI): accepting adds it to that object type."
+   },
    "RunIn": {
     "properties": {
      "graph": {
@@ -6294,6 +10679,84 @@
      "graph"
     ],
     "title": "RunIn"
+   },
+   "RunOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "ontology.extract",
+       "ontology.validate",
+       "ontology.bind"
+      ],
+      "title": "Kind"
+     },
+     "state": {
+      "type": "string",
+      "title": "State"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "error_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error Code"
+     },
+     "error_message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error Message"
+     },
+     "result": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Result"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "state",
+     "created_at",
+     "updated_at",
+     "error_code",
+     "error_message",
+     "result"
+    ],
+    "title": "RunOut"
    },
    "ScheduleIn": {
     "properties": {
@@ -6512,11 +10975,12 @@
         "pipelines",
         "connections",
         "briefs",
-        "assistant"
+        "assistant",
+        "ontology"
        ]
       },
       "type": "array",
-      "maxItems": 5,
+      "maxItems": 6,
       "title": "Scopes",
       "default": []
      },
@@ -6574,6 +11038,58 @@
     ],
     "title": "Turn"
    },
+   "Validation": {
+    "properties": {
+     "checked_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Checked At"
+     },
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "bindings": {
+      "additionalProperties": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "type": "object",
+      "title": "Bindings"
+     },
+     "errors": {
+      "items": {
+       "$ref": "#/components/schemas/Issue"
+      },
+      "type": "array",
+      "title": "Errors"
+     },
+     "warnings": {
+      "items": {
+       "$ref": "#/components/schemas/Issue"
+      },
+      "type": "array",
+      "title": "Warnings"
+     },
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/LinkCheck"
+      },
+      "type": "array",
+      "title": "Links"
+     }
+    },
+    "type": "object",
+    "required": [
+     "checked_at",
+     "ok",
+     "bindings",
+     "errors",
+     "warnings",
+     "links"
+    ],
+    "title": "Validation"
+   },
    "ValidationError": {
     "properties": {
      "loc": {
@@ -6613,6 +11129,193 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "VersionDetail": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "version_no": {
+      "type": "integer",
+      "title": "Version No"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "DRAFT",
+       "READY",
+       "PUBLISHED",
+       "RETIRED",
+       "DISCARDED"
+      ],
+      "title": "State"
+     },
+     "object_types": {
+      "type": "integer",
+      "title": "Object Types"
+     },
+     "link_types": {
+      "type": "integer",
+      "title": "Link Types"
+     },
+     "created_by": {
+      "type": "string",
+      "title": "Created By"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "published_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Published By"
+     },
+     "published_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Published At"
+     },
+     "definition": {
+      "$ref": "#/components/schemas/Definition"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "version_no",
+     "state",
+     "object_types",
+     "link_types",
+     "created_by",
+     "created_at",
+     "published_by",
+     "published_at",
+     "definition"
+    ],
+    "title": "VersionDetail"
+   },
+   "VersionOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "version_no": {
+      "type": "integer",
+      "title": "Version No"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "DRAFT",
+       "READY",
+       "PUBLISHED",
+       "RETIRED",
+       "DISCARDED"
+      ],
+      "title": "State"
+     },
+     "object_types": {
+      "type": "integer",
+      "title": "Object Types"
+     },
+     "link_types": {
+      "type": "integer",
+      "title": "Link Types"
+     },
+     "created_by": {
+      "type": "string",
+      "title": "Created By"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "published_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Published By"
+     },
+     "published_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Published At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "version_no",
+     "state",
+     "object_types",
+     "link_types",
+     "created_by",
+     "created_at",
+     "published_by",
+     "published_at"
+    ],
+    "title": "VersionOut"
+   },
+   "Violation": {
+    "properties": {
+     "rule_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Rule Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "severity": {
+      "type": "string",
+      "enum": [
+       "info",
+       "warn",
+       "block"
+      ],
+      "title": "Severity"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rule_id",
+     "label",
+     "severity"
+    ],
+    "title": "Violation"
    }
   }
  }

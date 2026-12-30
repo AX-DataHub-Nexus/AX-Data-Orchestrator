@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 // One source's connect form (server: udcp/connectform.py). Non-secret fields only: keys go through the key inputs.
 export type FormField = { name: string; label: string; at: 'path' | 'query' | 'meta'; required: boolean; pattern: string | null; options: [string, string][] | null; help: string; value: string; raw: boolean; filled?: boolean }
-export type Form = { source: string; access: 'api' | 'crawl' | 'guide'; path: string; fields: FormField[]; page_param: string; note: string; guide: string[]; links: { label: string; url: string }[] }
+export type Form = { source: string; access: 'api' | 'crawl' | 'guide'; path: string; fields: FormField[]; page_param: string; note: string; guide: string[]; links: { label: string; url: string }[]; name_by?: string[] }
 export type Values = Record<string, string>
 
 // A plain path form: older saved cards (a tested sample) and research drafts without a derived form
@@ -38,6 +38,17 @@ export function buildPath(form: Form, vals: Values): string {
   }
   path = path.replace(/[?&]+$/, '')
   return query.length ? `${path}${path.includes('?') ? '&' : '?'}${query.join('&')}` : path
+}
+
+// A dataset's proposed name: the region and period chosen first, so a phone's narrow field shows them, then the source (names are unique in a workspace, and the same
+// source is imported once per region and month)
+export function datasetName(base: string, form: Form | null, vals: Values): string {
+  const said = (form?.name_by ?? []).flatMap((n) => {
+    const f = form!.fields.find((x) => x.name === n), v = (vals[n] ?? '').trim()
+    const month = /^(20\d\d)(\d\d)$/.exec(v)
+    return !f || !v ? [] : f.options?.find(([o]) => o === v)?.[1] ?? (month ? `${month[1]}년 ${Number(month[2])}월` : v === '{last_month}' ? '지난달' : v === '{this_month}' ? '이번 달' : v)
+  })
+  return [said.join(' '), base].filter(Boolean).join(' · ').slice(0, 100)
 }
 
 // Guide commands and links: filled only with values that passed their field rules

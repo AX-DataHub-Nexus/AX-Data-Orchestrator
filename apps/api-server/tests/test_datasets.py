@@ -65,6 +65,44 @@ def test_suggestions_come_from_the_data():
     assert cov["level"] == "warn" and "order_id" in cov["message"]  # total and email are there, order_id is not
 
 
+@pytest.mark.parametrize("col", [
+    "이름", "성명", "고객명", "고객 이름", "담당자", "담당자명", "이름 (필수)", "전화번호", "휴대폰", "휴대폰번호2", "연락처", "이메일", "이메일주소",
+    "주소", "도로명주소", "생년월일", "직원.생년월일", "생일", "주민등록번호", "카드번호", "계좌번호",
+    "birthDate", "phoneNumber", "customerName", "customer.birth", "email", "mail", "CUSTOMER_NAME", "homeAddress"])
+def test_personal_column_names(col):
+    assert profile.pii_column(col)
+
+
+@pytest.mark.parametrize("col", [
+    "상품명", "회사명", "품목명", "파일이름", "상품이름", "속성명", "법인명", "사업자명", "도메인명", "고객사명", "병원명", "IP주소", "ip 주소",
+    "웹주소", "홈페이지 주소", "webAddress", "site_address", "발생일", "발생년월일", "평생일자리", "회원수", "이메일수신여부",
+    "출생률", "birth_rate", "customer_count", "productName", "fileName", "사업자등록번호", "휴대폰기종"])
+def test_columns_that_only_look_personal(col):
+    assert not profile.pii_column(col)
+
+
+def test_resident_and_card_numbers_are_not_called_phone_numbers():
+    kind = profile.pii_kind
+    assert kind("a", ["900101-1234567", "010203-3******"]) == "rrn" and kind("a", [9001011234568]) == "rrn"
+    assert kind("a", ["4111-1111-1111-1111", "5500 0000 0000 0004"]) == "card" and kind("a", ["4111111111111111"]) == "card"
+    assert kind("a", ["010-1234-5678"]) == "phone" and kind("a", ["2026-01-01"]) is None and kind("a", [True, None]) is None
+    assert kind("바코드", [8801062123456, 8801062123457, 8801062123458]) is None  # shaped like a resident number, no check digit
+
+
+def test_personal_hints_name_the_kind_and_never_quote_values():
+    rows = [{"주민등록번호": "900101-1234567", "카드": "4111-1111-1111-1111", "생년월일": "1990-01-01", "이름": "김하나", "전화번호": "010-1234-5678"},
+            {"주민등록번호": "910202-2234567", "카드": "5500-0000-0000-0004", "생년월일": "1991-02-02", "이름": "이두리", "전화번호": "010-9876-5432"}]
+    fields, _, sug = profile.analyze(rows)
+    hints = {s["field"]: s["message"] for s in sug if s["code"] == "PII"}
+    assert set(hints) == set(rows[0])
+    for col, label in {"주민등록번호": "주민등록번호", "카드": "카드번호", "생년월일": "생년월일", "이름": "이름", "전화번호": "전화번호"}.items():
+        assert label in hints[col].split("(")[1]
+    out = json.dumps([fields, sug], ensure_ascii=False)
+    assert not any(v in out for r in rows for v in r.values())
+    numeric, _, _ = profile.analyze([{"생년월일": 19900101}, {"생년월일": 19910202}])
+    assert numeric[0]["pii"] == "personal" and "min" not in numeric[0]
+
+
 def test_research_ranks_operations_by_brief_coverage():
     result = {"operations": [
         {"path": "/users", "fields": [{"name": "name"}], "records_path": "", "ready": True},
@@ -329,12 +367,96 @@ def test_a_schedule_that_keeps_failing_pauses_itself(ws, base):
     assert "dataset.schedule_paused" in actions
 
 
+def scheduled(ws, base, key=GOOD):
+    """A dataset on a schedule, and run(): one real run of it, last attempt, through the real worker."""
+    u, tid = ws()
+    d = client.post("/api/v1/datasets", headers=h(u, tid),
+                    json={"connection_id": connection(u, tid, base, key), "name": "o", "path": "/orders"}).json()
+    client.put(f"/api/v1/datasets/{d['id']}/schedule", headers=h(u, tid), json={"every_hours": 6})
+    first = [d["job_id"]]
+
+    def run() -> dict:
+        jid = first.pop() if first else client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(u, tid)).json()["job_id"]
+        with system_engine().begin() as s:
+            s.execute(text("update platform.jobs set max_attempts = 1 where id = :j"), {"j": jid})
+        return drain(jid)
+
+    def slot() -> int | None:  # the next slot falls due -> the schedule afterwards
+        with system_engine().begin() as s:
+            s.execute(text("update platform.datasets set next_sync_at = now() - interval '1 minute' "
+                           "where id = :d and sync_every_hours is not null"), {"d": d["id"]})
+        worker.sync_datasets()
+        return client.get(f"/api/v1/datasets/{d['id']}", headers=h(u, tid)).json()["sync_every_hours"]
+    return u, tid, d["id"], run, slot
+
+
+def mails(addr: str, word: str) -> list[str]:
+    import httpx
+
+    from test_notify import MAILPIT, drain as relay, inbox
+    relay()
+    return [httpx.get(f"{MAILPIT}/api/v1/message/{m['ID']}").json()["Text"] for m in inbox(addr) if word in m["Subject"]]
+
+
+def test_a_wrong_key_pauses_the_schedule_with_one_mail(ws, base, monkeypatch):
+    from udcp import notify
+    monkeypatch.setattr(notify, "OPTIONAL_MAIL_PER_DAY", 0)  # essential: not held back by the optional cap
+    u, tid, did, run, slot = scheduled(ws, base, key="wrong-key")
+    client.put("/api/v1/me/notifications", headers=h(u, tid), json={"job_failures": False})  # nor by the opt-out
+    for _ in range(worker.PAUSE_AFTER):
+        assert run()["result"] == {"error_code": "AUTH.INVALID_CREDENTIALS"}
+    assert slot() is None
+    slot()  # nothing left to pause
+    got = mails(u.email, "자동 새로고침")
+    assert len(got) == 1 and "/sources" in got[0] and "새 키" in got[0] and "다시 켜" in got[0]
+    assert mails(u.email, "가져오기가 실패") == []
+
+    # switched on again: the old failures do not count, it gets its tries back
+    client.put(f"/api/v1/datasets/{did}/schedule", headers=h(u, tid), json={"every_hours": 6})
+    assert slot() == 6
+
+
+def test_a_source_that_is_down_keeps_its_schedule(ws, base, monkeypatch):
+    import socket
+    with socket.socket() as c:
+        c.bind(("127.0.0.1", 0))
+        dead = f"127.0.0.1:{c.getsockname()[1]}"
+    monkeypatch.setenv("UDCP_EGRESS_ALLOWLIST", f"{base.split('//')[1]},{dead}")
+    u, tid, did, run, slot = scheduled(ws, f"http://{dead}")
+    for _ in range(worker.PAUSE_AFTER):
+        assert run() == {"state": "FAILED", "result": {"error_code": "NET.CONNECT_REFUSED"}}
+    assert slot() == 6
+    assert mails(u.email, "자동 새로고침") == []
+
+
+def test_the_monthly_free_limit_keeps_the_schedule(ws, base, monkeypatch):
+    def full(_):  # MOCK: the guard's refusal; test_freetier covers the guard itself
+        raise UdcpError("RATE.FREE_TIER_REACHED")
+    monkeypatch.setattr(worker, "HANDLERS", {"dataset.ingest": full})
+    u, tid, did, run, slot = scheduled(ws, base)
+    for _ in range(worker.PAUSE_AFTER):
+        assert run()["result"] == {"error_code": "RATE.FREE_TIER_REACHED"}
+    assert slot() == 6
+
+
 def test_a_connection_with_datasets_cannot_be_deleted(ws, base):
     u, tid = ws()
     cid = connection(u, tid, base)
     client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "o", "path": "/orders"})
     r = client.delete(f"/api/v1/connections/{cid}", headers=h(u, tid))
     assert r.status_code == 409 and r.json()["error_code"] == "CONFLICT.IN_USE"  # was a 500 (FK violation)
+
+
+def test_presets_say_what_can_become_a_dataset_as_the_server_decides_it():
+    from udcp.datasets import DatasetIn, _source_spec
+    from udcp.presets import PRESETS, dataset_from
+    for key, p in PRESETS.items():
+        body = DatasetIn(connection_id=uuid.uuid4(), name="x", path="/{key}/x" if p.get("key_in_path") else "/x", sql="select 1")
+        try:
+            got = "query" if "sql" in _source_spec(body, p) else "path"
+        except UdcpError:
+            got = None
+        assert dataset_from(p) == got, key
 
 
 def test_example_data_runs_the_whole_flow_without_any_outside_call(ws):
@@ -550,10 +672,12 @@ def test_dataset_count_and_daily_runs_are_capped(ws, base, monkeypatch):
     first = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "a", "path": "/orders"})
     assert first.status_code == 201, first.text
     r = client.post("/api/v1/datasets", headers=h(u, tid), json={"connection_id": cid, "name": "b", "path": "/orders"})
-    assert r.status_code == 429 and r.json()["error_code"] == "RATE.QUOTA_EXCEEDED"
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.DATASET_LIMIT"
     monkeypatch.setattr(dsm, "RUNS_PER_DAY", 1)  # the create above was this workspace's one run today
     r = client.post(f"/api/v1/datasets/{first.json()['id']}/refresh", headers=h(u, tid))
-    assert r.status_code == 429 and r.json()["error_code"] == "RATE.LIMITED"
+    assert r.status_code == 429 and r.json()["error_code"] == "RATE.DAILY_RUNS" and r.json()["retryable"] is False
+    r = client.delete(f"/api/v1/datasets/{first.json()['id']}", headers=h(u, tid))
+    assert r.status_code == 409 and r.json()["error_code"] == "CONFLICT.DATASET_BUSY"  # its first run is still queued
     drain(first.json()["job_id"])
 
 
@@ -684,7 +808,7 @@ def test_a_workspace_over_its_storage_quota_cannot_land_a_version(monkeypatch):
         job = SimpleNamespace(id=uuid.uuid4(), owner="test")
         with pytest.raises(UdcpError) as e:
             datasets._store(job, uuid.UUID(tid), uuid.uuid4(), [{"v": os.urandom(150).hex()}], None, b"{}", False, None)  # random: gzip cannot shrink it
-        assert e.value.code == "RATE.QUOTA_EXCEEDED"  # refused before anything is written to storage
+        assert e.value.code == "RATE.STORAGE_FULL"  # refused before anything is written to storage
     finally:
         u.delete()
 

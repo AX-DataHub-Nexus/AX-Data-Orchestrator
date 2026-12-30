@@ -26,8 +26,7 @@ test('workspace is in the address', async ({ page }) => {
 test('example data connects', async ({ page }) => {
   await page.goto('/app/sources')
   await page.getByRole('button', { name: '첫 데이터 연결하기' }).click()
-  await page.getByRole('button', { name: /예시 데이터/ }).click()
-  await page.getByRole('button', { name: '저장하고 연결 확인' }).click()
+  await page.getByRole('button', { name: /예시 데이터/ }).click()  // no key: this one press connects it
   await expect(page.getByText('연결됨').first()).toBeVisible()
 })
 
@@ -82,7 +81,7 @@ test.describe('home page motion on a phone', () => {
   test('flow and marquee keep moving', async ({ page }) => {
     await page.goto('/')
     const dot = page.locator('.join-dot').first()
-    await dot.scrollIntoViewIfNeeded()
+    await dot.evaluate((d) => d.scrollIntoView({ block: 'center' }))  // scrollIntoViewIfNeeded waits for a dot that never rests
     const y = () => dot.evaluate((d) => getComputedStyle(d).transform)
     await expect.poll(async () => { const a = await y(); await page.waitForTimeout(150); return a !== await y() }).toBe(true)
     await page.locator('.marquee').first().tap({ position: { x: 60, y: 10 } })
@@ -93,6 +92,40 @@ test.describe('home page motion on a phone', () => {
     await page.goto('/')
     await expect(page.locator('.join-dot').first()).toBeHidden()
     expect(await marquee(page)).toBe('none')
+    // the visitor can turn it on here, and the choice survives a reload
+    await page.getByRole('button', { name: '움직임 켜기' }).click()
+    expect(await marquee(page)).toBe('running')
+    await page.reload()
+    await expect(page.getByRole('button', { name: '움직임 끄기' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await marquee(page)).toBe('running')
+    await page.getByRole('button', { name: '움직임 끄기' }).click()
+    expect(await marquee(page)).toBe('none')
+  })
+  test('the film loads only in view, and only on request under reduced motion', async ({ page }) => {
+    const film = page.locator('#film video')
+    const src = () => film.evaluate((v: HTMLVideoElement) => v.src)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/')
+    await film.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(800)
+    expect(await src()).toBe('')
+    await page.getByRole('button', { name: '영상 재생' }).click()
+    await expect.poll(src).toMatch(/^blob:/)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.reload()
+    await page.waitForTimeout(800)
+    expect(await src()).toBe('')
+    await film.scrollIntoViewIfNeeded()
+    await expect.poll(src).toMatch(/^blob:/)
+  })
+  test('swipe rows step to the end without moving the page sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 760 })
+    await page.goto('/')
+    const row = page.getByRole('group', { name: '데이터셋까지 다섯 단계' })
+    const next = row.getByRole('button', { name: /다음/ })
+    for (let n = 2; n <= 5; n++) { await next.click(); await expect(row.getByText(`${n} / 5`)).toBeVisible() }
+    await expect(next).toBeDisabled()
+    expect(await page.evaluate(() => { window.scrollTo(200, 0); return window.scrollX })).toBe(0)
   })
 })
 
@@ -117,17 +150,18 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
   await expect(page.getByText('가져오기를 시작했어요')).toBeVisible()
   await expect(async () => {
     await page.reload()
-    await page.getByRole('tab', { name: /가져온 데이터/ }).click()
+    await page.getByRole('tab', { name: /내 데이터셋/ }).click()
     await expect(page.getByText(/SQL 조회 · \d+행/)).toBeVisible({ timeout: 2000 })
   }).toPass({ timeout: 25_000 })
   await page.getByText(/SQL 조회 · \d+행/).click()
   await expect(page.getByText('실행 이력')).toBeVisible()
-  const chart = page.getByRole('img', { name: /별 / })  // the dataset chart draws from the imported rows
+  await page.getByText('차트로 보기').click()  // the 500 chart rows load when it is opened
+  const chart = page.getByRole('group', { name: /별 .*차트/ })  // the dataset chart draws from the imported rows
   await expect(chart).toBeVisible()
   await chart.screenshot({ path: 'test-results/dataset-chart.png' })
   await expect(page.getByRole('listitem').filter({ hasText: /\d+행$/, hasNot: page.getByRole('button') }).getByText('완료')).toBeVisible()  // a run row, not the dataset row around it
-  page.once('dialog', (d) => void d.accept())
   await page.getByRole('button', { name: '데이터셋 삭제' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '삭제', exact: true }).click()
   await expect(page.getByText(/SQL 조회 · \d+행/)).toHaveCount(0)
 })
 
