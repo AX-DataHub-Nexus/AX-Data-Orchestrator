@@ -48,7 +48,7 @@ EGRESS_IPS = parse_ips(os.environ.get("EGRESS_IPS", ""))
 
 # Terms and privacy policy version people accept (feature-gap M1): = console lib/operator.ts BIZ.effective. Raising it
 # asks everyone to accept again before their next workspace creation.
-LEGAL_VERSION = os.environ.get("UDCP_LEGAL_VERSION", "2026-12-30")
+LEGAL_VERSION = os.environ.get("UDCP_LEGAL_VERSION", "2027-01-06")
 # Optional mail (job failures) per workspace per UTC day (M3); security, invitation and deletion mail is not counted.
 OPTIONAL_MAIL_PER_DAY = int(os.environ.get("UDCP_OPTIONAL_MAIL_PER_DAY", "20"))
 # Worker housekeeping period, and the longest the sweeper sleeps. Production on Neon: 3600, so the DB can suspend (ADR-0016 §2).

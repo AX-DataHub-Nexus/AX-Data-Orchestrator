@@ -4,7 +4,7 @@
 export const OPERATOR = {
   name: '[운영자 이름]',
   email: 'boodev0914@gmail.com',
-  effective: '2026-12-30', // 약관·개인정보처리방침 시행일: update on launch day
+  effective: '2027-01-06', // 약관·개인정보처리방침 시행일: update on launch day
 }
 export const OPERATOR_DRAFT = Object.values(OPERATOR).some((v) => v.startsWith('['))
 // mailto only once the address is filled in; until then the link opens the public status/FAQ instead of a broken address
