@@ -5,11 +5,13 @@ import uuid
 import zipfile
 
 import pytest
+from sqlalchemy import text
 
 import idp
 from test_datasets import client, drain
 from test_members import h, workspace
-from udcp import datasets, filerows, storage
+from udcp import datasets, filerows, storage, worker
+from udcp.provisioning import system_engine
 from udcp.errors import UdcpError
 from udcp import xlsx
 
@@ -168,4 +170,7 @@ def test_a_storage_outage_loses_no_part_and_leaves_no_orphan(ws, monkeypatch):
     j = drain(r.json()["job_id"])
     assert j["state"] == "RETRYING" and not [k for k in storage.keys(f"raw/{tid}/{did}/") if "upload" not in k]
     monkeypatch.setattr(storage, "put", put)
-    assert client.delete(f"/api/v1/datasets/{did}", headers=h(u, tid)).status_code == 204  # no waiting job for other tests
+    with system_engine().begin() as c:  # the wait before a retry is over
+        c.execute(text("update platform.jobs set next_attempt_at = now() where id = :i"), {"i": r.json()["job_id"]})
+    worker.promote()
+    assert drain(r.json()["job_id"])["state"] == "COMPLETED"

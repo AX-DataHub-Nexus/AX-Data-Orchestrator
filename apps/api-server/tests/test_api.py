@@ -129,8 +129,9 @@ def test_upload_limit_is_the_servers_own():
     assert client.get("/api/v1/meta/limits").json() == {"upload_bytes": MAX_RAW}
 
 
-def test_public_status_names_components_only():
-    from udcp import worker
+def test_public_status_names_components_only(monkeypatch):
+    from udcp import main, worker
+    monkeypatch.setattr(main, "_STATUS", {"at": 0.0, "body": None})  # an earlier test's answer is kept for 5 minutes
     worker.alive()
     r = client.get("/api/v1/status")
     assert r.status_code == 200

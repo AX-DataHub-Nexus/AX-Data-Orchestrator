@@ -51,7 +51,7 @@ def test_every_non_public_route_requires_a_token():
 @pytest.mark.parametrize("token", ["garbage", "a.b.c"])
 def test_malformed_token_rejected(token):
     r = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 401 and r.json()["error_message"] == "로그인이 필요합니다."
+    assert r.status_code == 401 and r.json()["error_code"] == "AUTH.UNAUTHENTICATED"
 
 
 def test_any_bearer_but_an_api_token_is_refused():
