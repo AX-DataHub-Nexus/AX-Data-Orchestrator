@@ -26,6 +26,7 @@ from .filerows import MAX_CELLS
 
 log = logging.getLogger("udcp.objindex")
 DISK_BYTES = int(os.environ.get("UDCP_ONTOLOGY_DISK_MB", "128")) * 1024 * 1024
+MAX_ROWS = 50_000  # with MAX_CELLS: at 0.1 CPU a build takes 7 to 10 s on a quiet host, up to 23 s on a busy one (M0, progress.md)
 WAIT = 10.0  # seconds a request waits for another heavy job before it is told to retry
 _files: OrderedDict[str, tuple[str, int, set]] = OrderedDict()  # data key -> (path, size, column tuples with an index)
 _lock = threading.Lock()
@@ -74,8 +75,8 @@ def path_of(data_key: str, row_count: int, columns: list[str], indexes: Iterable
     """The index file of a version, built if this process does not have it, with these column groups indexed.
     Holds datasets.HEAVY while building (one memory peak at a time): never call it from inside an ingest.
     wait=None: a worker job waits as long as it takes."""
-    if row_count * len(columns) > MAX_CELLS:
-        raise UdcpError("VAL.ONTOLOGY_DATA_TOO_BIG", f"{row_count} rows x {len(columns)} columns over {MAX_CELLS} cells")
+    if row_count > MAX_ROWS or row_count * len(columns) > MAX_CELLS:
+        raise UdcpError("VAL.ONTOLOGY_DATA_TOO_BIG", f"{row_count} rows x {len(columns)} columns over {MAX_ROWS} rows or {MAX_CELLS} cells")
     want = {tuple(columns.index(c) for c in cols) for cols in indexes}
 
     def ready() -> str | None:

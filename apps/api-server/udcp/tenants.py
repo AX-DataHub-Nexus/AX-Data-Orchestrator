@@ -116,6 +116,7 @@ def export_tenant(request: Request, ctx: TenantCtx = Depends(tenant)):
     data (datasets have their own CSV download). Capped at WORKSPACE_EXPORT_MAX_BYTES."""
     from .connections import list_connections
     from .datasets import list_datasets
+    from .ontology import OntologyOut, get_ontology
     from .pipelines import list_pipelines
     require_role(ctx, OWNERS)
     if ctx.principal.grant:
@@ -125,7 +126,8 @@ def export_tenant(request: Request, ctx: TenantCtx = Depends(tenant)):
         ws = dict(s.execute(text("select id, slug, name, state, created_at from platform.tenants")).mappings().one())
         members = [dict(r) for r in s.execute(text("select email, role, created_at from platform.memberships order by created_at")).mappings()]
     out = {"exported_at": datetime.now(timezone.utc), "workspace": ws, "members": members,
-           "connections": list_connections(ctx), "datasets": list_datasets(ctx), "pipelines": list_pipelines(ctx)["items"]}
+           "connections": list_connections(ctx), "datasets": list_datasets(ctx), "pipelines": list_pipelines(ctx)["items"],
+           "ontology": OntologyOut.model_validate(get_ontology(ctx)).model_dump(mode="json")}
     resp = _download(out, f"nexus-{ws['slug']}.json")
     if len(resp.body) > WORKSPACE_EXPORT_MAX_BYTES:
         raise UdcpError("VAL.WORKSPACE_EXPORT_TOO_LARGE", f"{len(resp.body)} bytes")

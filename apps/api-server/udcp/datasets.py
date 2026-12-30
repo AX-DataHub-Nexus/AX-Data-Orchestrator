@@ -217,6 +217,21 @@ def _queue_dependents(s, tid, did, upstream: list[str]) -> list[str]:
     return queued
 
 
+def _lock_ontology(s, tid) -> None:
+    from .ontology import lock
+    lock(s, tid)
+
+
+def _queue_bind(s, tid, did) -> None:
+    """Published object types that read this dataset move to its new version once ontology.bind has checked it. A bind
+    that already runs may have looked at the version before, so only a waiting one counts."""
+    s.execute(text("""insert into platform.jobs (tenant_id, kind, payload)
+        select :t, 'ontology.bind', jsonb_build_object('dataset_id', cast(:d as text))
+        where exists (select 1 from platform.ontology_bindings where dataset_id = cast(:d as uuid))
+          and not exists (select 1 from platform.jobs where kind = 'ontology.bind' and dataset_id = :d and state in ('QUEUED', 'RETRYING'))"""),
+        {"t": tid, "d": str(did)})
+
+
 def _source_spec(body: DatasetIn, preset: dict) -> dict:
     """What the dataset will read (stored in datasets.source), validated against the connection's preset."""
     if body.pipeline_id:
@@ -528,6 +543,8 @@ def _spill(key: str, data: bytes) -> None:
 
 
 def _forget(key: str) -> None:
+    from . import objindex  # it imports this module
+    objindex.forget(key)
     with _cache_lock:
         _cache.pop(key, None)
         if old := _disk.pop(key, None):
@@ -706,6 +723,9 @@ def delete_dataset(did: uuid.UUID, request: Request, ctx: TenantCtx = Depends(te
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         if _active_job(s, did):
             raise UdcpError("CONFLICT.IN_USE", "an ingest is waiting or running")
+        _lock_ontology(s, ctx.tenant_id)
+        if s.execute(text("select 1 from platform.ontology_bindings where dataset_id = :d limit 1"), {"d": did}).first():
+            raise UdcpError("CONFLICT.USED_BY_ONTOLOGY", "a published object type reads this dataset")
         keys = s.execute(text("delete from platform.dataset_versions where dataset_id = :d returning raw_key, data_key"),
                          {"d": did}).all()
         s.execute(text("delete from platform.datasets where id = :d"), {"d": did})
@@ -1075,7 +1095,8 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
     size = len(body) + len(stored)
     with tenant_session(tid) as s:  # versions this landing prunes do not count: a full workspace can still refresh
         used = s.execute(text("""select coalesce(sum(bytes), 0) from platform.dataset_versions where id not in (
-            select id from platform.dataset_versions where dataset_id = :d order by created_at desc offset :k)"""),
+            select id from platform.dataset_versions where dataset_id = :d order by created_at desc offset :k)
+            or id in (select dataset_version_id from platform.ontology_bindings where dataset_id = :d)"""),
             {"d": did, "k": KEEP_VERSIONS - 1}).scalar()
     freetier.check_storage(tid, size)  # person share and the R2 free plan (ADR-0015 §8)
     if used + size > STORAGE_QUOTA:
@@ -1096,10 +1117,13 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
              "sg": json.dumps(suggestions, ensure_ascii=False), "h": digest, "b": size, "me": job.owner,
              "cut": truncated}).rowcount
         if landed:
+            _lock_ontology(s, tid)  # before pruning: a publish may be binding the oldest version right now
             record(s, tid, "system:worker", "dataset.ingested", "dataset", str(did), {"version": str(version), "rows": len(rows_)})
             old = s.execute(text("""delete from platform.dataset_versions where id in (select id from platform.dataset_versions
-                where dataset_id = :d order by created_at desc offset :k) returning raw_key, data_key"""),
-                {"d": did, "k": KEEP_VERSIONS}).all()
+                where dataset_id = :d order by created_at desc offset :k)
+                and id not in (select dataset_version_id from platform.ontology_bindings where dataset_id = :d)
+                returning raw_key, data_key"""), {"d": did, "k": KEEP_VERSIONS}).all()
+            _queue_bind(s, tid, did)
             dependents = _queue_dependents(s, tid, did, _upstream(job))
     if not landed:
         _drop_objects(tid, [(raw_key, data_key)])

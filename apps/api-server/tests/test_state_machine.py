@@ -22,7 +22,7 @@ def test_definition_is_closed(name):
             assert to in m["terminal"] or m["transitions"].get(to), f"{name}: dead-end {frm}->{to}"
 
 
-# Hand-copied from docs/architecture/04 §2.4 (job), §2.7 (tenant) and §2.8 (conversation), not from
+# Hand-copied from docs/architecture/04 §2.4 (job), §2.7 (tenant), §2.8 (conversation) and §2.9 (ontology), not from
 # definitions.json: comparing allowed() with the json would re-implement it and could never fail (review §7).
 GOLDEN = {
     "job": {
@@ -37,6 +37,10 @@ GOLDEN = {
     "tenant": {"ACTIVE": {"SUSPENDED", "DELETION_SCHEDULED"}, "SUSPENDED": {"ACTIVE"},
                "DELETION_SCHEDULED": {"ACTIVE", "DELETED"}, "DELETED": set()},
     "conversation": {"OPEN": {"CLOSED"}, "CLOSED": set()},  # §2.8
+    "ontology_version": {"DRAFT": {"READY", "DISCARDED"}, "READY": {"PUBLISHED", "DRAFT", "DISCARDED"},
+                         "PUBLISHED": {"RETIRED"}, "RETIRED": set(), "DISCARDED": set()},  # §2.9
+    "ontology_proposal_item": {"PROPOSED": {"ACCEPTED", "EDITED", "REJECTED", "SUPERSEDED"}, "ACCEPTED": {"PROPOSED"},
+                               "EDITED": {"PROPOSED"}, "REJECTED": {"PROPOSED"}, "SUPERSEDED": set()},  # §2.9
 }
 
 
