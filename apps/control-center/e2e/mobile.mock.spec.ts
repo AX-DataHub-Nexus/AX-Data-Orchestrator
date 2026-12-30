@@ -60,7 +60,7 @@ test('the hamburger menu opens every page, traps focus and closes itself', async
   await open.click()
   await expect(menu.getByRole('link', { name: /에이전트/ })).toHaveAttribute('aria-current', 'page')
   await expect(menu.getByRole('link', { name: '활동 기록' })).toBeInViewport({ ratio: 1 })  // the whole menu fits a common phone
-  await expect(menu.getByRole('link')).toHaveCount(11)  // home mark, 8 pages, 2 account pages
+  await expect(menu.getByRole('link')).toHaveCount(12)  // home mark, 9 pages, 2 account pages
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
   await expect(open).toBeFocused()

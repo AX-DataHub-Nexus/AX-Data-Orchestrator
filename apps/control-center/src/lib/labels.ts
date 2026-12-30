@@ -26,6 +26,8 @@ export const ACTION_KO: Record<string, string> = {
   'dataset.deleted': '데이터셋을 지웠어요', 'dataset.run_cancelled': '데이터 가져오기를 취소했어요', 'dataset.schedule_paused': '계속 실패해서 자동 새로고침을 멈췄어요', 'data.exported': '데이터를 내려받았어요', 'api_token.created': 'API 토큰을 만들었어요', 'api_token.revoked': 'API 토큰을 폐기했어요', 'credits.adjusted': '운영자가 크레딧을 조정했어요', 'credits.refunded': '크레딧을 환불했어요', 'account.blocked': '계정 이용이 제한됐어요', 'security.signal': '보안 정책에 어긋나는 요청이 감지됐어요', 'assistant.profanity': '대화에서 욕설이 감지됐어요',
   'dataset.created': '데이터셋을 만들었어요', 'dataset.ingest_queued': '데이터 가져오기를 시작했어요', 'dataset.ingested': '데이터를 가져왔어요', 'dataset.schedule_changed': '자동 새로고침 주기를 바꿨어요',
   'dataset.exported': '데이터를 내보냈어요', 'pipeline.created': '가공 파이프라인을 만들었어요', 'pipeline.updated': '가공 파이프라인을 고쳤어요', 'pipeline.deleted': '가공 파이프라인을 지웠어요', 'pipeline.exported': '가공 결과를 내보냈어요', 'credits.topup_started': '크레딧 충전을 시작했어요', 'credits.topped_up': '크레딧을 충전했어요', 'credits.topup_failed': '크레딧 충전이 실패했어요',
+  'ontology.extract_queued': '온톨로지 초안 만들기를 시작했어요', 'ontology.extracted': '온톨로지 초안에 제안을 넣었어요', 'ontology.draft_created': '온톨로지 초안을 열었어요', 'ontology.draft_discarded': '온톨로지 초안을 버렸어요', 'ontology.published': '온톨로지를 게시했어요', 'ontology.rebound': '온톨로지가 읽는 데이터를 새로 확인했어요',
+  'ontology.item_accepted': '온톨로지 제안을 승인했어요', 'ontology.item_edited': '온톨로지 제안을 고쳐서 승인했어요', 'ontology.item_rejected': '온톨로지 제안을 거절했어요', 'ontology.item_proposed': '온톨로지 제안에 대한 결정을 되돌렸어요',
   // kept for audit rows written before credits replaced subscriptions (ADR-0014)
   'tenant.suspended': '운영자가 워크스페이스를 정지했어요', 'tenant.resumed': '운영자가 워크스페이스를 다시 열었어요', 'job.cancelled': '운영자가 작업을 취소했어요',
   'billing.confirmed': '구독 결제를 마쳤어요', 'billing.renewed': '구독이 갱신됐어요', 'billing.canceled': '구독 해지를 예약했어요',

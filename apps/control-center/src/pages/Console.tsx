@@ -22,6 +22,7 @@ const Assistant = page(() => import('./Assistant').then((m) => m.Assistant))
 const Pipelines = page(() => import('./Pipelines').then((m) => m.Pipelines))
 const Sources = page(() => import('./Sources').then((m) => m.Sources))
 const Data = page(() => import('./Data').then((m) => m.Data))
+const Ontology = page(() => import('./Ontology').then((m) => m.Ontology))
 const ApiDocs = page(() => import('./ApiDocs').then((m) => m.ApiDocs))
 const Billing = page(() => import('./Billing').then((m) => m.Billing))
 const loading = <div role="status" aria-label="불러오는 중이에요" className="grid gap-6"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
@@ -30,7 +31,7 @@ const TENANT_KEY = 'udcp.tenant'
 // Pages with work in progress (a running chat, an unsaved pipeline) stay mounted once opened, hidden while you are
 // elsewhere, so moving between pages never cuts them off. Switching workspace starts them fresh.
 const KEEP = ['/app/assistant', '/app/pipelines']
-const PATHS = ['/app', '/app/sources', '/app/data', '/app/pipelines', '/app/assistant', '/app/members', '/app/audit', '/app/billing', '/app/security', '/app/api-docs']
+const PATHS = ['/app', '/app/sources', '/app/data', '/app/pipelines', '/app/ontology', '/app/assistant', '/app/members', '/app/audit', '/app/billing', '/app/security', '/app/api-docs']
 
 // A render error in one page must not blank the whole console. Keyed by path, so moving to another page resets it.
 class PageGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -56,10 +57,11 @@ const ACCOUNT: Item[] = [
 const MENU: Section[] = [
   { title: '시작', purpose: '지금 상태와 아직 끝나지 않은 설정이 보여요.', items: [
     { to: '/app', icon: 'grid', label: '홈', hint: '현황과 할 일' }] },
-  { title: '데이터', purpose: 'DB와 외부 서비스를 연결하고, 연결된 표를 열어 보고, 블록으로 이어 가공한 뒤 팀의 API로 내보내요.', items: [
+  { title: '데이터', purpose: 'DB와 외부 서비스를 연결하고, 연결된 표를 열어 보고, 블록으로 이어 가공해요. 표를 고객, 주문처럼 업무에서 쓰는 말로 정리하고, 팀의 API로 내보내요.', items: [
     { to: '/app/sources', icon: 'plug', label: '데이터 연결', hint: 'DB, 저장소, API 추가' },
     { to: '/app/data', icon: 'table', label: '데이터셋', hint: '연결된 표와 파일' },
     { to: '/app/pipelines', icon: 'layers', label: '데이터 가공', hint: '블록을 이어 결과 데이터 만들기' },
+    { to: '/app/ontology', icon: 'chain', label: '온톨로지', hint: '표를 고객, 주문 같은 말로 정리' },
     { to: '/app/api-docs', icon: 'code', label: 'API', hint: '데이터셋을 API로 내보내기' }] },
   { title: 'AI 분석', purpose: '연결된 데이터에 대해 물어보면 답하고, 필요한 작업을 제안해요. 매달 AI 사용 횟수가 주어지고, 그 뒤로는 크레딧으로 써요.', items: [
     { to: '/app/assistant', icon: 'spark', label: '에이전트', hint: '데이터에 대해 묻기' }] },
@@ -217,7 +219,7 @@ export function Console({ path }: { path: string }) {
           {membership && <p className="mt-2 px-1 text-[12px] text-sub">내 역할 · <span className="font-semibold text-body">{ROLE_KO[membership.role]}</span></p>}
         </div>
       )}
-      <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-3 overflow-y-auto px-3 py-3 md:gap-5">
+      <nav aria-label="콘솔 메뉴" className="no-scrollbar grid flex-1 content-start gap-2 overflow-y-auto px-3 py-2 md:gap-5 md:py-3">
         {menu.map((g) => (
           <div key={g.title}>
             <p className="px-3 pb-1.5 text-[12px] font-semibold tracking-normal text-sub">{g.title}</p>
@@ -295,6 +297,7 @@ export function Console({ path }: { path: string }) {
               : here === '/app/audit' && !manager ? <Empty icon="lock" title="관리자만 볼 수 있어요" body="활동 기록은 소유자와 관리자에게만 보여요. 필요하면 워크스페이스 소유자에게 역할 변경을 요청하세요." action={<button className={btn('grey')} onClick={() => navigate('/app')}>홈으로</button>} />
               : here === '/app/sources' ? <Sources tenant={membership.tenant_id} role={membership.role} />
               : here === '/app/data' ? <Data tenant={membership.tenant_id} role={membership.role} />
+              : here === '/app/ontology' ? <Ontology tenant={membership.tenant_id} role={membership.role} />
               : here === '/app/api-docs' ? <ApiDocs key={window.location.search} tenant={membership.tenant_id} role={membership.role} />
               : here === '/app/members' ? <Members tenant={membership.tenant_id} role={membership.role} me={me.sub} slug={membership.slug} onChanged={() => void refresh()} />
               : here === '/app/audit' && manager ? <Audit tenant={membership.tenant_id} />
