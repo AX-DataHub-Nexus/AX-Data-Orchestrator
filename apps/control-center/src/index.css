@@ -40,8 +40,13 @@
   --color-series-3: #8250df;
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --radius-card: 16px;
-  --radius-panel: 20px;
+  /* One tight corner scale for the whole product: small controls 8, buttons and inputs 10, cards 12, large panels 16. */
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --radius-3xl: 16px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
 }
 
 @layer base {
@@ -56,6 +61,17 @@
   :focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   button:not(:disabled), a, select, summary, [role="button"] { cursor: pointer; }
   ::selection { @apply bg-primary-weak; }
+}
+
+/* Rows of data, the same everywhere: a quiet header that stays put, hairline rows, figures (.num) on the right. */
+@layer components {
+  .data-table { width: 100%; text-align: left; font-size: 13px; }
+  .data-table th { position: sticky; top: 0; z-index: 1; padding: 8px 12px; font-size: 12px; color: var(--color-body); white-space: nowrap;
+    background: var(--color-grey-50); box-shadow: inset 0 -1px 0 var(--color-grey-200); }
+  .data-table td { padding: 7px 12px; vertical-align: top; border-bottom: 1px solid var(--color-grey-100); }
+  .data-table tbody tr:last-child td { border-bottom: 0; }
+  .data-table tbody tr:hover { background: var(--color-grey-50); }
+  .data-table .num { text-align: right; }
 }
 
 /* Reduced motion everywhere is html[data-motion="reduce"], set by lib/motion.ts from the device setting and the visitor's choice. */
