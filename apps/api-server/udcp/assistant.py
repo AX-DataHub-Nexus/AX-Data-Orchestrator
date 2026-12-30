@@ -38,6 +38,7 @@ from .errors import UdcpError
 from .presets import PRESETS
 from .profile import pii_column
 from .redact import redact
+from . import websearch
 from .websearch import https
 
 if TYPE_CHECKING:  # the SDK costs ~50 MiB and seconds at import: loaded on first Anthropic use only
@@ -283,7 +284,8 @@ def _find_data(ctx: TenantCtx, args: dict, proposals: list, seen: dict) -> tuple
     emit = seen.get("emit")
     gemini = FREE_MODEL.split(":", 1)[-1] if FREE_MODEL.startswith("gemini:") else "gemini-3.5-flash-lite"
     got = finddata.run(ctx, need, until, (lambda t: emit("status", {"text": t})) if emit else (lambda t: None), web, gemini,
-                       finddata.picker(seen["ask"], seen["user_text"], need) if "ask" in seen else None)
+                       finddata.picker(seen["ask"], seen["user_text"], need) if "ask" in seen else None,
+                       (lambda q: websearch.suggested(seen["ask"]("공개 데이터 출처를 잘 아는 사서입니다.", websearch._ASK + q))) if "ask" in seen else None)
     seen["hosts"] += got["searched"].pop("hosts", [])
     items = [_source_item(c) for c in got["items"]]
     seen["urls"].update(u for i in items for u in (i["page"], i["docs_url"], i["signup_url"]) if u)
@@ -599,6 +601,7 @@ def _list_models(tenant_id, pid: str) -> list[str]:
 
 
 _BILLING = re.compile(r"billing|credit|quota|insufficient|payment", re.I)
+_PER_MINUTE = re.compile(r"per ?minute", re.I)
 _BAD_KEY = re.compile(r"API_KEY_INVALID|API key not valid|API key expired|invalid api key|PERMISSION_DENIED|UNAUTHENTICATED", re.I)
 
 
@@ -616,13 +619,17 @@ def _json_body(r: httpx.Response) -> dict:
 def _status_error(status: int, body: str, headers=None) -> UdcpError:
     """Provider HTTP failure -> common error. A key without billing or credit is told apart from a rate limit."""
     e = _status_code(status, body)
-    e.retry_after = (headers or {}).get("retry-after")  # the free chain rests a provider this long
+    said = re.search(r'"retryDelay":\s*"(\d+)', body[:4000])  # Gemini says it in the body, not in a header
+    e.retry_after = (headers or {}).get("retry-after") or (said.group(1) if said and e.code == "AI.RATE_LIMITED" else None)
+    # ^ the free chain rests a provider this long
     return e
 
 
 def _status_code(status: int, body: str) -> UdcpError:
     if status in (401, 403) or (status == 400 and _BAD_KEY.search(body[:2000])):  # Gemini answers a bad key with 400
         return UdcpError("AI.AUTH_FAILED", "provider rejected the key")
+    if status == 429 and _PER_MINUTE.search(body[:4000]):  # it also says "check your plan and billing"
+        return UdcpError("AI.RATE_LIMITED", "provider rate limit")
     if status in (400, 402, 429) and _BILLING.search(body[:2000]):
         return UdcpError("AI.KEY_BILLING_INACTIVE", f"HTTP {status}")
     if status == 429:
@@ -918,7 +925,24 @@ FAILOVER = {"AI.RATE_LIMITED", "AI.PROVIDER_UNAVAILABLE", "AI.KEY_BILLING_INACTI
 _REST = {"AI.RATE_LIMITED", "AI.KEY_BILLING_INACTIVE", "AI.AUTH_FAILED"}  # a quota or a bad key does not heal in seconds
 
 
+WAIT_FOR_FREE_S = 30  # a per-minute limit passes while the person watches; anything longer is an error at once
+
+
 def _free_call(body: dict, emit=None) -> dict:
+    """free:auto, asked once more when every provider is only over its per-minute limit or briefly overloaded."""
+    try:
+        return _free_try(body, emit)
+    except UdcpError as e:
+        wait = freechain.wakes_in() if e.code == "AI.RATE_LIMITED" else 2.0 if getattr(e, "busy", False) else None
+        if wait is None or wait > WAIT_FOR_FREE_S:
+            raise
+        if emit:
+            emit("status", {"text": f"지금 요청이 몰려 {max(1, round(wait))}초쯤 기다렸다가 이어서 할게요"})
+        time.sleep(wait + 0.5)
+        return _free_try(body, emit)
+
+
+def _free_try(body: dict, emit=None) -> dict:
     """free:auto -> the first freechain provider that answers. -> the response, its model as "<provider>/<model>"."""
     last = None
     for name, base, key, model in freechain.available():
@@ -947,7 +971,15 @@ def _free_call(body: dict, emit=None) -> dict:
         return data | {"model": f"{name}/{data.get('model') or model}"}
     if last is None:
         raise UdcpError("AI.RATE_LIMITED" if freechain.configured() else "AI.NOT_CONFIGURED", "every free provider is resting or unset")
-    raise UdcpError("AI.RATE_LIMITED" if last.code == "AI.RATE_LIMITED" else "AI.PROVIDER_UNAVAILABLE", "every free provider failed")
+    e = UdcpError("AI.RATE_LIMITED" if last.code == "AI.RATE_LIMITED" else "AI.PROVIDER_UNAVAILABLE", "every free provider failed")
+    e.busy = "HTTP 503" in str(last.detail or "")  # "high demand, try again later": it usually passes in a second
+    raise e
+
+
+# "찾아보겠습니다" or "아래 출처 카드" in an answer that called no tool: small models announce the search and stop there
+# (evals, 2026-12-30). An answer that asks the person something first is meant to stop.
+_PROMISE = re.compile(r"(찾|살펴|확인|불러|조회|검색|가져)[가-힣 ]{0,8}겠(습니다|어요)|(출처|아래) ?카드")
+_ASKS = re.compile(r"\?|주시면|(알려|말씀해|골라|입력해|적어) ?주세요|주시겠")
 
 
 def _chat_openai(ctx: TenantCtx, pid: str, model: str, messages: list, proposals: list, used: list, seen: dict,
@@ -955,7 +987,9 @@ def _chat_openai(ctx: TenantCtx, pid: str, model: str, messages: list, proposals
     """Same tool loop over OpenAI-compatible Chat Completions (OpenAI, Gemini, Perplexity, a local server)."""
     msgs = [{"role": "system", "content": SYSTEM}, *messages]
     for turn in range(MAX_TURNS):
-        body = {"model": model, "messages": msgs, "tools": OA_TOOLS} | ({"tool_choice": "none"} if turn == MAX_TURNS - 1 else {})
+        nudged = turn == 1 and not used  # the last answer only announced a search
+        body = {"model": model, "messages": msgs, "tools": OA_TOOLS} | (
+            {"tool_choice": "none"} if turn == MAX_TURNS - 1 else {"tool_choice": "required"} if nudged else {})
         data = _call(owner, pid, body, emit)
         if not data.get("choices"):
             raise UdcpError("AI.PROVIDER_UNAVAILABLE", "no choices")
@@ -966,6 +1000,13 @@ def _chat_openai(ctx: TenantCtx, pid: str, model: str, messages: list, proposals
             raise UdcpError("AI.CONTENT_FILTERED", "content_filter")
         m = choice.get("message") or {}
         calls = m.get("tool_calls") or []
+        said = m.get("content") or ""
+        if not calls and not used and turn == 0 and _PROMISE.search(said) and not _ASKS.search(said):
+            msgs += [{"role": "assistant", "content": said},
+                     {"role": "user", "content": "[시스템] 방금 말한 일을 아직 하지 않았습니다. 설명하지 말고 지금 맞는 도구를 부르세요."}]
+            if emit:
+                emit("status", {"text": "필요한 데이터를 찾고 있어요"})
+            continue
         if not calls:
             return {"reply": (m.get("content") or "").strip(), "proposals": proposals, "tools_used": used,
                     "model": f"{pid}:{data.get('model') or model}", "_seen": seen}

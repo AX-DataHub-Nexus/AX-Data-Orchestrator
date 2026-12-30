@@ -24,7 +24,7 @@ def web(monkeypatch):
     monkeypatch.setattr(websearch, "gemini", lambda q, model: None)
     monkeypatch.setattr(websearch, "data_go_kr", lambda q: list(w["catalog"]))
     monkeypatch.setattr(egress, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("no network in tests")))
-    monkeypatch.setattr(finddata, "_directory", lambda need, have: [])
+    monkeypatch.setattr(finddata, "_directory", lambda need, have, every=False: [])
 
     def page(url, *a, **k):
         w["opened"].append(url)
@@ -215,3 +215,44 @@ def test_a_source_that_fits_only_the_subject_is_shown_as_such_and_only_when_noth
     web["pages"]["https://b.test/"] = {"title": "아파트 전세 실거래가", "markdown": "표", "tables": [table("금액")]}
     web["engines"].append("https://b.test/")
     assert [i["page"] for i in run(n)["items"]] == ["https://b.test/"]
+
+
+def test_a_choice_by_meaning_finds_what_no_word_matches_and_is_still_checked(web, monkeypatch):
+    """배추값 names nothing in 농산물 도매가격: the picker (MOCK) connects them, the place and the page are still judged."""
+    monkeypatch.setattr(research, "data_go_kr_detail", lambda url: {
+        "title": "", "summary": "", "keywords": "", "cycle": "", "columns": ["품목", "가격"], "approval": "자동승인", "cost": "무료",
+        "format": "JSON", "path": "/1/svc/op?pageNo=1"})
+    web["catalog"] = [{"title": "농산물 도매가격", "page": "https://www.data.go.kr/data/1/openapi.do"},
+                      {"title": "부산광역시_농산물 도매가격", "page": "https://www.data.go.kr/data/2/openapi.do"},
+                      {"title": "농산물 시세 파일", "page": "https://www.data.go.kr/data/3/fileData.do", "file": True}]
+    n = need(must=[], about=["배추값"], subject="배추값", region="서울", columns=["가격"], queries=["배추값"])
+    seen = []
+
+    def ask(system, user):
+        seen.append(user)
+        return "번호는 [2, 3, 1, 1, 99] 입니다"
+    items = run(n, pick=finddata.picker(ask, "요즘 배추값 왜 이래요", n))["items"]
+    assert [i["name"] for i in items] == ["농산물 시세 파일", "농산물 도매가격"]  # best first, Busan refused although it was chosen
+    assert "요즘 배추값 왜 이래요" in seen[0] and "질문의 뜻과 맞아서" in items[0]["why"]
+    assert items[0]["needs_key"] is False and any("파일로 제공" in m for m in items[0]["missing"])
+    assert run(n, pick=finddata.picker(lambda s, u: "[]", "q", n))["items"] == []  # nothing fits: nothing is shown
+    assert run(n, pick=finddata.picker(lambda s, u: "모르겠어요", "q", n))["items"] == []  # no answer: back to the words
+
+
+def test_a_portal_search_that_finds_little_is_asked_again_with_fewer_words(web, monkeypatch):
+    asked = []
+    monkeypatch.setattr(websearch, "data_go_kr", lambda q: asked.append(q) or ([{"title": q, "page": f"https://www.data.go.kr/data/{len(asked)}"}]
+                                                                              if q == "전기차 충전소" else []))
+    hits, late = finddata._portal(need(subject="충전소"), ["전국 전기차 충전소 표준데이터 목록"], time.monotonic() + 5)
+    assert [h["title"] for h in hits] == ["전기차 충전소"] and not late and len(asked) <= 8
+
+
+def test_without_a_search_engine_the_pages_a_model_suggests_are_read_not_believed(web, monkeypatch):
+    """MOCK: one suggested page exists and holds the table, the other cannot be opened."""
+    monkeypatch.setattr(websearch, "router", lambda q: None)
+    web["pages"] = {"https://quake.test/": {"title": "Earthquakes", "markdown": "표", "tables": [table("mag", "place")]}}
+    told = websearch.suggested('네: {"sources":[{"name":"Quakes","url":"https://quake.test/"},{"name":"없음","url":"https://made-up.test/"},{"url":"http://x"}]}')
+    assert [t["url"] for t in told] == ["https://quake.test/", "https://made-up.test/"] and websearch.suggested("모름") == []
+    n = need(about=["지진"], subject="지진", columns=["규모"], queries=["earthquake"])
+    got = run(n, pick=finddata.picker(lambda s, u: "[1, 2]", "지진 이력", n), suggest=lambda q: told)
+    assert [(i["name"], i["kind"], i.get("connect")) for i in got["items"]] == [("Earthquakes", "link", None)]  # other columns: linked, not imported
