@@ -255,4 +255,4 @@ def test_without_a_search_engine_the_pages_a_model_suggests_are_read_not_believe
     assert [t["url"] for t in told] == ["https://quake.test/", "https://made-up.test/"] and websearch.suggested("모름") == []
     n = need(about=["지진"], subject="지진", columns=["규모"], queries=["earthquake"])
     got = run(n, pick=finddata.picker(lambda s, u: "[1, 2]", "지진 이력", n), suggest=lambda q: told)
-    assert [i["name"] for i in got["items"]] == ["Earthquakes"]
+    assert [(i["name"], i["kind"], i.get("connect")) for i in got["items"]] == [("Earthquakes", "link", None)]  # other columns: linked, not imported

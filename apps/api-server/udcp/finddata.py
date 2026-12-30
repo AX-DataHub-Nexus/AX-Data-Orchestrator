@@ -430,12 +430,11 @@ def _page(need: Need, hit: dict, chosen: bool = False) -> dict | None:
     c = {"name": got["title"] or str(urlsplit(url).hostname), "description": "", "page": url, "text": f"{got['title']} {md}", "proof": "page",
          "head": " ".join([got["title"], *(x for x in md.splitlines() if x.startswith("#")), md[:1500]])}
     crawl, cols = table_form(got, need.columns)
-    if not crawl and chosen:  # the right page in other words or another language: its first table, the gap is said by judge
-        crawl, cols = table_form(got, [])
     if crawl:
         return c | {"kind": "table", "needs_key": False, "form": crawl, "text": f"{got['title']} {' '.join(cols)}",
                     "connect": crawl_connect(crawl, url)}
-    if not _DATA_PAGE.search(md):  # an article about the subject is not a source
+    # an article about the subject is not a source; a chosen page with other tables (its manual's, say) is only linked, never imported
+    if not _DATA_PAGE.search(md) and not (chosen and got["tables"]):
         return None
     signup = next((x["url"] for x in got["links"] if https(x["url"]) and re.search(r"인증키|키 ?발급|api ?key", x["text"], re.I)), None)
     key = bool(_KEY_WORD.search(md))
