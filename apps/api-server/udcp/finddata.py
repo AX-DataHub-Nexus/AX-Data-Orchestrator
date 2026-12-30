@@ -205,12 +205,11 @@ def _workspace(ctx: TenantCtx) -> tuple[list[dict], dict[str, str]]:
     return out, {(c.endpoint if c.preset in ("custom_rest", "web_page") else c.preset): str(c.id) for c in conns}
 
 
-def _sample_form(key: str, src: dict, sample: dict, path: str) -> dict:
-    if key == "data_go_kr":  # its own two fields, so a corrected value stays editable
-        service, _, query = path.partition("?")
-        return connectform.preset_values(key, service_path=service, query=query, records_path=sample["records_path"])
+def _sample_form(key: str, src: dict, sample: dict, path: str, need: Need) -> tuple[dict, list[str]]:
+    if key == "data_go_kr":  # its own fields, so a corrected value stays editable
+        return connectform.data_go_kr(path, sample["records_path"], need.region, need.period)
     return connectform.form(src["name"], "{path}", [connectform.path_field(path), connectform.records(sample["records_path"])],
-                            page_param=sample.get("page_param") or "")
+                            page_param=sample.get("page_param") or ""), []
 
 
 def _directory(need: Need, have: dict[str, str]) -> list[dict]:
@@ -228,10 +227,11 @@ def _directory(need: Need, have: dict[str, str]) -> list[dict]:
                     path = re.sub(rf"({s['region_param']}=)[^&]*", lambda m, v=quote(sido): m.group(1) + v, path)
                 gaps = [f"처음에는 예시({s['example']})로 가져와요"] if s.get("example") else []
                 apply = {"signup_url": f"https://www.data.go.kr/data/{s['apply']}/openapi.do"} if s.get("apply") else {}
-                fits.append(base | {"kind": "api", "name": f"{src['name']} · {s['title']}", "path": path, "gaps": gaps, "sample": s,
+                form, say = _sample_form(key, src, s, path, need)
+                fits.append(base | {"kind": "api", "name": f"{src['name']} · {s['title']}", "path": path, "gaps": gaps + say, "sample": s,
                                     "text": f"{src['name']} {src['description']} {s['title']} {s['notes']} {s['path']}",
                                     "region": s.get("region"), "region_param": s.get("region_param"),
-                                    "form": _sample_form(key, src, s, path)} | apply)
+                                    "form": form} | apply)
         if key == "data_go_kr":  # the portal holds everything: only a named API of it is an answer
             out += fits
         elif judged := [j for f in fits if (j := judge(need, f))]:
@@ -260,7 +260,7 @@ def _live(c: dict) -> dict:
     return c | {"proof": "live", "text": f"{c['text']} {' '.join(rows[0])}"}
 
 
-def _catalog(hit: dict, have: dict[str, str]) -> dict:
+def _catalog(hit: dict, have: dict[str, str], need: Need) -> dict:
     """One data.go.kr API, read on its own page: request address, answer columns, approval and cost."""
     base = {"kind": "link", "name": hit["title"], "description": hit.get("summary") or "", "page": hit["page"], "area": "KR",
             "region": title_region(hit["title"]), "fixed_region": True, "needs_key": True, "signup_url": hit["page"], "proof": "guess",
@@ -273,12 +273,12 @@ def _catalog(hit: dict, have: dict[str, str]) -> dict:
                     "head": f"{base['text']} {d['keywords']}", "approval": d["approval"] or None, "cost": d["cost"] or None,
                     "proof": "page" if d["columns"] else "guess"}
     if not d["path"]:
-        why = "XML로만 제공해서 아직 여기서 바로 가져올 수 없어요" if d["format"] and "JSON" not in d["format"] else \
+        why = "제공 기관 사이트에서 따로 신청하는 자료라 여기서 바로 가져올 수 없어요" if d.get("elsewhere") else \
             "요청에 필요한 값을 원문 페이지에서 다 확인하지 못했어요. 공식 페이지의 명세를 봐 주세요"
         return facts | {"gaps": [why]}
-    service, _, query = d["path"].partition("?")
+    form, say = connectform.data_go_kr(d["path"], "", need.region, need.period)
     return facts | {"kind": "api", "preset": "data_go_kr", "path": d["path"], "connection_id": have.get("data_go_kr"),
-                    "form": connectform.preset_values("data_go_kr", service_path=service, query=query, records_path="")}
+                    "form": form, "gaps": say}
 
 
 _SPEC_URL = re.compile(r"(openapi|swagger|api-docs)[^/]*(\.(json|ya?ml))?$", re.I)
@@ -462,7 +462,7 @@ def _web(need: Need, have: dict, found: list[dict], until: float, emit, gemini_m
     if not catalog and not pages:
         return []
     emit(f"찾은 페이지 {len(catalog) + len(pages)}곳을 읽고 조건과 맞는지 확인하고 있어요")
-    read, late = _gather([*(lambda h=h: _catalog(h, have) for h in catalog), *(lambda h=h: _page(need, h) for h in pages)], until)
+    read, late = _gather([*(lambda h=h: _catalog(h, have, need) for h in catalog), *(lambda h=h: _page(need, h) for h in pages)], until)
     searched["hosts"] = sorted({str(urlsplit(u).hostname) for u in [*(h["page"] for h in catalog), *(h["url"] for h in pages)]})
     searched.update(pages=sum(r is not None for r in read), partial=searched["partial"] or late)
     out = []

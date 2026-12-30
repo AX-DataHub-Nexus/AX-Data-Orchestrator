@@ -7,6 +7,7 @@ inventing its own. Messages are Korean, for operators.
 import json
 import re
 import unicodedata
+from xml.parsers import expat
 
 from .errors import UdcpError
 
@@ -101,7 +102,8 @@ def records(doc, path: str | None) -> list:
         if isinstance(node, dict):
             node = [node]
         if not isinstance(node, list):
-            raise UdcpError("DATA.NO_RECORDS", f"no list at {path}")
+            err = _error_reply(doc) if isinstance(doc, dict) else None
+            raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}" if err else f"no list at {path}")
         return node
     if isinstance(doc, list):
         return doc
@@ -135,7 +137,7 @@ def _error_reply(doc: dict, depth: int = 0) -> str | None:
             return k
     for k in _CODE_KEYS + (("code", "CODE") if any(m in doc for m in _MSG_KEYS) else ()):
         v = doc.get(k)
-        if isinstance(v, (str, int)) and str(v).upper() not in _OK_CODES:
+        if isinstance(v, (str, int)) and str(v).upper() not in _OK_CODES and str(v).strip("0"):  # 0000 is fine too
             return f"{k}={str(v)[:20]}"
     if depth < 2:
         for v in doc.values():
@@ -158,6 +160,109 @@ def flatten(rec, prefix: str = "", depth: int = 0) -> dict:
     return out
 
 
+XML_DEPTH, XML_ELEMENTS = 32, 1_000_000  # real answers use ~6 levels; the 20 MB body cap leaves ~500k real elements
+
+
+def xml_doc(body: bytes) -> dict:
+    """An XML answer in the shape its JSON twin has: {root: {child: value}}. Repeated siblings become a list, an empty
+    element None, text stays text as sent (codes keep their zeros). Attributes count only where they are the data: on an
+    element with nothing inside, and as the name in odcloud's <col name="...">. A DTD or entity is refused, never expanded.
+    Built while parsing, so nothing but `body` and the result is held.
+    shortcut: attributes next to text or children (units, ids) are dropped; keep them when a real source needs one."""
+    head = re.match(rb"\s*<\?xml[^>]{0,200}encoding=[\"'](euc-kr|ks_c_5601-1987|cp949|ms949)[\"']", body[:300], re.I)
+    if head:  # older Korean services; expat does not know these
+        body = body.decode("cp949", "replace").encode()
+    p = expat.ParserCreate("utf-8" if head else None)
+    p.buffer_text = True
+    top: dict = {}
+    stack: list[list] = [[None, top, None, set()]]  # name, children, text, names already a list
+    left = XML_ELEMENTS
+
+    def refuse(*_):
+        raise UdcpError("DATA.NO_RECORDS", "XML with a DTD or entities is not read")
+
+    def start(tag, attrs):
+        nonlocal left
+        left -= 1
+        if left < 0 or len(stack) > XML_DEPTH:
+            raise UdcpError("VAL.INVALID_INPUT", "XML with too many or too deeply nested elements; narrow the request")
+        tag = tag.rpartition(":")[2]
+        if tag == "col" and "name" in attrs:
+            tag, attrs = attrs["name"], None
+        stack.append([tag, attrs, None, None])  # children replace the attributes once there are any
+
+    def text(data):
+        if stack[-1][0] is not None:
+            stack[-1][2] = (stack[-1][2] or "") + data
+
+    def end(_):
+        name, inner, chars, lists = stack.pop()
+        if lists is None:  # no child elements
+            attrs = {k: v for k, v in (inner or {}).items() if ":" not in k and k != "xmlns"}
+            inner = (chars or "").strip() or attrs or None
+        up = stack[-1]
+        if up[3] is None:
+            up[1], up[3] = {}, set()
+        kids, many = up[1], up[3]
+        if name not in kids:
+            kids[name] = inner
+        elif name in many:
+            kids[name].append(inner)
+        else:
+            kids[name] = [kids[name], inner]
+            many.add(name)
+
+    p.StartDoctypeDeclHandler = p.EntityDeclHandler = p.ExternalEntityRefHandler = refuse
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, text
+    try:
+        p.Parse(body, True)
+    except expat.ExpatError:
+        raise UdcpError("DATA.NO_RECORDS", "response is not well-formed XML") from None
+    if "html" in top:
+        raise UdcpError("DATA.NO_RECORDS", "response is a web page, not data")
+    return top
+
+
+_ROW_NAMES = {"item", "row", "record", "data", "list"}
+
+
+def _xml_records(doc: dict, path: str | None) -> list:
+    """records() for an XML document. XML cannot say "a list of one" or "an empty list", and wraps lists in one more
+    element than JSON, so: an error envelope is refused first, a path may leave out the root, and a wrapper element is
+    stepped into. Without a path: the first repeated element with children, else a lone item/row."""
+    if err := _error_reply(doc):
+        raise UdcpError("DATA.NO_RECORDS", f"the source answered with an error: {err}")
+    root = next(iter(doc.values()))
+    if path:
+        try:
+            recs = records(doc, path)
+        except UdcpError:
+            recs = records(root, path)
+        while len(recs) == 1 and isinstance(recs[0], dict) and len(recs[0]) == 1:
+            inner = next(iter(recs[0].values()))
+            if not isinstance(inner, dict) and not (isinstance(inner, list) and isinstance(inner[0], dict)):
+                break
+            recs = inner if isinstance(inner, list) else [inner]
+        return recs
+    level, lone = [doc], None
+    while level:  # breadth first: the outermost list is the table, lists inside a record stay in it
+        below = []
+        for node in level:
+            for k, v in node.items():
+                if isinstance(v, list) and any(isinstance(x, dict) for x in v[:20]):
+                    return [x for x in v if x is not None]
+                if isinstance(v, dict):
+                    if lone is None and k.lower() in _ROW_NAMES:
+                        lone = v
+                    below.append(v)
+        level = below
+    if lone is not None:
+        return [lone]
+    if isinstance(root, dict) and not any(isinstance(v, dict) for v in root.values()) and any(root.values()):
+        return [root]  # one flat object is one row, as for JSON
+    raise UdcpError("DATA.NO_RECORDS", "the source answered with no rows")
+
+
 def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
     from . import webtable
     m = webtable.TABLE_PATH.match(path or "")
@@ -167,11 +272,15 @@ def rows_from(body: bytes, path: str | None) -> tuple[list[dict], object]:
         if i >= len(ts):
             raise UdcpError("DATA.NO_RECORDS", f"the page has {len(ts)} tables")
         return ts[i][:MAX_ROWS], None
-    try:
-        doc = json.loads(body)
-    except (ValueError, RecursionError):
-        raise UdcpError("DATA.NO_RECORDS", "response is not JSON") from None
-    recs = records(doc, path)
+    if body[:200].lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<":  # JSON never starts with <
+        doc = xml_doc(body)
+        recs = _xml_records(doc, path)
+    else:
+        try:
+            doc = json.loads(body)
+        except (ValueError, RecursionError):
+            raise UdcpError("DATA.NO_RECORDS", "response is not JSON or XML") from None
+        recs = records(doc, path)
     return [flatten(r) for r in recs[:MAX_ROWS]], doc
 
 

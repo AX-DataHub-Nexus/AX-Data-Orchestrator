@@ -88,7 +88,19 @@
   "retryable": false,
   "recovery_action": "ROTATE_SECRET",
   "ko": "인증정보가 올바르지 않습니다. Integration Hub에서 키를 확인하세요."
+ }, "AUTH.KEY_FORMAT": {
+  "status": 401,
+  "retryable": false,
+  "recovery_action": "ROTATE_SECRET",
+  "ko": "키가 온전하지 않은 것 같아요. 일부가 빠졌거나 다른 글자가 섞였을 수 있어요. 발급 화면에서 키 전체를 다시 복사해 넣어 주세요."
+ }, "AUTH.KEY_OR_APPROVAL": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "REQUEST_ACCESS",
+  "ko": "제공 기관이 이 키를 받아 주지 않았어요. 이 데이터의 활용신청이 아직 승인되지 않았거나 키가 잘못 복사된 경우예요. 마이페이지에서 승인 상태를 먼저 확인해 주세요."
  },
+
+
  "AUTH.MFA_REQUIRED": {
   "status": 401,
   "retryable": false,
@@ -406,7 +418,13 @@
   "retryable": false,
   "recovery_action": "REQUEST_ACCESS",
   "ko": "이 작업을 수행할 권한이 없습니다."
+ }, "PERM.NOT_APPROVED": {
+  "status": 403,
+  "retryable": false,
+  "recovery_action": "REQUEST_ACCESS",
+  "ko": "이 데이터의 활용신청 승인이 확인되지 않아요. 제공 기관의 마이페이지에서 신청했는지, 승인이 났는지 확인해 주세요."
  },
+
  "PERM.SCOPE_MISSING": {
   "status": 403,
   "retryable": false,
@@ -418,7 +436,13 @@
   "retryable": true,
   "recovery_action": "WAIT_RETRY_AFTER",
   "ko": "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
+ }, "RATE.PROVIDER_DAILY": {
+  "status": 429,
+  "retryable": false,
+  "recovery_action": "NONE",
+  "ko": "제공 기관이 정한 오늘 호출 횟수를 다 썼어요. 내일 다시 시도해 주세요. 키는 바꾸지 않아도 돼요."
  },
+
  "RATE.QUOTA_EXCEEDED": {
   "status": 429,
   "retryable": false,

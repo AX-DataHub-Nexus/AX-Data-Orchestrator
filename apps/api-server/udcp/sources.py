@@ -9,7 +9,8 @@ connection test and dataset ingest work unchanged. Extra fields:
   (one row a country, nothing below it) or "world"
 - sample extras: example = what the request brings as it stands, region = the only region it covers, region_param = the
   query parameter that takes a Korean 시·도 name
-- error_markers: (bytes, state) pairs for APIs that answer 200 with an error document
+- error_markers: (bytes, state[, error code]) for APIs that name the error in the body, whatever the HTTP status
+- key_pattern: what a key of this source can look like; anything else is refused before it is sent
 
 Facts come from each provider's official guide (docs_url), read 2026-12-27. Nothing here is "connected" until a
 connection test with the user's own key passes.
@@ -32,11 +33,17 @@ def _s(title, path, records_path="", page_param=None, notes="", **extra):
 
 # Left out (2026-12-27): KRX (new keys stopped
 # 2026-12-24), 한전 전력데이터 (service suspended), 네이버 검색 (two secrets), 네이버 데이터랩 (POST), 브이월드 (terms forbid
-# storing results), 고용24 (XML only), SGIS (token exchange), 법제처 (caller IP registration), Eurostat/OECD/IMF/
+# storing results), 고용24 (XML; not looked at again since XML is read), SGIS (token exchange), 법제처 (caller IP registration), Eurostat/OECD/IMF/
 # Open-Meteo (SDMX, JSON-stat or column-shaped bodies need a decoder). shortcut: revisit when ingest gains those.
-# data.go.kr gateway: one key for every API, but each API needs its own 활용신청; errors come as 200 documents
-_DATA_GO_KR_ERRORS = [(b"SERVICE_KEY_IS_NOT_REGISTERED", "AUTH_FAILED"), (b"SERVICE_ACCESS_DENIED", "PERMISSION_DENIED"),
-                      (b"LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS", "RATE_LIMITED")]
+# data.go.kr gateway: one key for every API, but each API needs its own 활용신청. Codes: the portal's own table
+# (www.data.go.kr/tcs/dss/selectErrCodePopupView.do, read 2026-12-30). Code 30 means a wrong key or a missing approval:
+# the gateway does not say which. Errors came with HTTP 401/403 on 2026-12-30, older services send them with 200.
+_DATA_GO_KR_ERRORS = [(b"SERVICE_KEY_IS_NOT_REGISTERED", "PERMISSION_DENIED", "AUTH.KEY_OR_APPROVAL"),
+                      (b"SERVICE_ACCESS_DENIED", "PERMISSION_DENIED", "PERM.NOT_APPROVED"),
+                      (b"DEADLINE_HAS_EXPIRED", "AUTH_FAILED", "AUTH.EXPIRED"),
+                      (b"SERVICE_REQUESTS_PER_SECOND_EXCEEDS", "RATE_LIMITED"),
+                      (b"SERVICE_REQUESTS_EXCEEDS", "RATE_LIMITED", "RATE.PROVIDER_DAILY"),
+                      (b"SERVICETIMEOUT_ERROR", "TIMEOUT", "TIMEOUT.READ")]
 _ECOS_ERRORS = [(b'"CODE":"INFO-100"', "AUTH_FAILED"), (b'"CODE":"ERROR-', "CONNECTION_FAILED")]
 
 SOURCES: dict[str, dict] = {
@@ -51,7 +58,7 @@ SOURCES: dict[str, dict] = {
         approval="API마다 활용신청 필요 (대부분 개발계정 자동승인)", key_query="serviceKey", key_label="일반 인증키 (Decoding)",
         steps=["아래 신청 페이지를 열고 공공데이터포털에 로그인해요.", "'활용신청'을 누르고 쓰는 목적을 적어 신청해요.",
                "승인되면 마이페이지에서 '일반 인증키 (Decoding)'를 복사해요.", "아래 칸에 붙여 넣어요."],
-        error_markers=_DATA_GO_KR_ERRORS,
+        error_markers=_DATA_GO_KR_ERRORS, key_pattern=r"[A-Za-z0-9+/]{20,}={0,2}",
         note="키 하나로 여러 API를 쓰지만 API마다 '활용신청'을 해야 해요. 연결 시험에는 기상청 단기예보를 쓰니 그 API도 신청해 주세요. 마이페이지의 일반 인증키(Decoding)를 붙여넣으면 돼요.",
         samples=[
             _s("기상청 단기예보", "/1360000/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date={yesterday}&base_time=2300&nx=55&ny=127",
@@ -60,6 +67,9 @@ SOURCES: dict[str, dict] = {
                "response.body.items", "pageNo", "sidoName은 전국·서울·부산 등(URL 인코딩). 에어코리아도 따로 활용신청(심의승인일 수 있음). 항목: stationName, dataTime(측정 시각), pm10Value(미세먼지), pm25Value(초미세먼지)", region="서울", region_param="sidoName", apply="15073861"),
             _s("소상공인 상가(상권)정보 행정동별 업소", "/B553077/api/open/sdsc2/storeListInDong?divId=adongCd&key=1168064000&pageNo=1&numOfRows=1000&type=json",
                "body.items", "pageNo", "divId는 ctprvnCd·signguCd·adongCd, key는 그 코드. indsLclsCd 등으로 업종 필터. 상호, 업종, 주소. 목록 위치는 첫 적재 때 확인", region="서울", example="서울 강남구 역삼1동"),
+            # XML only. 시·군·구 and month are required; the form asks for the place (connectform.data_go_kr)
+            _s("국토교통부 아파트 매매 실거래가 상세", "/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev?LAWD_CD=11680&DEAL_YMD={last_month}&pageNo=1&numOfRows=1000",
+               "response.body.items.item", "pageNo", "data.go.kr/data/15126468 활용신청 필요. 한 번에 시·군·구 하나의 한 달치. 부동산 거래. 항목: aptNm 단지명, dealAmount 거래금액(만원), excluUseAr 전용면적, umdNm 법정동, floor 층, buildYear 건축년도, dealYear·dealMonth·dealDay 계약일", apply="15126468"),
             # 거래정산일자(cond[trd_clcln_ymd::EQ], YYYY-MM-DD) is required; without it the API answers 정상 with 0 rows
             _s("전국 공영도매시장 실시간 경매 (aT)", "/B552845/katRealTime2/trades2?pageNo=1&numOfRows=1000&returnType=json&cond[trd_clcln_ymd::EQ]={yesterday_iso}",
                "response.body.items.item", "pageNo", "data.go.kr/data/15141808 활용신청 필요. 정산일자 필수(일요일은 경매 없음). 시장·품목 코드로 좁히기: cond[whsl_mrkt_cd::EQ]=110001(서울가락), cond[gds_lclsf_cd::EQ]=08. 항목: scsbd_dt 낙찰일시, whsl_mrkt_nm 시장, corp_nm 법인, gds_sclsf_nm 품목, scsbd_prc 낙찰가, qty 물량, unit_nm 단위, plor_nm 산지. 농산물 수산물 도매가격 경락가격, 날짜 가격", example="어제 전국 경매", apply="15141808"),

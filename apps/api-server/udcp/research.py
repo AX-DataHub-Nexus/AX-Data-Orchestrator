@@ -264,6 +264,8 @@ def research_openapi(body: ResearchIn, request: Request, ctx: TenantCtx = Depend
 
 
 _DATE_SAMPLE = ((re.compile(r"^20\d{6}$"), "{yesterday}"), (re.compile(r"^20\d\d-\d\d-\d\d$"), "{yesterday_iso}"))
+# the real estate APIs' own two variables: the form (connectform.data_go_kr) fills the place, never this page
+_ASKED = {"lawd_cd": "{LAWD_CD}", "deal_ymd": "{last_month}"}
 _FORMAT_PARAM = {"returntype", "_type", "type", "datatype", "resulttype", "format"}
 
 
@@ -271,11 +273,13 @@ def _query(params: list[dict], fmt: str) -> str | None:
     """The request variables of a data.go.kr API filled from its own specification; None when a required one has no
     sample value there (nothing is made up)."""
     out, asked = [], False
+    want = "json" if "JSON" in fmt else "xml"
     for p in params:
         name, low = p["name"], p["name"].lower()
         if low == "servicekey" or not re.fullmatch(r"[^\s=&#?]{1,60}", name):
             continue
-        v = "1" if low == "pageno" else "100" if low == "numofrows" else ("JSON" if low == "datatype" else "json") if low in _FORMAT_PARAM else None
+        v = "1" if low == "pageno" else "100" if low == "numofrows" else (want.upper() if low == "datatype" else want) if low in _FORMAT_PARAM \
+            else _ASKED.get(low)
         asked |= low in _FORMAT_PARAM
         if v is None:
             if not p["required"]:
@@ -284,9 +288,19 @@ def _query(params: list[dict], fmt: str) -> str | None:
             if not v or v == "-":
                 return None
         out.append(f"{name}={v}")
-    if not asked and fmt != "JSON":
+    if not asked and want == "json" and fmt != "JSON":
         out.append("_type=json")  # the gateway's usual switch where the page names no format variable
     return "&".join(out)
+
+
+def _item(node, depth: int = 0) -> dict:
+    """The properties of the row object ('item') in a data.go.kr response schema: header > body > items > item."""
+    if not isinstance(node, dict) or depth > 12:
+        return {}
+    row = node.get("item")
+    if isinstance(row, dict) and isinstance(p := row.get("properties") or (row.get("items") or {}).get("properties"), dict):
+        return p
+    return next((p for v in node.values() if (p := _item(v, depth + 1))), {})
 
 
 def data_go_kr_detail(url: str) -> dict:
@@ -295,24 +309,29 @@ def data_go_kr_detail(url: str) -> dict:
     html = webtable.decode(webtable.fetch(url, 1024 * 1024))
     md, p = webtable.markdown(html.encode(), url)
     fact = {k: (m.group(1).strip() if (m := re.search(rf"^- {k}\n([^\n-][^\n]*)", md, re.M)) else "") for k in
-            ("설명", "데이터 포맷", "키워드", "비용부과유무", "업데이트 주기", "심의유형")}
+            ("설명", "데이터 포맷", "키워드", "비용부과유무", "업데이트 주기", "심의유형", "API 유형")}
     title = next((x[2:].strip() for x in md.splitlines() if x.startswith("# ")), p.title)
     out = {"title": title[:150], "summary": fact["설명"][:600], "keywords": fact["키워드"][:200], "format": fact["데이터 포맷"],
            "approval": fact["심의유형"][:100], "cost": fact["비용부과유무"][:50], "cycle": fact["업데이트 주기"][:50],
-           "columns": [], "path": None}
+           "columns": [], "path": None, "elsewhere": "LINK" in fact["API 유형"]}  # LINK: the agency's own site and key
     spec = re.search(r"const swaggerJson = `(.*?)`;", html, re.S)
     base = re.search(r"https?://apis\.data\.go\.kr(/[A-Za-z0-9_./-]{3,200})", md)
     if spec and spec.group(1).strip():
         try:  # a JSON document inside a JavaScript template literal
-            doc = analyze(json.loads(re.sub(r"\\([\\`$])", r"\1", spec.group(1))), url)
+            raw = json.loads(re.sub(r"\\([\\`$])", r"\1", spec.group(1)))
+            doc = analyze(raw, url)
         except (ValueError, UdcpError):
             return out
         op = next(iter(doc["operations"]), None)
         root = urlsplit(doc["base_url"] or "")
         if not op or root.hostname != "apis.data.go.kr":
             return out
-        out["columns"] = [f["description"] or f["name"] for f in op["fields"] if f["name"] not in ("header", "body")]  # an envelope, no columns
-        query = _query([p | {"sample": ""} for p in op["params"] if p["in"] == "query"], out["format"])
+        out["columns"] = [f["description"] or f["name"] for f in op["fields"] if f["name"] not in ("header", "body")] \
+            or [str(p.get("description") or k) for k, p in _item(raw.get("paths")).items() if isinstance(p, dict)]  # inside an envelope
+        params = [p | {"sample": ""} for p in op["params"] if p["in"] == "query"]
+        if '"numOfRows"' in spec.group(1) and not any(p["name"].lower() == "numofrows" for p in params):
+            params += [{"name": n, "required": True, "sample": ""} for n in ("pageNo", "numOfRows")]  # named in the answer only
+        query = _query(params, out["format"])
         path = root.path.rstrip("/") + op["path"]
     elif base:
         tables = [webtable._rows(t) for t in p.tables]
@@ -327,6 +346,6 @@ def data_go_kr_detail(url: str) -> dict:
     else:
         return out
     out["columns"] = [c[:60] for c in out["columns"] if c][:60]
-    if query is not None and "JSON" in out["format"] and len(query) <= 250 and "{" not in path:
+    if query is not None and ("JSON" in out["format"] or "XML" in out["format"]) and len(query) <= 250 and "{" not in path:
         out["path"] = f"{path}?{query}"
     return out
