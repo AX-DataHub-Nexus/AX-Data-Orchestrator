@@ -5,8 +5,20 @@ export type SignedIn = { sub: string; email: string | null; name: string | null 
 export const CSRF = { 'X-CSRF': '1' } // cookie-authenticated writes must carry it (the API refuses them otherwise)
 export const SIGNED_OUT = 'udcp:signedout' // window event: the session ended (expired, logged out elsewhere)
 
+// The free server sleeps and takes up to a minute to wake; its host then answers 502-504 with a page that is not ours
+// (not JSON). A read waits for it; a write is never sent twice.
+const WAKE_MS = 60_000
+export async function awake(url: string, init: RequestInit = {}): Promise<Response> {
+  for (const end = Date.now() + WAKE_MS; ;) {
+    const r = await fetch(url, init)
+    const asleep = [502, 503, 504].includes(r.status) && !r.headers.get('content-type')?.includes('json')
+    if (!asleep || (init.method ?? 'GET') !== 'GET' || Date.now() >= end) return r
+    await new Promise((done) => setTimeout(done, 3000))
+  }
+}
+
 export async function currentUser(): Promise<SignedIn | null> {
-  const r = await fetch('/api/v1/auth/session', { cache: 'no-store' })
+  const r = await awake('/api/v1/auth/session', { cache: 'no-store' })
   if (!r.ok) throw new Error('세션을 확인하지 못했어요.')
   const b = await r.json()
   return b.authenticated ? { sub: b.sub, email: b.email ?? null, name: b.name ?? null } : null

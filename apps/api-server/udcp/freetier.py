@@ -39,6 +39,7 @@ from .errors import UdcpError
 
 log = logging.getLogger("udcp.freetier")
 CODE = "RATE.FREE_TIER_REACHED"
+STORE_DOWN = "DB.CONNECTION_FAILED"  # refused as well (fail closed), but retryable: the month is not over
 MB, GB = 1024 * 1024, 1024 ** 3
 _env = os.environ.get
 # ~80% of each free limit (확인 필요 at sign-up): R2 1M class A / 10M class B ops a month, 10 GB; Render 5 GB egress
@@ -129,7 +130,7 @@ def charge(counter: str, n: int = 1, tenant=None, sub: str | None = None) -> Non
     try:
         row = _charge(counter, n, True, tenant, sub, cap)
     except Exception as e:  # noqa: BLE001  fail closed: an uncounted write could be the one that costs money
-        raise UdcpError(CODE, f"usage store unavailable ({type(e).__name__})") from None
+        raise UdcpError(STORE_DOWN, f"usage store unavailable ({type(e).__name__})") from None
     if row.over:
         raise UdcpError(CODE, f"{counter} {row.over} share reached")
 
@@ -232,7 +233,7 @@ def check_storage(tenant, adding: int) -> None:
     try:
         row = _db("select * from platform.stored_bytes_of(:t)", t=tenant)
     except Exception as e:  # noqa: BLE001  fail closed
-        raise UdcpError(CODE, f"usage store unavailable ({type(e).__name__})") from None
+        raise UdcpError(STORE_DOWN, f"usage store unavailable ({type(e).__name__})") from None
     if row.person + adding > STORAGE_PERSON:
         raise UdcpError(CODE, f"person storage {row.person}+{adding} over {STORAGE_PERSON}")
     if row.total + adding > STORAGE_CAP:
@@ -289,7 +290,7 @@ class EgressMeter:
                 g = await run_in_threadpool(fresh_level, "egress_bytes")
             except Exception as e:  # noqa: BLE001  cannot tell how much is left: refuse (fail closed)
                 log.warning("free-tier level unreadable (%s)", type(e).__name__)
-                return await self._refuse(send)
+                return await self._refuse(send, STORE_DOWN, 502)
             if g >= EGRESS_HARD or (g >= EGRESS_SOFT and (heavy or path.startswith(SOFT_ONLY))):
                 n = await self._refuse(send)
                 return await run_in_threadpool(record, n)

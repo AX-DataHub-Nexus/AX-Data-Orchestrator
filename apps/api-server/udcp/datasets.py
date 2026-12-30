@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -362,12 +363,11 @@ def _assemble(tid, upload_id, parts: int, last: bytes) -> bytes:
         data = b"".join(storage.get(k) for k in keys) + last
     except UdcpError as e:
         raise UdcpError("VAL.INVALID_INPUT", "a part is missing; send the file again") if e.code == "VAL.NOT_FOUND" else e from None
-    finally:
-        for k in keys:
-            try:
-                storage.delete(k)
-            except UdcpError:
-                log.warning("staged part delete failed tenant=%s", tid)
+    for k in keys:  # only once all were read: after a storage outage the last part can be sent again
+        try:
+            storage.delete(k)
+        except UdcpError:
+            log.warning("staged part delete failed tenant=%s", tid)
     if len(data) > MAX_RAW:
         raise UdcpError("VAL.FILE_TOO_LARGE", f"over {_MB}")
     return data
@@ -1087,10 +1087,27 @@ def _upstream(job) -> list[str]:
     return [str(x) for x in (getattr(job, "payload", None) or {}).get("upstream") or []][:UPSTREAM_DEPTH]
 
 
+def _clean(v, depth: int = 0):
+    """The value as Postgres and JSON can hold it: no NaN/Infinity, NUL or lone surrogates. shortcut: nesting past
+    20 levels is kept as its JSON text, raise it if a source really nests deeper."""
+    if isinstance(v, str):
+        return v if v.isascii() and "\x00" not in v else v.replace("\x00", "").encode("utf-8", "replace").decode()
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, (list, dict)):
+        if depth > 20:
+            return json.dumps(v, default=str).replace("\\u0000", "")
+        if isinstance(v, list):
+            return [_clean(x, depth + 1) for x in v]
+        return {_clean(k, depth): _clean(x, depth + 1) for k, x in v.items()}
+    return v
+
+
 def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool | None, wanted, source: dict | None = None) -> dict:
     """Profile the rows and land a version (RAW + JSONL), fenced by the job's lease; prune old versions.
     RAW always keeps what this read returned; the version holds the rows after the dataset's write mode."""
     source = source or {}
+    rows_, doc = _clean(rows_), _clean(doc)
     with tenant_session(tid) as s:
         last = s.execute(text("select id, content_sha256, fields, row_count, data_key, truncated from platform.dataset_versions "
                               "where dataset_id = :d order by created_at desc limit 1"), {"d": did}).one_or_none()
@@ -1126,7 +1143,11 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
     suggestions += profile.drift(last.fields if last else None, fields)
     version = uuid.uuid4()
     raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
-    data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl.gz", stored)
+    try:
+        data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl.gz", stored)
+    except UdcpError:  # the retry writes under a new version id: do not leave the raw copy behind
+        _drop_objects(tid, [(raw_key,)])
+        raise
     with tenant_session(tid) as s:
         # before the insert, whose FK locks the dataset row (delete_dataset), and before pruning: a publish may be
         # binding the oldest version right now

@@ -33,10 +33,10 @@ def used(fake: str, counter: str) -> int:
     return freetier._db("select platform.free_used(:m, :c) as v", m=fake, c=counter).v
 
 
-def refused(fn, *a, **kw) -> str:
+def refused(fn, *a, code="RATE.FREE_TIER_REACHED", **kw) -> str:
     with pytest.raises(UdcpError) as e:
         fn(*a, **kw)
-    assert e.value.code == "RATE.FREE_TIER_REACHED"
+    assert e.value.code == code
     return e.value.detail
 
 
@@ -57,8 +57,8 @@ def test_database_down_fails_closed(guard, monkeypatch):
     def down(*a, **kw):
         raise OperationalError("select", {}, Exception("connection refused"))
     monkeypatch.setattr(freetier, "_db", down)
-    assert "unavailable" in refused(freetier.charge, "r2_class_b")
-    assert "unavailable" in refused(freetier.check_storage, uuid.uuid4(), 1)
+    assert "unavailable" in refused(freetier.charge, "r2_class_b", code="DB.CONNECTION_FAILED")  # retryable, not "next month"
+    assert "unavailable" in refused(freetier.check_storage, uuid.uuid4(), 1, code="DB.CONNECTION_FAILED")
 
 
 def test_guard_off_counts_nothing(monkeypatch):
@@ -222,7 +222,7 @@ def test_a_restarted_process_reads_the_level_and_refuses_if_it_cannot(guard, mon
         raise OperationalError("select", {}, Exception("down"))
     monkeypatch.setattr(freetier, "_db", down)
     monkeypatch.setattr(freetier, "_level_at", {})
-    assert client.get("/api/v1/meta/egress").status_code == 503  # level unreadable: refuse
+    assert client.get("/api/v1/meta/egress").status_code == 502  # level unreadable: refuse, "try again", not "next month"
 
 
 def test_anonymous_cheap_calls_are_limited_per_ip(guard, monkeypatch):

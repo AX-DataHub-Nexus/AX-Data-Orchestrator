@@ -39,7 +39,7 @@ NAME = 200
 def _s(v) -> str:
     if isinstance(v, bytes):
         v = v.decode(errors="replace")
-    return str(v)[:NAME]
+    return str(v)[:NAME].replace("\x00", "")  # jsonb cannot hold NUL (binary Redis keys)
 
 
 def _n(v) -> int | None:

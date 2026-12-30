@@ -21,6 +21,25 @@ def no_tenant():
         s.execute(text("select count(*) from platform.jobs"))
 
 
+@app.get("/api/v1/_test/db/{what}")
+def db_down(what: str):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import QueuePool
+
+    from udcp.db import engine
+    if what == "refused":
+        create_engine("postgresql+psycopg://u:hunter2@127.0.0.1:1/x").connect()
+    if what == "pool":
+        e = create_engine(engine.url, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=0.05)
+        with e.connect():
+            e.connect()
+    with engine.connect() as c:
+        if what == "slow":
+            c.execute(text("set statement_timeout = 50"))
+            c.execute(text("select pg_sleep(2)"))
+        c.execute(text("select cast(:v as jsonb)"), {"v": '{"a": "\\u0000"}'})  # what == "nul"
+
+
 client = TestClient(app, raise_server_exceptions=False)
 TRACE = "0af7651916cd43dd8448eb211c80319c"
 
@@ -71,6 +90,15 @@ def test_unexpected_error_does_not_leak(caplog):
     assert body["technical_detail"] is None
     assert "hunter2" not in r.text
     assert "hunter2" not in caplog.text and "[REDACTED]" in caplog.text
+
+
+@pytest.mark.parametrize("what,code,status", [("refused", "DB.CONNECTION_FAILED", 502), ("pool", "DB.CONNECTION_FAILED", 502),
+                                              ("slow", "TIMEOUT.READ", 504), ("nul", "VAL.INVALID_INPUT", 422)])
+def test_database_trouble_is_named_and_is_no_internal_error(what, code, status, caplog):
+    """A sleeping or busy database, or a value it cannot hold, was INTERNAL.UNEXPECTED and mailed the operators."""
+    r = client.get(f"/api/v1/_test/db/{what}")
+    assert (r.status_code, r.json()["error_code"]) == (status, code)
+    assert "hunter2" not in r.text + caplog.text
 
 
 def test_state_machine_meta():

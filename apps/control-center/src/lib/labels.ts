@@ -80,7 +80,7 @@ export const day = (s: string) => new Date(s).toLocaleDateString('ko-KR', { year
 
 // dataset ingest job states, and connections that cannot be read yet
 export const JOB: Record<string, [string, Tone]> = {
-  PENDING: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
+  QUEUED: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
   COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
 }
 
