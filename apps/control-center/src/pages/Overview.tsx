@@ -32,7 +32,7 @@ export function Overview({ tenant, name, manager, canEdit, onTour }: { tenant: s
     setDemoBusy(true); setError(null)
     try {
       // a try that stopped halfway left its connection: go on from there
-      const c = data?.conns.find((x) => x.preset === DEMO.preset)
+      const c = (await api<Connection[]>('/connections', { tenant })).find((x) => x.preset === DEMO.preset)
         ?? await api<Connection>('/connections', { tenant, method: 'POST', body: JSON.stringify({ preset: DEMO.preset, name: DEMO.name, auth_type: 'none', config: {} }) })
       if (c.state !== 'CONNECTED') await api(`/connections/${c.id}/test`, { tenant, method: 'POST' })
       const d = await api<{ id: string }>('/datasets', { tenant, method: 'POST', body: JSON.stringify({ connection_id: c.id, name: DEMO.dataset, path: DEMO.path, records_path: DEMO.records_path }) })
