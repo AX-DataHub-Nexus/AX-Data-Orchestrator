@@ -37,6 +37,12 @@ def available() -> list[tuple[str, str, str, str]]:
     return [p for p in configured() if _resting.get(p[0], 0) <= now]
 
 
+def wakes_in() -> float | None:
+    """Seconds until a resting provider may be asked again; None when none is configured."""
+    now = time.monotonic()
+    return min((max(0.0, _resting.get(p[0], 0) - now) for p in configured()), default=None)
+
+
 def failed(name: str, code: str) -> None:
     _last_error[name] = {"code": code, "at": datetime.now(timezone.utc).isoformat()}
 
