@@ -1,4 +1,4 @@
-"""The source search behind the assistant's web_search tool: Gemini grounding, the free AI providers (freechain)
+"""The source search behind the assistant's find_data tool (finddata.py): Gemini grounding, the free AI providers (freechain)
 and the data.go.kr catalog. Each returns what it found or nothing; every result is untrusted outside text."""
 import json
 import os
@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from . import egress, freechain, webtable
+from . import freechain, webtable
 from .errors import UdcpError
 
 
@@ -55,18 +55,10 @@ def _router_ask(provider: tuple, query: str) -> list[dict]:
         return []
 
 
-def _alive(url: str) -> bool:
-    """The page opens from the public internet (egress policy: no private addresses, https only here)."""
-    try:
-        return egress.get(url, {"User-Agent": "NexusDataBot/1"}, max_body=256 * 1024).status < 400
-    except Exception:  # noqa: BLE001 - blocked, timeout or bad URL all mean "not verified"
-        return False
-
-
 def router(query: str) -> list[dict] | None:
-    """Each of the first SEARCH_PROVIDERS free providers proposes sources; merged by URL, counted by how many named it,
-    and kept only if the page really opens. None when no free provider is set. Model output is untrusted: URLs are checked,
-    text is cut and goes back to the agent inside <external_data>."""
+    """Each of the first SEARCH_PROVIDERS free providers proposes sources; merged by URL, counted by how many named it.
+    None when no free provider is set. Model output is untrusted and nothing here is verified: the caller (finddata)
+    reads each page itself and judges the page, not what a model said about it."""
     providers = freechain.available()[:SEARCH_PROVIDERS]
     if not providers:
         return None
@@ -82,10 +74,7 @@ def router(query: str) -> list[dict] | None:
             m = merged.setdefault(k, {"title": str(x.get("name") or "")[:150], "url": url, "summary": str(x.get("holds") or "")[:300],
                                       "needs_key": bool(x.get("needs_key")), "key_url": https(x.get("key_url")), "models": []})
             m["models"].append(model)
-    top = sorted(merged.values(), key=lambda m: -len(m["models"]))[:10]
-    with ThreadPoolExecutor(8) as ex:
-        ok = list(ex.map(lambda m: _alive(m["url"]), top))
-    return [m | {"votes": len(m["models"])} for m, good in zip(top, ok, strict=True) if good]
+    return [m | {"votes": len(m["models"])} for m in sorted(merged.values(), key=lambda m: -len(m["models"]))[:10]]
 
 
 def data_go_kr(query: str) -> list[dict]:

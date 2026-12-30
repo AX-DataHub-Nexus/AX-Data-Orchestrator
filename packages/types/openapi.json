@@ -1917,6 +1917,7 @@
   "/api/v1/connections/{cid}/test": {
    "post": {
     "summary": "Test",
+    "description": "`path`: test with the very request the import will make (directory sources and web pages). One key can open one\nAPI of a portal and not the next (data.go.kr approves each), so the fixed test path would answer the wrong question.",
     "operationId": "test_api_v1_connections__cid__test_post",
     "parameters": [
      {
@@ -1927,6 +1928,24 @@
        "type": "string",
        "format": "uuid",
        "title": "Cid"
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300,
+         "pattern": "^/[^\\s#]*$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Path"
       }
      },
      {

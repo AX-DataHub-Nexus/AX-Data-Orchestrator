@@ -21,6 +21,7 @@ MAX_TABLES, MAX_ROWS, MAX_LINKS = 20, 10_000, 40
 MAX_COLS, MAX_CELLS = 200, 200_000  # a tiny page with a huge colspan or one wide row must not fill memory
 _ROBOTS: dict[str, tuple[float, object]] = {}  # origin -> (expiry, parser | None = all allowed | network error)
 MAX_MARKDOWN, MD_ROWS, MD_CELL = 12_000, 20, 200  # characters of page text, rows shown per table, characters per cell
+MD_BYTES = 512 * 1024  # a larger page is read for its tables and links only: Render free has 0.1 CPU for all of it
 MENU_LINKS = 15  # links outside the text that the model still sees
 NEAR_EMPTY = 200  # a page with less text than this and no table was probably drawn by JavaScript
 ROBOTS_TTL, ROBOTS_FAIL_TTL = 3600, 60  # a failed fetch is retried after a minute, not kept for an hour
@@ -72,12 +73,12 @@ def allowed(url: str) -> bool:
     return hit[1] is None or hit[1].can_fetch(UA, url)
 
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, max_body: int = MAX_PAGE) -> bytes:
     if not url.startswith(("https://", "http://")) or len(url) > 2000:
         raise UdcpError("VAL.INVALID_INPUT", "an http(s) URL is required")
     try:
         ok = allowed(url)
-        r = egress.get(url, HEADERS, max_body=MAX_PAGE) if ok else None
+        r = egress.get(url, HEADERS, max_body=max_body) if ok else None
     except Exception as e:  # noqa: BLE001 - blocked address, DNS, TLS, timeout: one catalog code, not a 500
         raise UdcpError(egress.classify_exc(e)[1], type(e).__name__) from None
     if r is None:
@@ -211,6 +212,7 @@ class _Markdown(_Parser):
         self.starts: list[list] = []  # open tables: [position in out, tables closed before it, holds another table]
         self.inside = 0  # open <main>/<article>: a <header> there holds the title
         self.regions: dict[str, list[list[int]]] = {"main": [], "article": []}
+        self.open: dict[str, list[list[int]]] = {"main": [], "article": []}  # the regions still open, innermost last
 
     def _furniture(self, tag: str, a: dict) -> bool:
         if tag in _HIDDEN:
@@ -231,7 +233,8 @@ class _Markdown(_Parser):
         label = " ".join("".join(self.out[at:]).split())
         if label and url and url not in self.shown and len(url) <= 500:
             self.shown.add(url)
-            self.out[at:] = [f"[{label}]({url})"]
+            own = urlsplit(url).netloc == urlsplit(self.base).netloc  # an address of another site is only its label (_own_links)
+            self.out[at:] = [f"[{label}]({url})" if own else label]
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
@@ -259,6 +262,7 @@ class _Markdown(_Parser):
             elif tag in self.regions:
                 self.inside += 1
                 self.regions[tag].append([len(self.out), -1])
+                self.open[tag].append(self.regions[tag][-1])
             self.out.append("\n")
 
     def handle_endtag(self, tag):
@@ -280,15 +284,13 @@ class _Markdown(_Parser):
                     self.link = None
         elif tag in self.regions:
             self.inside = max(0, self.inside - 1)
-            for r in reversed(self.regions[tag]):
-                if r[1] < 0:
-                    r[1] = len(self.out)
-                    break
+            if self.open[tag]:
+                self.open[tag].pop()[1] = len(self.out)
 
     def handle_data(self, data):
         super().handle_data(data)
         if not (self.skip or self.drop or self.in_title):
-            self.out.append(re.sub(r"\s+", " ", data))
+            self.out.append(re.sub(r"[\s\0]+", " ", data))
 
     def text(self) -> str:
         """The <main> part, else the only <article>, else everything."""
@@ -310,25 +312,43 @@ def _md_table(n: int, rows: list[dict]) -> list[str]:
     def line(cells) -> str:
         return "\n| " + " | ".join(str(c)[:MD_CELL].replace("|", "\\|") for c in cells) + " |"
     more = f", 처음 {MD_ROWS}행만" if len(rows) > MD_ROWS else ""
-    return [f"\n[table.{n}: {len(rows)}행{more}]", line(rows[0]), "\n|" + "---|" * len(rows[0]),
+    return [f"\n\0table.{n}: {len(rows)}행{more}]", line(rows[0]), "\n|" + "---|" * len(rows[0]),
             *(line(r.values()) for r in rows[:MD_ROWS]), "\n"]
 
 
 def _tidy(parts: list[str]) -> str:
     lines = [" ".join(x.split()) for x in "".join(parts).split("\n")]
     lines = [x for x in lines if x.startswith("|") or x.strip("-#· ")]  # an empty bullet or heading
-    return "\n".join(("\n" if i and x.startswith("#") else "") + x for i, x in enumerate(lines))
+    md = "\n".join(("\n" if i and x.startswith("#") else "") + x for i, x in enumerate(lines))
+    return _no_marker(md).replace("\0", "[")  # \0 opens our own table marker (_md_table); page text cannot hold one
 
 
-def markdown(html: bytes, base: str) -> tuple[str, _Markdown]:
-    """The page as Markdown and the parse behind it (tables, links, title)."""
+def _no_marker(md: str) -> str:
+    """Page text that spells our table marker would name a table the page does not have."""
+    return md.replace("[table.", "[ table.")
+
+
+def _own_links(md: str, url: str) -> str:
+    """Markdown whose links all stay on the page's own site: a picture is its description, a link elsewhere its label.
+    An address planted in a page must not come back to the person as a link of ours."""
+    u = urlsplit(url)
+    own = rf"https?://{re.escape(u.netloc)}(?=[/?#)])"
+    md = re.sub(r"!\[([^\[\]]*)\]\([^()\n]*\)", r"\1", md)
+    md = re.sub(rf"\[([^\[\]]*)\]\((?!{own})[^()\n]*\)", r"\1", md)
+    return re.sub(rf"\]\((?!{own})", "] (", md)  # odd forms the two rules above do not take apart: no longer a link
+
+
+def markdown(html: bytes, base: str) -> tuple[str, _Parser]:
+    """The page as Markdown and the parse behind it (tables, links, title). Over MD_BYTES: no text, only the parse."""
+    if len(html) > MD_BYTES:
+        return "", _parse(html)
     text = decode(html)
     for chrome in (True, False):  # nothing left without the menus: keep them
         p = _Markdown(base, chrome)
         p.feed(text)
         p.close()
         md = p.text()
-        if len(md) >= NEAR_EMPTY or len(html) > 1024 * 1024:  # a second parse of a huge page is not worth its seconds
+        if len(md) >= NEAR_EMPTY:
             break
     return md, p
 
@@ -340,20 +360,23 @@ def tables(html: bytes) -> list[list[dict]]:
 TABLE_PATH = re.compile(r"^table(?:\.(\d{1,2}))?$")  # records_path for an HTML page: table, table.0, table.3
 
 
-def page(url: str, fields: list[str] | None = None, tenant=None) -> dict:
+def page(url: str, fields: list[str] | None = None, tenant=None, *, max_body: int = MAX_PAGE, js: bool = True) -> dict:
     """What a page holds, for the assistant: title, Markdown text, tables (columns, row count, 5 sample rows),
-    same-site links. `fields`: columns wanted as rows; only a page without tables needs the AI extraction for them."""
-    html = fetch(url)  # always first: robots.txt, the address policy and the page's own refusal are settled here
+    same-site links. `fields`: columns wanted as rows; only a page without tables needs the AI extraction for them.
+    js=False: the built-in reader only (no Firecrawl credit, no 40 second wait)."""
+    html = fetch(url, max_body)  # always first: robots.txt, the address policy and the page's own refusal are settled here
     md, p = markdown(html, url)
     ts = [_rows(t) for t in p.tables]
-    empty = len(md) < NEAR_EMPTY and not any(ts) and b"<script" in html.lower()
-    extra = {}
-    if empty or (fields and not any(ts)):
-        got = firecrawl.scrape(url, text=empty, fields=fields, tenant=tenant) or {}
+    huge = len(html) > MD_BYTES  # nothing was read for text, so nothing is known to be missing: no credit for it
+    empty = not huge and len(md) < NEAR_EMPTY and not any(ts) and b"<script" in html.lower()
+    extra = {"note": "페이지가 커서 본문은 읽지 않고 표와 링크만 읽었습니다."} if huge else {}
+    if js and not huge and (empty or (fields and not any(ts))):
+        got = firecrawl.scrape(url, text=empty, fields=fields, tenant=tenant, allowed=allowed) or {}
         if len(got.get("markdown", "")) > len(md):
-            md, extra["read_by"] = got["markdown"], "firecrawl"
+            md, extra["read_by"] = _no_marker(got["markdown"]), "firecrawl"
         if got.get("records"):
             extra |= {"records": got["records"], "records_note": "AI가 페이지에서 뽑은 값입니다. 원문과 대조가 필요합니다."}
+    md = _own_links(md, url)
     if len(md) > MAX_MARKDOWN:
         md = md[:MAX_MARKDOWN] + "\n…(뒷부분 생략)"
     host = urlsplit(url).netloc

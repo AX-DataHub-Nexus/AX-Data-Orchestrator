@@ -52,7 +52,7 @@ STORAGE_CAP = int(float(_env("UDCP_FREE_R2_STORAGE_GB", "8")) * GB)
 FIRECRAWL = max(1, min(int(_env("UDCP_FREE_FIRECRAWL_CREDITS", "450")), 500))
 # shares (security review 2026-12-28 H1): (person, workspace) caps per counter; workspace storage is datasets.STORAGE_QUOTA
 SHARES = {"r2_class_a": (CLASS_A // 10, CLASS_A // 20), "r2_class_b": (None, CLASS_B // 20), "egress_bytes": (200 * MB, 200 * MB),
-          "firecrawl_credits": (max(5, FIRECRAWL // 5), max(5, FIRECRAWL // 5))}
+          "firecrawl_credits": (max(5, FIRECRAWL // 20), max(5, FIRECRAWL // 5))}
 GLOBAL = {"r2_class_a": CLASS_A, "r2_class_b": CLASS_B, "egress_bytes": EGRESS_HARD, "firecrawl_credits": FIRECRAWL}
 ALWAYS = {"firecrawl_credits"}  # counted with the guard off too: a development key has the same free plan
 STORAGE_PERSON = int(_env("UDCP_FREE_STORAGE_PERSON_MB", "500")) * MB

@@ -6,14 +6,15 @@ The document is fetched through egress (pinned IP, no redirects, size cap) and p
 untrusted data: nothing in it is executed or followed outside the document itself ($ref is local only).
 """
 import json
+import re
 import uuid
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote_plus, urljoin, urlsplit
 
 import yaml
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from . import egress, profile
+from . import egress, profile, webtable
 from .audit import record, require_role
 from .auth import TenantCtx, tenant
 from .db import tenant_session
@@ -66,7 +67,7 @@ def _fields(doc: dict, schema, depth: int = 0) -> list[dict]:
     return out
 
 
-def _records(doc: dict, schema) -> tuple[str | None, list[dict]]:
+def _records(doc: dict, schema, depth: int = 0) -> tuple[str | None, list[dict]]:
     """Where the list of records sits in a response: '' = the body is the list, 'data' = body.data, None = no list."""
     schema = _ref(doc, schema)
     if schema.get("type") == "array":
@@ -75,6 +76,11 @@ def _records(doc: dict, schema) -> tuple[str | None, list[dict]]:
         p = _ref(doc, p)
         if p.get("type") == "array" and _fields(doc, p.get("items")):
             return _s(name, 100), _fields(doc, p.get("items"))
+    if depth < 4:  # an envelope such as data.go.kr's response.body.items.item
+        for name, p in (schema.get("properties") or {}).items():
+            inner, fields = _records(doc, p, depth + 1) if _ref(doc, p).get("properties") else (None, [])
+            if inner is not None:
+                return f"{_s(name, 100)}.{inner}".rstrip("."), fields
     return None, _fields(doc, schema)
 
 
@@ -124,6 +130,34 @@ def _base_url(doc: dict, v3: bool, spec_url: str) -> str | None:
         base = f"{_s(schemes[0], 10)}://{host}{_s(doc.get('basePath'), 200)}"
     u = urlsplit(base)
     return base.rstrip("/") if u.scheme in ("http", "https") and u.hostname else None
+
+
+# Hosts where every subdomain is somebody else's site: two names under one of these are not the same owner.
+_SHARED = ("github.io", "githubusercontent.com", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app", "web.app",
+           "firebaseapp.com", "herokuapp.com", "onrender.com", "run.app", "appspot.com", "cloudfront.net", "amazonaws.com",
+           "azurewebsites.net", "azure-api.net", "windows.net", "hf.space", "readthedocs.io", "gitbook.io", "notion.site",
+           "tistory.com", "blogspot.com", "wordpress.com", "fly.dev", "surge.sh", "replit.app", "ngrok.io", "ngrok-free.app")
+_SECOND = {"co", "or", "go", "ac", "ne", "re", "pe", "com", "org", "net", "gov", "edu"}  # go.kr, co.uk, com.au
+
+
+def same_site(a, b) -> bool:
+    """Both https and run by the same owner as far as the names tell: one host, or two under one registered domain.
+    A key is only ever asked for an address that passes this against the page or document it was read from.
+    shortcut: a short list instead of the Public Suffix List; an unlisted shared host is the gap, use the PSL if one turns up."""
+    ua, ub = (urlsplit(x) if isinstance(x, str) else urlsplit("") for x in (a, b))
+    ha, hb = (ua.hostname or "").lower().rstrip("."), (ub.hostname or "").lower().rstrip(".")
+    if ua.scheme != "https" or ub.scheme != "https" or not ha or not hb:
+        return False
+    if ha == hb:
+        return True
+
+    def owner(host: str) -> str | None:
+        parts = host.split(".")
+        if any(host == s or host.endswith("." + s) for s in _SHARED) or parts[-1].isdigit() or ":" in host:
+            return None
+        n = 3 if len(parts[-1]) == 2 and len(parts) > 2 and (parts[-2] in _SECOND or len(parts[-2]) == 2) else 2
+        return ".".join(parts[-n:]) if len(parts) >= n else None
+    return owner(ha) is not None and owner(ha) == owner(hb)
 
 
 def analyze(doc, spec_url: str) -> dict:
@@ -227,3 +261,72 @@ def research_openapi(body: ResearchIn, request: Request, ctx: TenantCtx = Depend
                {"host": urlsplit(body.url).hostname}, request.state.trace_id)
     result = fetch(body.url)
     return (rank(result, wanted) if wanted else result) | {"source_url": body.url}
+
+
+_DATE_SAMPLE = ((re.compile(r"^20\d{6}$"), "{yesterday}"), (re.compile(r"^20\d\d-\d\d-\d\d$"), "{yesterday_iso}"))
+_FORMAT_PARAM = {"returntype", "_type", "type", "datatype", "resulttype", "format"}
+
+
+def _query(params: list[dict], fmt: str) -> str | None:
+    """The request variables of a data.go.kr API filled from its own specification; None when a required one has no
+    sample value there (nothing is made up)."""
+    out, asked = [], False
+    for p in params:
+        name, low = p["name"], p["name"].lower()
+        if low == "servicekey" or not re.fullmatch(r"[^\s=&#?]{1,60}", name):
+            continue
+        v = "1" if low == "pageno" else "100" if low == "numofrows" else ("JSON" if low == "datatype" else "json") if low in _FORMAT_PARAM else None
+        asked |= low in _FORMAT_PARAM
+        if v is None:
+            if not p["required"]:
+                continue
+            v = next((to for rx, to in _DATE_SAMPLE if rx.match(p["sample"])), None) or quote_plus(p["sample"])
+            if not v or v == "-":
+                return None
+        out.append(f"{name}={v}")
+    if not asked and fmt != "JSON":
+        out.append("_type=json")  # the gateway's usual switch where the page names no format variable
+    return "&".join(out)
+
+
+def data_go_kr_detail(url: str) -> dict:
+    """One Open API page of data.go.kr: what it holds, its request address, variables and answer columns, approval and
+    cost, all as the page states them. `path` is None when the page does not give enough for a request."""
+    html = webtable.decode(webtable.fetch(url, 1024 * 1024))
+    md, p = webtable.markdown(html.encode(), url)
+    fact = {k: (m.group(1).strip() if (m := re.search(rf"^- {k}\n([^\n-][^\n]*)", md, re.M)) else "") for k in
+            ("설명", "데이터 포맷", "키워드", "비용부과유무", "업데이트 주기", "심의유형")}
+    title = next((x[2:].strip() for x in md.splitlines() if x.startswith("# ")), p.title)
+    out = {"title": title[:150], "summary": fact["설명"][:600], "keywords": fact["키워드"][:200], "format": fact["데이터 포맷"],
+           "approval": fact["심의유형"][:100], "cost": fact["비용부과유무"][:50], "cycle": fact["업데이트 주기"][:50],
+           "columns": [], "path": None}
+    spec = re.search(r"const swaggerJson = `(.*?)`;", html, re.S)
+    base = re.search(r"https?://apis\.data\.go\.kr(/[A-Za-z0-9_./-]{3,200})", md)
+    if spec and spec.group(1).strip():
+        try:  # a JSON document inside a JavaScript template literal
+            doc = analyze(json.loads(re.sub(r"\\([\\`$])", r"\1", spec.group(1))), url)
+        except (ValueError, UdcpError):
+            return out
+        op = next(iter(doc["operations"]), None)
+        root = urlsplit(doc["base_url"] or "")
+        if not op or root.hostname != "apis.data.go.kr":
+            return out
+        out["columns"] = [f["description"] or f["name"] for f in op["fields"] if f["name"] not in ("header", "body")]  # an envelope, no columns
+        query = _query([p | {"sample": ""} for p in op["params"] if p["in"] == "query"], out["format"])
+        path = root.path.rstrip("/") + op["path"]
+    elif base:
+        tables = [webtable._rows(t) for t in p.tables]
+        spec_tables = [t for t in tables if t and "항목명(영문)" in t[0]][:2]
+        if len(spec_tables) < 2:
+            return out
+        out["columns"] = [r.get("항목명(국문)", "") for r in spec_tables[1]
+                          if r["항목명(영문)"].lower() not in ("resultcode", "resultmsg", "numofrows", "pageno", "totalcount", "items", "item")]
+        query = _query([{"name": r["항목명(영문)"], "required": r.get("항목구분", "").startswith("필"), "sample": r.get("샘플데이터", "")}
+                        for r in spec_tables[0]], out["format"])
+        path = base.group(1)
+    else:
+        return out
+    out["columns"] = [c[:60] for c in out["columns"] if c][:60]
+    if query is not None and "JSON" in out["format"] and len(query) <= 250 and "{" not in path:
+        out["path"] = f"{path}?{query}"
+    return out

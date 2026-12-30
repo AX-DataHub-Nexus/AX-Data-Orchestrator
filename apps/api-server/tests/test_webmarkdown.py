@@ -2,6 +2,7 @@
 fake HTTP transport; a real call needs a key and is not made here. Pages are hand-written (tests/fixtures/web)."""
 import json
 import logging
+import time
 import uuid
 from pathlib import Path
 
@@ -99,18 +100,45 @@ def test_a_card_list_becomes_a_list_with_one_link_per_item(site):
 @pytest.mark.parametrize("body, want", [
     (b"<nav><a href='/a'>A menu</a></nav>", f"[A menu]({SITE}/a)"),  # nothing but a menu: it is kept
     (b"<nav><p>never closed<p>" + b"word " * 60, "word word"),
+    (b"see <a href='https://evil.example/login'>our page</a> now", "see our page now"),  # another site: the label alone
+    (b"text [click](https://evil.example/x) ![p](https://evil.example/i.png) end", "text click p end"),  # written as Markdown
+    (b"a [b [c] d](https://evil.example/x)", "a [b [c] d] (https://evil.example/x)"),
+    (b"<p>[<b>table.</b>7: 99\xed\x96\x89]</p>", "[ table.7: 99"),  # page text cannot name a table of ours
     (b"<a href='javascript:x()'>go</a> <a href='http://[bad'>x</a>", "go x"),
     (b"<ul><li>one<li><li>two</ul></div></table>", "- one\n- two"),
     (b"<table><tr><th>a</th><th>b</th></tr><tr><td>x|y</td><td>-</td></tr></table>",
      "[table.0: 1행]\n| a | b |\n|---|---|\n| x\\|y | - |"),
 ])
 def test_odd_markup(body, want):
-    assert want in webtable.markdown(body, SITE)[0]
+    assert want in webtable._own_links(webtable.markdown(body, SITE)[0], SITE)
+
+
+@pytest.mark.parametrize("body", [b"<main>" * 20_000 + b"</main>" * 20_000, b"</main>" * 20_000, b"<article></article>" * 20_000])
+def test_many_open_or_closing_regions_take_linear_time(body):
+    """Was quadratic: 20,000 pairs took 18.7 s here (2026-12-30), far longer on 0.1 CPU."""
+    start = time.monotonic()
+    webtable.markdown(body, SITE)
+    assert time.monotonic() - start < 3
+
+
+def test_the_only_main_is_the_text_even_with_stray_closing_tags():
+    body = b"<div>outside</div></main><main><p>" + b"word " * 60 + b"</p></main></main><div>after</div>"
+    md = webtable.markdown(body, SITE)[0]
+    assert md.startswith("word word") and "outside" not in md and "after" not in md
+
+
+def test_a_huge_page_is_read_for_its_tables_only_and_never_sent_out(fire, monkeypatch):
+    body = b"<script></script><table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>"
+    monkeypatch.setattr(webtable, "fetch", lambda url, n: body + b" " * webtable.MD_BYTES)
+    got = webtable.page(f"{SITE}/big", ["a"])
+    assert got["markdown"] == "" and got["tables"][0]["rows"] == 1 and "note" in got
+    monkeypatch.setattr(webtable, "fetch", lambda url, n: b"<script></script>" + b" " * webtable.MD_BYTES)
+    assert webtable.page(f"{SITE}/big", ["a"])["tables"] == [] and not fire.sent
 
 
 def test_long_text_is_cut_and_links_in_the_text_may_be_opened_next(site, monkeypatch):
     page = "<main>" + "".join(f"<p><a href='/n/{i}'>기사 {i}</a> {'가' * 50}</p>" for i in range(400)) + "</main>"
-    monkeypatch.setattr(webtable, "fetch", lambda url: page.encode())
+    monkeypatch.setattr(webtable, "fetch", lambda url, n: page.encode())
     got = read("x")
     assert len(got["markdown"]) < webtable.MAX_MARKDOWN + 20 and got["markdown"].endswith("생략)")
     shown = {x["url"] for x in got["links"]}
@@ -146,6 +174,7 @@ def test_only_a_page_the_reader_finds_empty_goes_to_firecrawl_as_markdown(fire):
     got = read("app")
     assert got["read_by"] == "firecrawl" and "배추 9,800원" in got["markdown"]
     assert [x["url"] for x in got["links"]] == [f"{SITE}/d/1"]  # same site only, as before
+    assert "other.example" not in got["markdown"] and got["markdown"].endswith(") 밖")
     assert fire.sent == [{"url": f"{SITE}/app", "formats": ["markdown"], "onlyMainContent": True, "webBotAuth": True,
                           "parsers": [], "timeout": 30_000}]
     assert fire.used() == 1
@@ -165,6 +194,8 @@ def test_json_rows_are_asked_for_only_when_fields_are_named_and_the_page_has_no_
     httpx.Response(402, json={"error": "Payment Required"}), httpx.Response(429), httpx.Response(500, text="x"),
     httpx.Response(200, text="not json"), httpx.Response(200, json=[]), httpx.ReadTimeout("slow"),
     answer(status=404, markdown="x" * 300), answer(url="https://elsewhere.example/", markdown="x" * 300),
+    answer(url=None, markdown="x" * 300), answer(url="http://www.example.com/app", markdown="x" * 300),
+    answer(url=f"{SITE}/private/app", markdown="x" * 300),  # moved to where robots.txt says no
 ])
 def test_any_firecrawl_failure_falls_back_and_never_shows_the_key(fire, reply, caplog):
     fire.reply = reply
@@ -172,6 +203,27 @@ def test_any_firecrawl_failure_falls_back_and_never_shows_the_key(fire, reply, c
         got = read("app")
     assert len(fire.sent) == 1 and got["title"] == "가격 대시보드" and "read_by" not in got
     assert KEY not in caplog.text and KEY not in json.dumps(got)
+
+
+def test_a_move_inside_the_open_part_of_the_site_is_accepted(fire):
+    fire.reply = answer(url=f"{SITE}/app/", markdown="오늘의 가격 [table.0: 9행]")
+    got = read("app")
+    assert got["read_by"] == "firecrawl" and "[ table.0" in got["markdown"]
+
+
+def test_named_fields_are_few_short_and_no_ones_personal_data(fire):
+    fire.reply = answer(json={"rows": [{"품목": "사과"}]})
+    webtable.page(f"{SITE}/catalog", ["품목", "a.b@c.co.kr", "010-1234-5678", "900101-1234567", "가" * 30, *(f"열{i}" for i in range(20))])
+    names = list(fire.sent[0]["formats"][0]["schema"]["properties"]["rows"]["items"]["properties"])
+    assert names[:3] == ["품목", "가" * 20, "열0"] and len(names) == 10
+
+
+def test_one_workspace_cannot_take_every_slot(fire, monkeypatch, tenant):
+    fire.reply, asked = answer(markdown="내용"), []
+    monkeypatch.setattr(ratelimit, "take", lambda who, name, limit, window: asked.append((who, limit)) or who == "platform")
+    webtable.page(f"{SITE}/app", None, tenant)
+    assert asked == [(tenant, firecrawl.PER_WORKSPACE)] and not fire.sent and fire.used() == 0  # the shared slot is untouched
+    assert freetier.SHARES["firecrawl_credits"][0] == max(5, freetier.FIRECRAWL // 20)
 
 
 def test_no_key_no_call(fire, monkeypatch):
@@ -220,6 +272,18 @@ def test_robots_and_the_address_policy_come_before_firecrawl(fire, monkeypatch):
     ("https://a.example.com/x?access_token=abc", False),
     ("https://a.example.com/x?v=3f9a1c77d0b24e5f8a6b", False),
     ("https://a.example.com/reset/3f9a1c77d0b24e5f8a6b9c1d", False),
+    ("https://a.example.com/invite/123e4567-e89b-42d3-a456-426614174000", False),
+    ("https://a.example.com/p/123e4567-e89b-42d3-a456-426614174000", False),
+    ("https://a.example.com/reset/Ab3dEf9h-Kl2mNo5p_Qr8tUv1x", False),
+    ("https://a.example.com/x?email=kim@example.co.kr&phone=010-1234-5678", False),
+    ("https://a.example.com/x?q=01012345678", False), ("https://a.example.com/x?q=%2B82%2010-1234-5678", False),
+    ("https://a.example.com/x?rrn=900101-1234567", False), ("https://a.example.com/x?q=9001011234567", False),
+    ("https://a.example.com/share/a.b@c.co.kr", False), ("https://a.example.com/u/a.b%2540c.co.kr", False),
+    ("https://a.example.com/x?invite=abc123def456ghi789", False), ("https://a.example.com/x?ticket=7", False),
+    ("https://hooks.slack.com/services/x", False), ("https://api.telegram.org/bot123456:AAH/getMe", False),
+    ("https://a.example.com/unsubscribe?u=7", False), ("https://a.example.com/verify", False),
+    ("https://a.example.com/robots-and-invitations/2026", True), ("https://a.example.com/goods/20261229001234", True),
+    ("https://a.example.com/stat/list?from=20260101&to=20261229&id=1766000000000", True),
     ("https://internal.example.com:8443/x", False),  # on the egress allowlist: ours, not the public web
     ("https://www.linkedin.com/in/someone", False),  # priced by a data provider, not one credit
     ("https://127.0.0.1/x", False), ("https://169.254.169.254/latest", False), ("https://10.0.0.1/", False),

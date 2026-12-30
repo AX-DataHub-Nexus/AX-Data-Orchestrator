@@ -81,6 +81,7 @@ export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; o
   const [error, setError] = useState<unknown>(null)
   const [round, setRound] = useState(0)  // bumped by "다시 가져오기": polls the new run
   const [retrying, setRetrying] = useState(false)
+  const [dailyOn, setDailyOn] = useState(false)
   useEffect(() => {
     let n = 0, stop = false, t: ReturnType<typeof setTimeout>
     const tick = async () => {
@@ -100,6 +101,14 @@ export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; o
     setRetrying(true); setError(null)
     try { await api(`/datasets/${id}/refresh`, { tenant, method: 'POST' }); setLate(false); setD(null); setRound((r) => r + 1) } catch (err) { setError(err) } finally { setRetrying(false) }
   }
+  const daily = async () => {
+    setRetrying(true); setError(null)
+    try {
+      await api(`/datasets/${id}/schedule`, { tenant, method: 'PUT', body: JSON.stringify({ every_hours: 24 }) })
+      setD((x) => x && { ...x, sync_every_hours: 24 })
+      setDailyOn(true)
+    } catch (err) { setError(err) } finally { setRetrying(false) }
+  }
   const st = d?.job_state ?? 'QUEUED'
   const failed = st === 'FAILED' || st === 'CANCELLED'
   return (
@@ -116,9 +125,12 @@ export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; o
           <button type="button" className={`${btn(onAsk ? 'weak' : 'primary', 'sm')} ${TAP}`} onClick={() => navigate(`/app/pipelines?dataset=${id}`)}><Icon name="layers" className="size-4" />데이터 가공하기</button>
           <button type="button" className={`${btn('weak', 'sm')} ${TAP}`} onClick={() => navigate(`/app/api-docs?dataset=${id}`)}><Icon name="code" className="size-4" />API 문서</button>
         </>}
+        {/* an upload or a processed result has no source to fetch again; only people who can edit get to run an import here */}
+        {st === 'COMPLETED' && d?.connection_id && !d.sync_every_hours && <button type="button" className={`${btn('weak', 'sm')} ${TAP}`} disabled={retrying} onClick={() => void daily()}><Icon name="refresh" className="size-4" />매일 새로 가져오기</button>}
         {failed && <button type="button" className={`${btn('primary', 'sm')} ${TAP}`} disabled={retrying} onClick={() => void retry()}>{retrying ? '다시 요청하는 중…' : '다시 가져오기'}</button>}
         <button type="button" className={`${btn('grey', 'sm')} ${TAP}`} onClick={() => navigate('/app/data')}>데이터 화면에서 보기</button>
       </div>
+      {dailyOn && <p role="status" className="text-[13px] text-sub">매일 자동으로 새로 가져와요. 끄려면 데이터 화면에서 이 데이터를 열고 '자동 새로고침'을 끔으로 바꿔 주세요.</p>}
     </div>
   )
 }

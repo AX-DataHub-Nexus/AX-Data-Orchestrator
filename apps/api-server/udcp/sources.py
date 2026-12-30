@@ -4,7 +4,11 @@ Each entry is a connection preset (presets.py merges them), so the console's con
 connection test and dataset ingest work unchanged. Extra fields:
 - key_query: the key goes in this query parameter; key_in_path: the key goes where "{key}" sits in the path
 - signup_url / approval: where the user applies for the key and how long approval takes (the only thing we ask for)
-- topics: search words for find_sources; samples: request shapes the assistant can turn into a dataset
+- topics: words the relevance check (finddata) reads; samples: request shapes the assistant can turn into a dataset
+- steps: how to get the key, in order (else key_steps' general ones); area: "KR" (domestic entries), "US", "nations"
+  (one row a country, nothing below it) or "world"
+- sample extras: example = what the request brings as it stands, region = the only region it covers, region_param = the
+  query parameter that takes a Korean 시·도 name
 - error_markers: (bytes, state) pairs for APIs that answer 200 with an error document
 
 Facts come from each provider's official guide (docs_url), read 2026-12-27. Nothing here is "connected" until a
@@ -22,8 +26,8 @@ def _src(name, category, endpoint, test_path, description, topics, docs_url, sig
                 auth=kw.pop("auth", None) or (["none"] if keyless else ["api_key"]), key_placeholder="", **kw)
 
 
-def _s(title, path, records_path="", page_param=None, notes=""):
-    return {"title": title, "path": path, "records_path": records_path, "page_param": page_param, "notes": notes}
+def _s(title, path, records_path="", page_param=None, notes="", **extra):
+    return {"title": title, "path": path, "records_path": records_path, "page_param": page_param, "notes": notes} | extra
 
 
 # Left out (2026-12-27): KRX (new keys stopped
@@ -44,25 +48,28 @@ SOURCES: dict[str, dict] = {
          "부동산", "관광", "여행", "축제", "상권", "상가", "소상공인", "업종",
          "농산물", "도매시장", "경락", "경매", "수산물", "농수산", "가격"],
         "https://www.data.go.kr/ugs/selectPublicDataUseGuideView.do", "https://www.data.go.kr/",
-        approval="API마다 활용신청 필요 (대부분 개발계정 자동승인)", key_query="serviceKey",
+        approval="API마다 활용신청 필요 (대부분 개발계정 자동승인)", key_query="serviceKey", key_label="일반 인증키 (Decoding)",
+        steps=["아래 신청 페이지를 열고 공공데이터포털에 로그인해요.", "'활용신청'을 누르고 쓰는 목적을 적어 신청해요.",
+               "승인되면 마이페이지에서 '일반 인증키 (Decoding)'를 복사해요.", "아래 칸에 붙여 넣어요."],
         error_markers=_DATA_GO_KR_ERRORS,
         note="키 하나로 여러 API를 쓰지만 API마다 '활용신청'을 해야 해요. 연결 시험에는 기상청 단기예보를 쓰니 그 API도 신청해 주세요. 마이페이지의 일반 인증키(Decoding)를 붙여넣으면 돼요.",
         samples=[
             _s("기상청 단기예보", "/1360000/VilageFcstInfoService_2.0/getVilageFcst?pageNo=1&numOfRows=1000&dataType=JSON&base_date={yesterday}&base_time=2300&nx=55&ny=127",
-               "response.body.items.item", "pageNo", "base_date는 최근 1일 이내({yesterday}·{today} 자리표시가 요청 때 채워짐), base_time은 0200·0500·…·2300 발표시각, nx·ny는 예보 격자. 항목: category, fcstDate, fcstTime, fcstValue"),
+               "response.body.items.item", "pageNo", "base_date는 최근 1일 이내({yesterday}·{today} 자리표시가 요청 때 채워짐), base_time은 0200·0500·…·2300 발표시각, nx·ny는 예보 격자. 항목: category, fcstDate, fcstTime, fcstValue. 날씨 기온 강수", apply="15084084", region="서울", example="서울 부근(격자 55, 127)"),
             _s("에어코리아 시도별 실시간 대기오염", "/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?returnType=json&numOfRows=100&pageNo=1&sidoName=%EC%84%9C%EC%9A%B8&ver=1.0",
-               "response.body.items", "pageNo", "sidoName은 전국·서울·부산 등(URL 인코딩). 에어코리아도 따로 활용신청(심의승인일 수 있음). 항목: stationName, dataTime, pm10Value, pm25Value"),
+               "response.body.items", "pageNo", "sidoName은 전국·서울·부산 등(URL 인코딩). 에어코리아도 따로 활용신청(심의승인일 수 있음). 항목: stationName, dataTime(측정 시각), pm10Value(미세먼지), pm25Value(초미세먼지)", region="서울", region_param="sidoName", apply="15073861"),
             _s("소상공인 상가(상권)정보 행정동별 업소", "/B553077/api/open/sdsc2/storeListInDong?divId=adongCd&key=1168064000&pageNo=1&numOfRows=1000&type=json",
-               "body.items", "pageNo", "divId는 ctprvnCd·signguCd·adongCd, key는 그 코드. indsLclsCd 등으로 업종 필터. 목록 위치는 첫 적재 때 확인"),
+               "body.items", "pageNo", "divId는 ctprvnCd·signguCd·adongCd, key는 그 코드. indsLclsCd 등으로 업종 필터. 상호, 업종, 주소. 목록 위치는 첫 적재 때 확인", region="서울", example="서울 강남구 역삼1동"),
             # 거래정산일자(cond[trd_clcln_ymd::EQ], YYYY-MM-DD) is required; without it the API answers 정상 with 0 rows
             _s("전국 공영도매시장 실시간 경매 (aT)", "/B552845/katRealTime2/trades2?pageNo=1&numOfRows=1000&returnType=json&cond[trd_clcln_ymd::EQ]={yesterday_iso}",
-               "response.body.items.item", "pageNo", "data.go.kr/data/15141808 활용신청 필요. 정산일자 필수(일요일은 경매 없음). 시장·품목 코드로 좁히기: cond[whsl_mrkt_cd::EQ]=110001(서울가락), cond[gds_lclsf_cd::EQ]=08. 항목: scsbd_dt 낙찰일시, whsl_mrkt_nm 시장, corp_nm 법인, gds_sclsf_nm 품목, scsbd_prc 낙찰가, qty 물량, unit_nm 단위, plor_nm 산지"),
+               "response.body.items.item", "pageNo", "data.go.kr/data/15141808 활용신청 필요. 정산일자 필수(일요일은 경매 없음). 시장·품목 코드로 좁히기: cond[whsl_mrkt_cd::EQ]=110001(서울가락), cond[gds_lclsf_cd::EQ]=08. 항목: scsbd_dt 낙찰일시, whsl_mrkt_nm 시장, corp_nm 법인, gds_sclsf_nm 품목, scsbd_prc 낙찰가, qty 물량, unit_nm 단위, plor_nm 산지. 농산물 수산물 도매가격 경락가격, 날짜 가격", example="어제 전국 경매", apply="15141808"),
             _s("부산 국제수산물도매시장 일별 가격", "/6260000/KjMarketCost/getDailyCost?pageNo=1&numOfRows=100&resultType=json",
-               "response.body.items.item", "pageNo", "data.go.kr/data/15058271 활용신청 필요. 목록 위치는 첫 적재 때 확인"),
+               "response.body.items.item", "pageNo", "data.go.kr/data/15058271 활용신청 필요. 수산물 도매가격: 품목, 날짜, 최고가, 최저가, 평균가. 목록 위치는 첫 적재 때 확인",
+               region="부산", apply="15058271"),
             _s("수산물 품목별 수출입 (해양수산부)", "/1192000/select0070List/getselect0070List?pageNo=1&numOfRows=100&type=json",
-               "response.body.items.item", "pageNo", "data.go.kr/data/15056556 활용신청 필요. 목록 위치는 첫 적재 때 확인"),
+               "response.body.items.item", "pageNo", "data.go.kr/data/15056556 활용신청 필요. 목록 위치는 첫 적재 때 확인", apply="15056556"),
             _s("한국관광공사 TourAPI 키워드 검색", "/B551011/KorService2/searchKeyword2?keyword=%EA%B2%BD%EB%B3%B5%EA%B6%81&MobileOS=ETC&MobileApp=UDCP&_type=json&pageNo=1&numOfRows=100",
-               "response.body.items.item", "pageNo", "MobileOS·MobileApp 필수. 축제는 searchFestival2?eventStartDate=YYYYMMDD"),
+               "response.body.items.item", "pageNo", "MobileOS·MobileApp 필수. 축제는 searchFestival2?eventStartDate=YYYYMMDD", example="검색어 '경복궁'"),
         ]),
     "kosis": _src(
         "KOSIS 국가통계포털", KR, "https://kosis.kr/openapi",
@@ -77,7 +84,7 @@ SOURCES: dict[str, dict] = {
             _s("통계표 목록(주제별)", "/statisticsList.do?method=getList&vwCd=MT_ZTITLE&parentId=A&format=json&jsonVD=Y", "",
                None, "parentId로 하위 목록을 따라가 orgId·tblId를 찾아요"),
             _s("통계 수치(통계표 지정)", "/Param/statisticsParameterData.do?method=getList&orgId=101&tblId=DT_1IN1502&objL1=ALL&itmId=ALL&prdSe=Y&newEstPrdCnt=3&format=json&jsonVD=Y",
-               "", None, "orgId·tblId는 통계표, prdSe는 주기(Y/Q/M), newEstPrdCnt는 최근 몇 기간. 행: C1_NM, ITM_NM, PRD_DE, DT, UNIT_NM"),
+               "", None, "orgId·tblId는 통계표, prdSe는 주기(Y/Q/M), newEstPrdCnt는 최근 몇 기간. 행: C1_NM, ITM_NM, PRD_DE, DT, UNIT_NM", example="인구총조사 통계표 하나(DT_1IN1502)"),
         ]),
     "bok_ecos": _src(
         "한국은행 ECOS", KR, "https://ecos.bok.or.kr/api", "/StatisticTableList/{key}/json/kr/1/1/",
@@ -103,9 +110,9 @@ SOURCES: dict[str, dict] = {
         note="회사 코드(corp_code 8자리)가 필요해요. 금액은 쉼표가 든 문자열로 와요.",
         samples=[
             _s("공시 검색", "/list.json?corp_code=00126380&bgn_de={today-30}&end_de={today}&page_no=1&page_count=100",
-               "list", "page_no", "corp_code가 없으면 기간은 3개월까지. page_count 최대 100"),
-            _s("단일회사 주요계정", "/fnlttSinglAcnt.json?corp_code=00126380&bsns_year=2025&reprt_code=11011", "list",
-               None, "reprt_code: 11013 1분기, 11012 반기, 11014 3분기, 11011 사업보고서"),
+               "list", "page_no", "corp_code가 없으면 기간은 3개월까지. page_count 최대 100", example="삼성전자의 최근 30일 공시"),
+            _s("단일회사 주요계정 (재무제표)", "/fnlttSinglAcnt.json?corp_code=00126380&bsns_year=2025&reprt_code=11011", "list",
+               None, "reprt_code: 11013 1분기, 11012 반기, 11014 3분기, 11011 사업보고서. 회사 매출액 영업이익 자산 부채 금액", example="삼성전자 2025년 사업보고서"),
         ]),
     "kakao_local": _src(
         "카카오 로컬", KR, "https://dapi.kakao.com", "/v2/local/search/keyword.json?query=%EC%B9%B4%EC%B9%B4%EC%98%A4&size=1",
@@ -113,10 +120,12 @@ SOURCES: dict[str, dict] = {
         ["장소", "장소검색", "맛집", "매장", "카페", "가게", "위치", "상점", "주소", "좌표", "지오코딩", "POI", "place", "geocoding", "카카오"],
         "https://developers.kakao.com/docs/latest/ko/local/dev-guide", "https://developers.kakao.com/console/app",
         approval="즉시", key_header="Authorization", key_prefix="KakaoAK ", key_label="REST API 키",
+        steps=["카카오디벨로퍼스에 로그인해 앱을 하나 만들어요.", "앱 관리 페이지의 [카카오맵] > [사용 설정]에서 상태를 ON으로 바꿔요.",
+               "앱의 'REST API 키'를 복사해요.", "아래 칸에 붙여 넣어요."],
         note="앱을 만들면 바로 REST API 키가 나와요. 한 번에 15건, 최대 45페이지까지라 한 검색어로 675건까지 받아요.",
         samples=[
             _s("키워드로 장소 검색", "/v2/local/search/keyword.json?query=%EA%B0%95%EB%82%A8%EC%97%AD%20%EC%B9%B4%ED%8E%98&size=15&page=1",
-               "documents", "page", "max_pages는 45 이하. 항목: place_name, category_name, road_address_name, x, y"),
+               "documents", "page", "max_pages는 45 이하. 항목: place_name, category_name, road_address_name(주소), x, y(위치)", example="검색어 '강남역 카페'", region="서울"),
             _s("주소로 좌표 변환", "/v2/local/search/address.json?query=%ED%8C%90%EA%B5%90%EB%A1%9C%20242&size=30&page=1",
                "documents", "page"),
         ]),
@@ -130,7 +139,7 @@ SOURCES: dict[str, dict] = {
         key_label="승인키", error_markers=[(b'"errorCode":"E0001"', "AUTH_FAILED"), (b'"errorCode":"E0014"', "AUTH_FAILED")],
         note="개발승인키는 기간이 지나면 만료돼요. 검색 결과가 9천 건을 넘으면 검색어를 좁혀야 해요.",
         samples=[_s("도로명주소 검색", "/addrlink/addrLinkApi.do?currentPage=1&countPerPage=100&keyword=%ED%8C%90%EA%B5%90%EB%A1%9C&resultType=json",
-                    "results.juso", "currentPage")]),
+                    "results.juso", "currentPage", example="검색어 '판교로'")]),
     "foodsafety": _src(
         "식품안전나라", KR, "https://openapi.foodsafetykorea.go.kr/api", "/{key}/I0490/json/1/1",
         "식품의약품안전처의 식품 회수·판매중지, 조리식품 레시피, 영양 정보 등.",
@@ -150,7 +159,7 @@ SOURCES: dict[str, dict] = {
         "국가별 GDP, 인구, 개발 지표 수천 개의 연도별 시계열. 키 없이 써요.",
         ["GDP", "국내총생산", "인구", "population", "world bank", "세계은행", "국가비교", "개발지표", "indicators",
          "농업", "agriculture", "식량", "food production", "농림어업", "경지", "농산물"],
-        "https://datahelpdesk.worldbank.org/knowledgebase/articles/898581-api-basic-call-structures", approval="즉시",
+        "https://datahelpdesk.worldbank.org/knowledgebase/articles/898581-api-basic-call-structures", approval="즉시", area="nations",
         note="응답이 [메타, 행 목록]이라 목록 위치는 1이에요.",
         samples=[_s("국가별 지표 시계열", "/country/KR;US;JP/indicator/NY.GDP.MKTP.CD?format=json&date=2000:2025&per_page=1000",
                     "1", None, "국가 코드는 ;로 여러 개, 지표 코드 예: SP.POP.TOTL(인구), NY.GDP.PCAP.CD(1인당 GDP)"),
@@ -163,14 +172,14 @@ SOURCES: dict[str, dict] = {
         "환율 (Frankfurter)", GLOBAL, "https://api.frankfurter.dev/v2", "/rates?base=USD&quotes=KRW",
         "유럽중앙은행 등 중앙은행 공시 환율. 키 없이 써요.",
         ["환율", "exchange rate", "currency", "FX", "외환", "달러", "유로", "엔화", "ECB"],
-        "https://frankfurter.dev/", approval="즉시",
+        "https://frankfurter.dev/", approval="즉시", area="nations",
         samples=[_s("기간별 환율", "/rates?from=2026-01-01&to={yesterday_iso}&base=USD&quotes=KRW,JPY,EUR", "", None,
-                    "행: date, base, quote, rate")]),
+                    "행: date(날짜), base(기준 통화), quote(상대 통화), rate(환율)", example="1달러 기준 원·엔·유로, 2026년부터")]),
     "bls": _src(
         "미국 노동통계국 (BLS)", GLOBAL, "https://api.bls.gov/publicAPI/v2/timeseries/data", "/CUUR0000SA0",
         "미국 소비자물가(CPI), 고용, 임금 시계열. 키 없이 하루 25회까지 써요.",
         ["CPI", "미국 물가", "인플레이션", "inflation", "고용", "임금", "wages", "labor", "미국"],
-        "https://www.bls.gov/developers/api_signature_v2.htm", approval="즉시",
+        "https://www.bls.gov/developers/api_signature_v2.htm", approval="즉시", area="US",
         samples=[_s("CPI-U 전체 품목", "/CUUR0000SA0?startyear=2016&endyear=2026", "Results.series.0.data", None,
                     "행: year, period(M01~M12), value")]),
     "un_comtrade": _src(
@@ -179,7 +188,7 @@ SOURCES: dict[str, dict] = {
         "국가별·품목(HS)별 수출입 통계. 미리보기는 키 없이 한 번에 500건까지예요.",
         ["무역", "수출", "수입", "trade", "exports", "imports", "HS코드", "HS code", "교역", "관세",
          "수산물", "fish", "곡물", "cereals", "농산물 수입", "농수산", "식품 수입"],
-        "https://comtradedeveloper.un.org/", approval="즉시",
+        "https://comtradedeveloper.un.org/", approval="즉시", area="nations",
         samples=[_s("한국 수출 상대국별", "/C/A/HS?reporterCode=410&period=2024&flowCode=X&cmdCode=TOTAL", "data", None,
                     "reporterCode 410=한국, flowCode X=수출 M=수입, cmdCode는 HS 코드(TOTAL=전체)"),
                  _s("한국 수산물 수입 (HS 03)", "/C/A/HS?reporterCode=410&period=2023&cmdCode=03&flowCode=M", "data", None,
@@ -197,15 +206,15 @@ SOURCES: dict[str, dict] = {
         note="아이디와 인증키가 둘 다 필요해요. 부류 코드: 100 식량작물, 200 채소류, 300 특용작물, 400 과일류, 500 축산물, 600 수산물.",
         samples=[
             _s("최근일 주요 품목 가격", "/xml.do?action=dailySalesList&p_returntype=json", "price", None, "가장 최근 조사일의 품목별 가격"),
-            _s("일별 부류별 도·소매 가격", "/xml.do?action=dailyPriceByCategoryList&p_product_cls_code=02&p_country_code=1101&p_regday={today_iso}&p_convert_kg_yn=N&p_item_category_code=200&p_returntype=json",
-               "data.item", None, "p_product_cls_code 01 소매 02 도매, p_item_category_code는 부류, p_country_code 1101=서울. 행: item_name, kind_name, rank, unit, dpr1(당일)…"),
+            _s("일별 부류별 도매가격·소매가격", "/xml.do?action=dailyPriceByCategoryList&p_product_cls_code=02&p_country_code=1101&p_regday={today_iso}&p_convert_kg_yn=N&p_item_category_code=200&p_returntype=json",
+               "data.item", None, "농산물 채소류(배추·무·양파 등) 날짜별 가격. p_product_cls_code 01 소매 02 도매, p_item_category_code는 부류, p_country_code 1101=서울. 행: item_name, kind_name, rank(등급), unit, dpr1(당일 가격)…", example="서울 채소류 도매가격", region="서울"),
         ]),
     "fred": _src(
         "FRED 미국 경제데이터", GLOBAL, "https://api.stlouisfed.org/fred", "/series?series_id=GNPCA&file_type=json",
         "세인트루이스 연준의 미국·세계 경제 시계열(금리, 물가, 실업률 등 80만 개).",
         ["미국 금리", "기준금리", "interest rate", "inflation", "실업률", "unemployment", "FRED", "경제 시계열", "미국경제"],
         "https://fred.stlouisfed.org/docs/api/fred/series_observations.html", "https://fredaccount.stlouisfed.org/apikeys",
-        approval="즉시", key_query="api_key", key_label="API 키",
+        approval="즉시", key_query="api_key", key_label="API 키", area="US",
         note="FRED 약관상 키는 워크스페이스마다 각자 발급받아야 해요.",
         samples=[_s("시계열 관측값", "/series/observations?series_id=FEDFUNDS&file_type=json&observation_start=2015-01-01",
                     "observations", None, "series_id 예: FEDFUNDS(연방기금금리), CPIAUCSL(CPI), UNRATE(실업률). 행: date, value")]),
@@ -245,7 +254,7 @@ SOURCES: dict[str, dict] = {
         "https://huggingface.co/docs/dataset-viewer/rows", approval="즉시",
         note="공개 데이터셋만 읽어요(gated·비공개는 아직 안 돼요). 한 번에 100행, parquet로 변환된 데이터셋만 돼요.",
         samples=[_s("데이터셋 행 읽기", "/rows?dataset=stanfordnlp/imdb&config=plain_text&split=train&offset=0&length=100", "rows",
-                    None, "dataset·config·split은 /splits?dataset=… 응답의 값. 행: row.<열 이름>")]),
+                    None, "dataset·config·split은 /splits?dataset=… 응답의 값. 행: row.<열 이름>", example="영화평 데이터셋(imdb)")]),
 }
 
 
@@ -266,20 +275,10 @@ GUIDES: dict[str, dict] = {
 }
 
 
-def _words(q: str) -> list[str]:
-    return [w for w in q.lower().replace(",", " ").split() if len(w) > 1]
-
-
-def find(query: str, limit: int = 6) -> list[tuple[str, dict]]:
-    """Entries ranked by how many of their topics the query mentions (Korean compounds: substring both ways)."""
-    q = query.lower()
-    words = _words(q)
-    scored = []
-    for key, p in (SOURCES | GUIDES).items():
-        hay = [t.lower() for t in p.get("topics", ())] + [p["name"].lower()]
-        score = sum(len(t) if t in q else 1 for t in hay if t in q or any(w in t for w in words))  # longer = specific
-        score += sum(1 for w in words if w in p.get("description", "").lower())
-        if score:
-            scored.append((score, key))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    return [(k, (SOURCES | GUIDES)[k]) for _, k in scored[:limit]]
+def key_steps(src: dict) -> list[str]:
+    """Numbered steps to get a source's key, in the provider's own words where its entry has them."""
+    label = src.get("key_label") or "인증키"
+    if src.get("user_label"):
+        label = f"{src['user_label']}와 {label}"
+    return src.get("steps") or [f"'키 발급받기'로 {src['name']} 페이지를 열고 회원가입이나 로그인을 해요.",
+                                f"안내에 따라 신청하고 {label}을(를) 받아요.", "받은 값을 복사해 아래 칸에 붙여 넣어요."]
