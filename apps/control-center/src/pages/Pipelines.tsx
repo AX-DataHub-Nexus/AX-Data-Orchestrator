@@ -5,6 +5,7 @@ import { Icon } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
 import { Dialog, useConfirm } from '../lib/dialog'
 import { toNum } from '../lib/labels'
+import { useWide } from '../lib/media'
 import { Select } from '../lib/select'
 import { btn, Chip, Empty, ErrorBox, inputSm, PageTitle } from '../lib/ui'
 import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, toB64, readRecipe, planError, invalid } from '../components/pipelines/model'
@@ -29,17 +30,6 @@ const ARIA = {
   'node.a11yDescription.keyboardDisabled': 'Enter로 블록을 골라요. 연결은 블록 설정에서 바꿔요.',
   'node.a11yDescription.ariaLiveMessage': ({ direction }: { direction: string }) => `블록을 ${({ up: '위', down: '아래', left: '왼쪽', right: '오른쪽' } as Record<string, string>)[direction] ?? ''}로 옮겼어요`,
   'edge.a11yDescription.default': 'Enter로 연결을 고르고 Delete로 지워요.',
-}
-const wideQuery = '(min-width: 1024px)'
-function useWide() {
-  const [wide, setWide] = useState(() => matchMedia(wideQuery).matches)
-  useEffect(() => {
-    const m = matchMedia(wideQuery)
-    const on = () => setWide(m.matches)
-    m.addEventListener('change', on)
-    return () => m.removeEventListener('change', on)
-  }, [])
-  return wide
 }
 
 // A toolbar dropdown on <details>: a native disclosure for keyboard and screen readers; picking an item closes it.
