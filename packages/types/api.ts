@@ -1088,6 +1088,319 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ontology": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ontology */
+        get: operations["get_ontology_api_v1_ontology_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Versions */
+        get: operations["list_versions_api_v1_ontology_versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/versions/{vid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Version */
+        get: operations["get_version_api_v1_ontology_versions__vid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Draft
+         * @description The open draft with its proposals, or null.
+         */
+        get: operations["get_draft_api_v1_ontology_draft_get"];
+        /**
+         * Put Draft
+         * @description Replace the whole definition (rename, add or remove by hand).
+         */
+        put: operations["put_draft_api_v1_ontology_draft_put"];
+        /** Create Draft */
+        post: operations["create_draft_api_v1_ontology_draft_post"];
+        /** Discard Draft */
+        delete: operations["discard_draft_api_v1_ontology_draft_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extract
+         * @description Draft proposals from datasets in the background; GET /runs shows progress, GET /draft the result.
+         */
+        post: operations["extract_api_v1_ontology_extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description The last 20 background jobs of the ontology, newest first.
+         */
+        get: operations["list_runs_api_v1_ontology_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft/items/{item_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Item
+         * @description Take the proposal as it is into the draft.
+         */
+        post: operations["accept_item_api_v1_ontology_draft_items__item_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Item
+         * @description Accept with changes: `final` is the whole object, link or rule.
+         */
+        put: operations["edit_item_api_v1_ontology_draft_items__item_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft/items/{item_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Item */
+        post: operations["reject_item_api_v1_ontology_draft_items__item_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft/items/{item_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Item
+         * @description Undo the decision: back to PROPOSED, and out of the draft.
+         */
+        post: operations["reset_item_api_v1_ontology_draft_items__item_id__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Draft
+         * @description Check the draft against every row of the newest data. Passing makes it READY; GET /draft shows `validation`.
+         */
+        post: operations["validate_draft_api_v1_ontology_draft_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/draft/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish
+         * @description Owners and admins, once the check passed (READY). Objects read exactly the dataset versions that were checked.
+         */
+        post: operations["publish_api_v1_ontology_draft_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/objects/{object_type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Objects
+         * @description where=property:operator:value (repeatable, all must hold; operators eq ne gt gte lt lte contains empty not_empty,
+         *     the last two take no value). sort=property or -property.
+         */
+        get: operations["list_objects_api_v1_ontology_objects__object_type__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/objects/{object_type}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Object */
+        get: operations["get_object_api_v1_ontology_objects__object_type___key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/objects/{object_type}/{key}/links/{link}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow Link
+         * @description Objects at the other end. direction=to follows the link as it is defined, from goes back (고객 -> 그 고객의 주문);
+         *     left out, it is worked out from the object type (needed only for a link inside one type).
+         */
+        get: operations["follow_link_api_v1_ontology_objects__object_type___key__links__link__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ontology/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ontology Openapi
+         * @description An OpenAPI 3.1 document of the published ontology, typed per object type, for an API token with the 'ontology' scope.
+         */
+        get: operations["ontology_openapi_api_v1_ontology_openapi_json_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/api-tokens": {
         parameters: {
             query?: never;
@@ -1601,6 +1914,47 @@ export interface components {
             /** Token */
             token: string;
         };
+        /**
+         * Binding
+         * @description What one published object type reads. error_code: the newest data did not pass, so an earlier version is served.
+         */
+        Binding: {
+            /**
+             * Object Type Id
+             * Format: uuid
+             */
+            object_type_id: string;
+            /**
+             * Dataset Id
+             * Format: uuid
+             */
+            dataset_id: string;
+            /**
+             * Dataset Version Id
+             * Format: uuid
+             */
+            dataset_version_id: string;
+            /** Row Count */
+            row_count: number;
+            /**
+             * Data At
+             * Format: date-time
+             */
+            data_at: string;
+            /** Truncated */
+            truncated: boolean | null;
+            /** Newer Data */
+            newer_data: boolean;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Message */
+            error_message: string | null;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+        };
         /** BriefIn */
         BriefIn: {
             /** Title */
@@ -1627,6 +1981,13 @@ export interface components {
             model?: string | null;
             /** Conversation Id */
             conversation_id?: string | null;
+        };
+        /** ColumnPair */
+        ColumnPair: {
+            /** From Column */
+            from_column: string;
+            /** To Column */
+            to_column: string;
         };
         /** Config */
         Config: {
@@ -1761,10 +2122,89 @@ export interface components {
             /** Key Columns */
             key_columns?: string[];
         };
+        /** Definition */
+        Definition: {
+            /** Object Types */
+            object_types?: components["schemas"]["ObjectType"][];
+            /** Link Types */
+            link_types?: components["schemas"]["LinkType"][];
+        };
+        /** DefinitionIn */
+        DefinitionIn: {
+            /** Row Version */
+            row_version: number;
+            definition: components["schemas"]["Definition"];
+        };
         /** DeleteIn */
         DeleteIn: {
             /** Confirm */
             confirm: string;
+        };
+        /**
+         * Derived
+         * @description A value computed from other properties of the same object. b or value is the second operand.
+         *     add|sub|mul|div: numbers · concat: text · year|month: of a date (month is '2026-12') ·
+         *     if: when `a cmp value` holds then `then`, else `otherwise`.
+         */
+        Derived: {
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "add" | "sub" | "mul" | "div" | "concat" | "year" | "month" | "if";
+            /** A */
+            a: string;
+            /** B */
+            b?: string | null;
+            /** Value */
+            value?: string | number | boolean | null;
+            /** Cmp */
+            cmp?: ("eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "contains" | "empty" | "not_empty") | null;
+            /** Then */
+            then?: string | number | boolean | null;
+            /** Otherwise */
+            otherwise?: string | number | boolean | null;
+        };
+        /** DraftIn */
+        DraftIn: {
+            /** From Version Id */
+            from_version_id?: string | null;
+        };
+        /** DraftOut */
+        DraftOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "DRAFT" | "READY";
+            /** Row Version */
+            row_version: number;
+            definition: components["schemas"]["Definition"];
+            validation: components["schemas"]["Validation"] | null;
+            /** Items */
+            items: components["schemas"]["Item"][];
+        };
+        /** DraftRef */
+        DraftRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "DRAFT" | "READY";
+            /** Row Version */
+            row_version: number;
         };
         /** Edge */
         Edge: {
@@ -1774,6 +2214,60 @@ export interface components {
             target: string;
             /** Targethandle */
             targetHandle?: string | null;
+        };
+        /**
+         * Evidence
+         * @description Why it was proposed. Which fields are set depends on the kind.
+         */
+        Evidence: {
+            /**
+             * Ai
+             * @default false
+             */
+            ai: boolean;
+            /** Dataset */
+            dataset?: string | null;
+            /** Dataset Version Id */
+            dataset_version_id?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /** Truncated */
+            truncated?: boolean | null;
+            /** Key Checked Rows */
+            key_checked_rows?: number | null;
+            /** Other Keys */
+            other_keys?: string[] | null;
+            /** Not Object */
+            not_object?: string | null;
+            /** By */
+            by?: ("foreign_key" | "name" | "values") | null;
+            /** Matched */
+            matched?: number | null;
+            /** Inclusion */
+            inclusion?: number | null;
+            /** Verified */
+            verified?: boolean | null;
+            /** Broken */
+            broken?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ExtractIn */
+        ExtractIn: {
+            /** Dataset Ids */
+            dataset_ids?: string[] | null;
+            /**
+             * Ai
+             * @default true
+             */
+            ai: boolean;
+        };
+        /** FinalIn */
+        FinalIn: {
+            /** Row Version */
+            row_version: number;
+            /** Final */
+            final: components["schemas"]["ObjectType"] | components["schemas"]["LinkType"] | components["schemas"]["RuleProposal"];
         };
         /** Graph */
         Graph: {
@@ -1810,6 +2304,73 @@ export interface components {
              */
             role: "admin" | "editor" | "viewer";
         };
+        /** Issue */
+        Issue: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Target Id */
+            target_id?: string | null;
+            /** Property */
+            property?: string | null;
+            /** Count */
+            count?: number | null;
+        };
+        /** Item */
+        Item: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "object" | "link" | "rule";
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "rule" | "ai";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "PROPOSED" | "ACCEPTED" | "EDITED" | "REJECTED" | "SUPERSEDED";
+            /** Row Version */
+            row_version: number;
+            /** Proposed */
+            proposed: components["schemas"]["ObjectType"] | components["schemas"]["LinkType"] | components["schemas"]["RuleProposal"];
+            /** Final */
+            final: components["schemas"]["ObjectType"] | components["schemas"]["LinkType"] | components["schemas"]["RuleProposal"] | null;
+            evidence: components["schemas"]["Evidence"];
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ItemResult */
+        ItemResult: {
+            item: components["schemas"]["Item"];
+            draft: components["schemas"]["DraftRef"];
+            /** Reopened */
+            reopened: string[];
+        };
+        /** JobOut */
+        JobOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Already Queued */
+            already_queued: boolean;
+        };
         /** KeyIn */
         KeyIn: {
             /**
@@ -1817,6 +2378,103 @@ export interface components {
              * Format: password
              */
             key: string;
+        };
+        /** LinkCheck */
+        LinkCheck: {
+            /**
+             * Link Id
+             * Format: uuid
+             */
+            link_id: string;
+            /** Rows */
+            rows: number;
+            /** Matched */
+            matched: number;
+            /** Verified */
+            verified: boolean;
+        };
+        /** LinkRef */
+        LinkRef: {
+            /** Link */
+            link: string;
+            /** Label */
+            label: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "to" | "from";
+            /** Object Type */
+            object_type: string;
+            /** Many */
+            many: boolean;
+        };
+        /**
+         * LinkType
+         * @description from -> to, each `from` object has at most one `to` object. N:M is an object type of its own with two links.
+         */
+        LinkType: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id?: string;
+            /** Api Name */
+            api_name: string;
+            /** Label */
+            label: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * From Id
+             * Format: uuid
+             */
+            from_id: string;
+            /**
+             * To Id
+             * Format: uuid
+             */
+            to_id: string;
+            /** On */
+            on: components["schemas"]["ColumnPair"][];
+            /**
+             * Cardinality
+             * @default N:1
+             * @enum {string}
+             */
+            cardinality: "1:1" | "N:1";
+        };
+        /** LinkedPage */
+        LinkedPage: {
+            /** Object Type */
+            object_type: string;
+            /** Items */
+            items: components["schemas"]["ObjectOut"][];
+            /** Total */
+            total: number;
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Ontology Version */
+            ontology_version: number;
+            /**
+             * Dataset Version Id
+             * Format: uuid
+             */
+            dataset_version_id: string;
+            /** Truncated */
+            truncated: boolean | null;
+            /** Link */
+            link: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "to" | "from";
+            /** Verified */
+            verified: boolean;
         };
         /** Node */
         Node: {
@@ -1844,6 +2502,105 @@ export interface components {
             /** Job Failures */
             job_failures: boolean;
         };
+        /** ObjectDetail */
+        ObjectDetail: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Properties */
+            properties: {
+                [key: string]: unknown;
+            };
+            /** Violations */
+            violations: components["schemas"]["Violation"][];
+            /** Object Type */
+            object_type: string;
+            /** Links */
+            links: components["schemas"]["LinkRef"][];
+            /** Ontology Version */
+            ontology_version: number;
+            /**
+             * Dataset Version Id
+             * Format: uuid
+             */
+            dataset_version_id: string;
+            /** Truncated */
+            truncated: boolean | null;
+        };
+        /** ObjectOut */
+        ObjectOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Properties */
+            properties: {
+                [key: string]: unknown;
+            };
+            /** Violations */
+            violations: components["schemas"]["Violation"][];
+        };
+        /** ObjectPage */
+        ObjectPage: {
+            /** Object Type */
+            object_type: string;
+            /** Items */
+            items: components["schemas"]["ObjectOut"][];
+            /** Total */
+            total: number;
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Ontology Version */
+            ontology_version: number;
+            /**
+             * Dataset Version Id
+             * Format: uuid
+             */
+            dataset_version_id: string;
+            /** Truncated */
+            truncated: boolean | null;
+        };
+        /** ObjectType */
+        ObjectType: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id?: string;
+            /** Api Name */
+            api_name: string;
+            /** Label */
+            label: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Dataset Id
+             * Format: uuid
+             */
+            dataset_id: string;
+            /** Key */
+            key: string[];
+            /** Title Property */
+            title_property?: string | null;
+            /** Properties */
+            properties: components["schemas"]["Property"][];
+            /** Rules */
+            rules?: components["schemas"]["Rule"][];
+        };
+        /**
+         * OntologyOut
+         * @description version is null until something is published.
+         */
+        OntologyOut: {
+            version: components["schemas"]["VersionOut"] | null;
+            definition: components["schemas"]["Definition"] | null;
+            /** Bindings */
+            bindings: components["schemas"]["Binding"][];
+        };
         /** PipelineIn */
         PipelineIn: {
             /** Name */
@@ -1853,6 +2610,41 @@ export interface components {
             row_version?: number | null;
             /** Proposal Id */
             proposal_id?: string | null;
+        };
+        /** Property */
+        Property: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id?: string;
+            /** Api Name */
+            api_name: string;
+            /** Label */
+            label: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Source Column */
+            source_column?: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "integer" | "number" | "boolean" | "date" | "datetime" | "enum" | "json";
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /**
+             * Pii
+             * @default false
+             */
+            pii: boolean;
+            derived?: components["schemas"]["Derived"] | null;
         };
         /** ReasonIn */
         ReasonIn: {
@@ -1874,11 +2666,97 @@ export interface components {
              */
             role: "owner" | "admin" | "editor" | "viewer";
         };
+        /** RowVersion */
+        RowVersion: {
+            /** Row Version */
+            row_version: number;
+        };
+        /**
+         * Rule
+         * @description required · range (min and/or max) · allowed (values) · compare (property op other). Shown, never enforced here.
+         */
+        Rule: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id?: string;
+            /** Label */
+            label: string;
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "warn" | "block";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "required" | "range" | "allowed" | "compare";
+            /** Property */
+            property: string;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Values */
+            values?: (string | number | boolean)[] | null;
+            /** Op */
+            op?: ("eq" | "ne" | "gt" | "gte" | "lt" | "lte") | null;
+            /** Other */
+            other?: string | null;
+        };
+        /**
+         * RuleProposal
+         * @description A business rule proposed on its own (AI): accepting adds it to that object type.
+         */
+        RuleProposal: {
+            /**
+             * Object Type Id
+             * Format: uuid
+             */
+            object_type_id: string;
+            rule: components["schemas"]["Rule"];
+        };
         /** RunIn */
         RunIn: {
             graph: components["schemas"]["Graph"];
             /** Node Id */
             node_id?: string | null;
+        };
+        /** RunOut */
+        RunOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ontology.extract" | "ontology.validate" | "ontology.bind";
+            /** State */
+            state: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Message */
+            error_message: string | null;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ScheduleIn */
         ScheduleIn: {
@@ -1957,7 +2835,7 @@ export interface components {
              * Scopes
              * @default []
              */
-            scopes: ("datasets" | "pipelines" | "connections" | "briefs" | "assistant")[];
+            scopes: ("datasets" | "pipelines" | "connections" | "briefs" | "assistant" | "ontology")[];
             /**
              * Dataset Ids
              * @default []
@@ -1979,6 +2857,26 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** Validation */
+        Validation: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Ok */
+            ok: boolean;
+            /** Bindings */
+            bindings: {
+                [key: string]: string;
+            };
+            /** Errors */
+            errors: components["schemas"]["Issue"][];
+            /** Warnings */
+            warnings: components["schemas"]["Issue"][];
+            /** Links */
+            links: components["schemas"]["LinkCheck"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1991,6 +2889,82 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VersionDetail */
+        VersionDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "DRAFT" | "READY" | "PUBLISHED" | "RETIRED" | "DISCARDED";
+            /** Object Types */
+            object_types: number;
+            /** Link Types */
+            link_types: number;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Published By */
+            published_by: string | null;
+            /** Published At */
+            published_at: string | null;
+            definition: components["schemas"]["Definition"];
+        };
+        /** VersionOut */
+        VersionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "DRAFT" | "READY" | "PUBLISHED" | "RETIRED" | "DISCARDED";
+            /** Object Types */
+            object_types: number;
+            /** Link Types */
+            link_types: number;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Published By */
+            published_by: string | null;
+            /** Published At */
+            published_at: string | null;
+        };
+        /** Violation */
+        Violation: {
+            /**
+             * Rule Id
+             * Format: uuid
+             */
+            rule_id: string;
+            /** Label */
+            label: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warn" | "block";
         };
     };
     responses: never;
@@ -4463,6 +5437,674 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ontology_api_v1_ontology_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OntologyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_v1_ontology_versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_api_v1_ontology_versions__vid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_ontology_draft_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_draft_api_v1_ontology_draft_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefinitionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_draft_api_v1_ontology_draft_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_api_v1_ontology_draft_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extract_api_v1_ontology_extract_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_v1_ontology_runs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_item_api_v1_ontology_draft_items__item_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_item_api_v1_ontology_draft_items__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_item_api_v1_ontology_draft_items__item_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_item_api_v1_ontology_draft_items__item_id__reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    validate_draft_api_v1_ontology_draft_validate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_api_v1_ontology_draft_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OntologyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_objects_api_v1_ontology_objects__object_type__get: {
+        parameters: {
+            query?: {
+                where?: string[];
+                sort?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                object_type: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_object_api_v1_ontology_objects__object_type___key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                object_type: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_link_api_v1_ontology_objects__object_type___key__links__link__get: {
+        parameters: {
+            query?: {
+                direction?: ("to" | "from") | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                object_type: string;
+                key: string;
+                link: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ontology_openapi_api_v1_ontology_openapi_json_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

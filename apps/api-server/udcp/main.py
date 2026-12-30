@@ -38,6 +38,7 @@ from .browse import router as browse_router
 from .tuning import router as tuning_router
 from .billing import router as billing_router
 from .pipelines import router as pipelines_router
+from .ontology import router as ontology_router
 from .apitokens import router as apitokens_router
 from .webhooks import router as webhooks_router
 from .moderation import router as moderation_router
@@ -306,6 +307,7 @@ app.include_router(browse_router)
 app.include_router(tuning_router)
 app.include_router(billing_router)
 app.include_router(pipelines_router)
+app.include_router(ontology_router)
 app.include_router(apitokens_router)
 app.include_router(webhooks_router)
 app.include_router(platform_admin_router)

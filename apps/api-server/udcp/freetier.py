@@ -60,6 +60,7 @@ OVERHEAD = 1500  # bytes per outbound request beyond headers and body: TCP/TLS h
 S3_CLASS = {"PUT": "r2_class_a", "POST": "r2_class_a", "LIST": "r2_class_a", "GET": "r2_class_b", "HEAD": "r2_class_b"}
 ESSENTIAL = ("/api/v1/health", "/api/v1/auth/")
 DOWNLOADS = ("/export.", "/rows")
+SOFT_ONLY = ("/api/v1/ontology/objects/",)  # stop at the soft limit like downloads, but take no heavy slot: a screen reads several
 HEAVY_SLOTS = 2  # downloads and API-token calls at once per process (review H-1): the door check stays meaningful
 IP_LIMITED = ("/api/v1/health", "/api/v1/auth/session")  # cheap anonymous calls, per client IP (review M-3)
 IP_RATE = 60  # a minute
@@ -289,7 +290,7 @@ class EgressMeter:
             except Exception as e:  # noqa: BLE001  cannot tell how much is left: refuse (fail closed)
                 log.warning("free-tier level unreadable (%s)", type(e).__name__)
                 return await self._refuse(send)
-            if g >= EGRESS_HARD or (g >= EGRESS_SOFT and heavy):
+            if g >= EGRESS_HARD or (g >= EGRESS_SOFT and (heavy or path.startswith(SOFT_ONLY))):
                 n = await self._refuse(send)
                 return await run_in_threadpool(record, n)
         if heavy:

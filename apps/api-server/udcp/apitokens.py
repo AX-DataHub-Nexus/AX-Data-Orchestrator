@@ -27,7 +27,7 @@ class TokenIn(BaseModel):
     role: Literal["editor", "viewer"] = "viewer"
     days: int = Field(default=90, ge=1, le=365)
     # empty: every workspace API the role allows; otherwise only these areas (/api/v1/<scope>...)
-    scopes: list[Literal["datasets", "pipelines", "connections", "briefs", "assistant"]] = Field(default=[], max_length=5)
+    scopes: list[Literal["datasets", "pipelines", "connections", "briefs", "assistant", "ontology"]] = Field(default=[], max_length=6)
     # only these datasets (/api/v1/datasets/<id>...): stored as 'datasets/<id>' scopes (0033); not the dataset list
     dataset_ids: list[uuid.UUID] = Field(default=[], max_length=20)
 

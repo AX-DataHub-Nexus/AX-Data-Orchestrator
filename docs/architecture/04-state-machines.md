@@ -140,6 +140,23 @@ NOT_CHECKED → PASSED · WARNING · FAILED. 규칙이 변경되면 NOT_CHECKED�
 - CLOSED는 종료 상태다. 닫힌 대화에 보낸 메시지는 `AI.CONVERSATION_CLOSED`(409)로 거절되고, 새 대화는 막지 않는다.
 - 전이는 `udcp.state_machine.transition`으로만 하고(트리거 `conversations_guard_state`), 감사 이벤트에는 횟수·분류·시각만 남긴다(메시지 원문 없음).
 
+### 2.9 온톨로지 정의와 제안 상태 (ADR-0019)
+| ontology_version from | to |
+|---|---|
+| DRAFT | READY [`ontology.validate` 통과(reason `validate.passed`)] · DISCARDED [사람이 버림] |
+| READY | PUBLISHED [owner·admin] · DRAFT [다시 편집 또는 검사 실패] · DISCARDED |
+| PUBLISHED | RETIRED [새 버전 게시와 같은 트랜잭션] |
+| RETIRED / DISCARDED | (종료) |
+
+| ontology_proposal_item from | to |
+|---|---|
+| PROPOSED | ACCEPTED · EDITED [고쳐서 승인] · REJECTED · SUPERSEDED [다시 추출(reason `extract.superseded`)] |
+| ACCEPTED / EDITED / REJECTED | PROPOSED [되돌리기] |
+| SUPERSEDED | (종료) |
+
+- 워크스페이스당 PUBLISHED는 하나, 열린 초안(DRAFT·READY)도 하나다. 온톨로지를 바꾸는 요청과 작업은 워크스페이스 단위 advisory lock(`ontology.lock`)으로 줄을 선다.
+- 검사 중이라는 상태는 없다. 검사 작업은 시작할 때의 `row_version`과 다르면 결과를 버린다.
+
 ## 3. 이벤트 계약
 `udcp.state.changed` (CloudEvents): `{entity_type, entity_id, from, to, reason_code, actor, trace_id, occurred_at, row_version}`. 소비자는 `(entity_id, row_version)`으로 순서와 중복을 판정한다.
 
