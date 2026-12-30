@@ -6,6 +6,7 @@ State changes go through state_machine.transition() (hard rule 4).
 """
 import base64
 import hmac
+import logging
 import json
 import re
 import ssl
@@ -30,6 +31,7 @@ from .presets import PRESETS, SLACK_ERRORS, public
 from .sources import SOURCES
 from .state_machine import transition
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1")
 EDITORS = {"owner", "admin", "editor"}
 AuthType = Literal["api_key", "bearer", "basic", "oauth2", "none"]  # oauth2: client credentials grant
@@ -594,9 +596,15 @@ def _key_is_known_good(ctx: TenantCtx, conn, secret: dict) -> bool:
                                 "and (v.expires_at is null or v.expires_at > now()) limit 10"),
                            {"p": conn["preset"], "c": conn["id"]}).all()
     mine = plain_key(secret["value"]).encode()
-    return any(hmac.compare_digest(mine, plain_key(vault.unseal(
-        vault.Sealed(o.kek_id, bytes(o.wrapped_dek), bytes(o.ciphertext)), vault.aad(ctx.tenant_id, o.id, o.version))["value"]).encode())
-        for o in others)
+    for o in others:
+        try:
+            theirs = vault.unseal(vault.Sealed(o.kek_id, bytes(o.wrapped_dek), bytes(o.ciphertext)), vault.aad(ctx.tenant_id, o.id, o.version))
+        except Exception as e:  # noqa: BLE001 - another connection's broken secret says nothing about this one
+            log.warning("sibling secret of %s cannot be opened: %s", o.id, type(e).__name__)
+            continue
+        if hmac.compare_digest(mine, plain_key(theirs["value"]).encode()):
+            return True
+    return False
 
 
 @router.post("/connections/{cid}/test")
