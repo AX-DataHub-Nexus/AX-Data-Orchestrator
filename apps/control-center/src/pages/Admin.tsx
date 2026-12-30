@@ -5,9 +5,10 @@ import { Icon, type IconName } from '../lib/icons'
 import { navigate, usePath } from '../lib/nav'
 import { Tabs } from '../lib/tabs'
 import { Toaster } from '../lib/toast'
-import { btn, Empty, ErrorBox, skip, Skeleton } from '../lib/ui'
+import { STATUS_HREF } from '../lib/operator'
+import { btn, Empty, ErrorBox, skip } from '../lib/ui'
 import { Dashboard } from './admin/Dashboard'
-import { A } from './admin/kit'
+import { A, Boundary, Loading } from './admin/kit'
 import { AuditLog, JobDetailPage, Jobs, MailPage, OperatorLog, SystemPage } from './admin/Ops'
 import { Blocks, MemberDetail, Members, SignupPage } from './admin/People'
 import { UsagePage, WorkspaceDetail, Workspaces } from './admin/Workspaces'
@@ -33,12 +34,16 @@ const TABS: Record<string, [string, string][]> = {
 }
 const PARENT: Record<string, string> = { mail: 'system', signup: 'system', blocks: 'members' }
 
+// a broken escape in the address (/admin/members/%E0) is an address nobody has, not a crash
+const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return null } }
+
 type Route = { section: Item; here: string; sub?: string; tabs?: [string, string][]; page: ReactNode }
 function route(path: string): Route | null {
   const [, , sec = '', id] = path.replace(/\/+$/, '').split('/')
   const section = ITEMS.find((i) => i.to === (sec ? `/admin/${PARENT[sec] ?? sec}` : '/admin'))
   if (!section) return null
-  const d = id ? decodeURIComponent(id) : undefined
+  const d = id ? decode(id) : undefined
+  if (d === null) return null
   const pages: Record<string, ReactNode> = {
     '': <Dashboard />, usage: <UsagePage />, mail: <MailPage />, system: <SystemPage />, blocks: <Blocks />, signup: <SignupPage />,
     members: d ? <MemberDetail key={d} sub={d} /> : <Members />, workspaces: d ? <WorkspaceDetail key={d} id={d} /> : <Workspaces />,
@@ -90,6 +95,7 @@ export function Admin() {
     if (drawer && d && !d.open) d.showModal()
     if (!drawer && d?.open) d.close()
   }, [drawer])
+  useEffect(() => setDrawer(false), [path])  // the back button leaves the drawer's page: close it too
   const r = route(path)
   const title = !r ? '없는 화면' : r.sub === '상세' ? `${r.section.label} 상세` : r.sub ?? r.section.label
   const tab = r?.tabs?.find(([to]) => to === r.here)?.[1]
@@ -104,7 +110,6 @@ export function Admin() {
   }
   const account = (
     <div className="border-t border-grey-100 p-3">
-      <p className="px-3 pt-1 text-[12px] text-sub">시각은 한국 시간이에요 (UTC 표시 제외)</p>
       <p className="truncate px-3 py-1.5 text-[12px] text-sub" title={me?.email ?? ''}>{me?.email}</p>
       <a href="/app" onClick={(e) => { e.preventDefault(); navigate('/app') }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body hover:bg-grey-50"><Icon name="arrow" className="size-[18px] text-sub" />콘솔로</a>
       <button className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] font-medium text-body hover:bg-grey-50" onClick={() => void logout()}><Icon name="logout" className="size-[18px] text-sub" />로그아웃</button>
@@ -133,7 +138,7 @@ export function Admin() {
           <button onClick={() => setDrawer(true)} aria-label="메뉴 열기" aria-expanded={drawer} className="grid size-11 place-items-center rounded-lg text-body active:bg-grey-100"><Icon name="menu" className="size-5" /></button>
           <span className="truncate text-[15px] font-bold">{title}</span>
         </header>
-        <main id="main" tabIndex={-1} className="mx-auto grid max-w-[1100px] grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 py-4 outline-none sm:px-5 md:gap-5 md:px-8 md:py-8">
+        <main id="main" tabIndex={-1} className="mx-auto grid max-w-[1280px] grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 py-4 outline-none sm:px-5 md:px-8 md:py-6">
           <nav aria-label="현재 위치" className={`text-[13px] text-sub ${r?.sub ? '' : 'max-md:hidden'}`}>
             <ol className="flex flex-wrap items-center gap-1">
               <li><A to="/admin" className="hover:underline">운영자 콘솔</A></li>
@@ -141,15 +146,16 @@ export function Admin() {
               {r?.sub && <li className="flex items-center gap-1"><Icon name="chevron" className="size-3" /><span aria-current="page">{r.sub}</span></li>}
             </ol>
           </nav>
-          {error ? <ErrorBox error={error} onRetry={() => { setError(null); api<Me>('/me').then(setMe, setError) }} />
-            : !me ? <div role="status" aria-label="불러오는 중이에요" className="grid gap-4"><Skeleton className="h-10 w-48" /><Skeleton className="h-28" count={3} /></div>
+          {error ? <ErrorBox error={error} onRetry={() => { setError(null); api<Me>('/me').then(setMe, setError) }} action={<a href={STATUS_HREF} className={btn('grey', 'sm')}>공개 상태 페이지</a>} />
+            : !me ? <Loading />
             : r?.tabs ? (
               <>
                 <h1 className="text-[26px] font-bold leading-tight tracking-tight max-md:sr-only">{r.section.label}</h1>
-                <Tabs label={r.section.label} tabs={r.tabs} value={r.here} onChange={openTab} panelClassName="grid grid-cols-[minmax(0,1fr)] gap-4 md:gap-5">{r.page}</Tabs>
+                <Tabs label={r.section.label} tabs={r.tabs} value={r.here} onChange={openTab} panelClassName="grid grid-cols-[minmax(0,1fr)] gap-4"><Boundary key={r.here}>{r.page}</Boundary></Tabs>
               </>
-            ) : r ? r.page
+            ) : r ? <Boundary key={path}>{r.page}</Boundary>
             : <Empty icon="x" title="없는 화면이에요" body="주소가 바뀌었거나 잘못 입력됐어요." action={<button className={btn()} onClick={() => navigate('/admin')}>대시보드로</button>} />}
+          <p className="text-[12px] text-sub">시각은 모두 한국 시간(KST)이에요. UTC라고 적힌 것만 세계 표준시예요.</p>
         </main>
       </div>
       <Toaster />

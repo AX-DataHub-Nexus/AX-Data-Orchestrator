@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { download } from '../../lib/api'
 import { toast } from '../../lib/toast'
 import { btn, Chip, ROLE_KO } from '../../lib/ui'
-import { A, bytes, Card, Facts, filterInput, filterLabel, filters, Id, JobChip, JobError, Load, NoRows, nowrap, num, post, qs, ReasonDialog, SearchBox, STATE_KO, Table, Title, useGet, useSearch, when, type Action, type Paged } from './kit'
+import { A, bytes, Card, DateInput, Facts, filterInput, filterLabel, filters, Id, JobChip, JobError, Load, long, NoRows, nowrap, num, post, qs, ReasonDialog, Refresh, SearchBox, STATE_KO, Table, Title, useGet, useSearch, when, why, type Action, type Paged } from './kit'
 
 type Ws = { id: string; slug: string; name: string; state: string; created_at: string; owner_email: string | null; members: number; bytes: number }
 type WsDetail = {
@@ -30,7 +30,7 @@ export function Workspaces() {
   const [action, setAction] = useState<Action | null>(null)
   return (
     <>
-      <Title h1="워크스페이스" sub="삭제된 곳은 빼고 보여요. 저장 용량은 데이터셋 버전을 모두 더한 값이에요." />
+      <Title h1="워크스페이스" sub="삭제된 곳은 빼고 보여요. 저장 용량은 데이터셋 버전을 모두 더한 값이에요." action={<Refresh get={get} />} />
       <div className={filters}>
         <SearchBox label="주소, 이름, 만든 사람 이메일" value={q} onSearch={(v) => set({ q: v })} />
         <label className={`${filterLabel} max-md:col-span-2`}>상태
@@ -44,15 +44,15 @@ export function Workspaces() {
         cols={[
           { label: '주소', sort: 'slug', render: (r) => <A to={`/admin/workspaces/${r.id}`}>{r.slug}</A>, className: nowrap },
           { label: '상태', render: (r) => <Chip tone={stateTone(r.state)}>{STATE_KO[r.state] ?? r.state}</Chip> },
-          { label: '이름', render: (r) => r.name },
-          { label: '만든 사람', render: (r) => r.owner_email ?? '—', className: 'min-w-[180px] break-all' },
-          { label: '멤버', sort: 'members', render: (r) => r.members },
-          { label: '저장', sort: 'bytes', render: (r) => bytes(r.bytes), className: nowrap },
+          { label: '이름', render: (r) => r.name, className: long, wide: true },
+          { label: '만든 사람', render: (r) => r.owner_email ?? '—', className: long, wide: true },
+          { label: '멤버', sort: 'members', render: (r) => num(r.members), right: true },
+          { label: '저장', sort: 'bytes', render: (r) => bytes(r.bytes), className: nowrap, right: true },
           { label: '만든 날', sort: 'created_at', render: (r) => when(r.created_at), className: nowrap },
           { label: '동작', render: (r) => (r.state === 'ACTIVE' || r.state === 'SUSPENDED') && (
             <button className={btn(r.state === 'ACTIVE' ? 'grey' : 'primary', 'sm')} onClick={() => setAction(suspendAction(r))}>{r.state === 'ACTIVE' ? '정지' : '다시 열기'}</button>) },
         ]} />
-      <ReasonDialog action={action} onClose={(changed) => { setAction(null); if (changed) get.reload() }} />
+      <ReasonDialog action={action} onClose={() => setAction(null)} onChanged={get.reload} />
     </>
   )
 }
@@ -62,19 +62,20 @@ export function WorkspaceDetail({ id }: { id: string }) {
   const [action, setAction] = useState<Action | null>(null)
   return (
     <>
-      <Load get={get}>{({ workspace: w, ...data }) => (
+      <Load get={get} missing="/admin/workspaces">{({ workspace: w, ...data }) => (
         <>
           <Title title={w.name} sub={<span className="inline-flex flex-wrap items-center gap-2">{w.slug}<Chip tone={stateTone(w.state)}>{STATE_KO[w.state] ?? w.state}</Chip></span>}
-            action={(w.state === 'ACTIVE' || w.state === 'SUSPENDED') && <button className={btn(w.state === 'ACTIVE' ? 'danger' : 'primary', 'sm')} onClick={() => setAction(suspendAction(w))}>{w.state === 'ACTIVE' ? '정지' : '다시 열기'}</button>} />
+            action={<><Refresh get={get} />{(w.state === 'ACTIVE' || w.state === 'SUSPENDED') && <button className={btn(w.state === 'ACTIVE' ? 'danger' : 'primary', 'sm')} onClick={() => setAction(suspendAction(w))}>{w.state === 'ACTIVE' ? '정지' : '다시 열기'}</button>}</>} />
           <Card title="요약">
             <Facts rows={[
               ['만든 사람', w.owner_email ?? '—'], ['만든 날', when(w.created_at)], ...(w.delete_after ? [['삭제 예정일', when(w.delete_after)] as [string, string]] : []),
-              ['멤버', `${w.members}명`], ['데이터 연결', `${w.connections}개`], ['데이터셋', `${w.datasets}개`], ['가공 파이프라인', `${w.pipelines}개`],
+              ['멤버', `${num(w.members)}명`], ['데이터 연결', `${num(w.connections)}개`], ['데이터셋', `${num(w.datasets)}개`], ['가공 파이프라인', `${num(w.pipelines)}개`],
               ['저장 용량', bytes(w.bytes)], ['작업 (30일)', `${num(w.jobs_30d)}건 · 실패 ${num(w.failed_30d)}건`],
               ['AI (이번 달, UTC)', `${num(w.ai_messages)}회 · 토큰 ${num(w.ai_tokens)}`], ['크레딧 잔액', num(w.credits)], ['ID', <Id v={w.id} />],
             ]} />
           </Card>
           <Card title={`멤버 ${data.members.length}명`}>
+            {data.members.length === 0 && <p className="text-[14px] text-sub">멤버가 없어요.</p>}
             <ul className="divide-y divide-grey-100">
               {data.members.map((m) => (
                 <li key={m.user_sub} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-[14px]">
@@ -97,7 +98,7 @@ export function WorkspaceDetail({ id }: { id: string }) {
               </ul>
             )}
           </Card>
-          <Card title="상태 변경 이력">
+          <Card title="상태 변경 이력" action={<A to={`/admin/audit?tenant=${w.id}`}>활동 전체</A>}>
             {data.history.length === 0 ? <p className="text-[14px] text-sub">바뀐 적이 없어요.</p> : (
               <ol className="grid gap-2">
                 {data.history.map((h, i) => (
@@ -111,7 +112,7 @@ export function WorkspaceDetail({ id }: { id: string }) {
           </Card>
         </>
       )}</Load>
-      <ReasonDialog action={action} onClose={(changed) => { setAction(null); if (changed) get.reload() }} />
+      <ReasonDialog action={action} onClose={() => setAction(null)} onChanged={get.reload} />
     </>
   )
 }
@@ -128,28 +129,28 @@ export function UsagePage() {
   const csv = async () => {
     setBusy(true)
     try { await download(`/admin/usage${qs({ ...params, format: 'csv' })}`, null, `nexus-usage-${data?.month ?? 'month'}.csv`); toast('CSV를 받았어요') }
-    catch { toast('CSV를 받지 못했어요', 'err') } finally { setBusy(false) }
+    catch (e) { toast(`CSV를 받지 못했어요. ${why(e)}`, 'err') } finally { setBusy(false) }
   }
   return (
     <>
-      <Title h1="사용량" sub="워크스페이스별 한 달(UTC) 사용량이에요. 송신과 R2 요청은 한도 보호가 켜졌을 때만 세요. 꺼져 있으면 0으로 보여요." />
+      <Title h1="사용량" sub="워크스페이스별 한 달(UTC) 사용량이에요. 송신과 R2 요청은 한도 보호가 켜졌을 때만 세요. 꺼져 있으면 0으로 보여요." action={<Refresh get={get} />} />
       <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-sub">달
-            <input type="month" className="h-9 rounded-[10px] border border-field bg-white px-2 text-[14px]" value={month || (data?.month ?? '')} onChange={(e) => set({ month: e.target.value })} />
+          <label className="flex items-center gap-2 text-[13px] font-semibold text-sub">달 (UTC)
+            <DateInput type="month" max={new Date().toISOString().slice(0, 7)} className="h-9 rounded-[10px] border border-field bg-white px-2 text-[14px]" value={month || (data?.month ?? '')} onDate={(m) => set({ month: m })} />
           </label>
           <button className={btn('grey', 'sm')} disabled={busy || !data?.items.length} onClick={() => void csv()}>{busy ? '받는 중…' : 'CSV 내보내기'}</button>
       </div>
       <Table search={search} set={set} get={get} rowKey={(r) => r.id} sort="egress_bytes" minWidth={860}
         empty={<NoRows filtered={false} onClear={() => undefined} />}
         cols={[
-          { label: '워크스페이스', render: (r) => <A to={`/admin/workspaces/${r.id}`}>{r.slug}</A> },
-          { label: '송신', sort: 'egress_bytes', render: (r) => bytes(r.egress_bytes), className: nowrap },
-          { label: '파일 저장(R2), 현재', sort: 'bytes', render: (r) => bytes(r.bytes), className: nowrap },
-          { label: '작업', sort: 'jobs', render: (r) => num(r.jobs) },
-          { label: 'AI 호출', sort: 'ai_messages', render: (r) => num(r.ai_messages) },
-          { label: 'AI 토큰', sort: 'ai_tokens', render: (r) => num(r.ai_tokens) },
-          { label: 'R2 쓰기', sort: 'r2_class_a', render: (r) => num(r.r2_class_a) },
-          { label: 'R2 읽기', sort: 'r2_class_b', render: (r) => num(r.r2_class_b) },
+          { label: '워크스페이스', render: (r) => <A to={`/admin/workspaces/${r.id}`}>{r.slug}</A>, className: nowrap },
+          { label: '송신', sort: 'egress_bytes', render: (r) => bytes(r.egress_bytes), className: nowrap, right: true },
+          { label: '저장 (현재)', sort: 'bytes', render: (r) => bytes(r.bytes), className: nowrap, right: true },
+          { label: '작업', sort: 'jobs', render: (r) => num(r.jobs), right: true },
+          { label: 'AI 호출', sort: 'ai_messages', render: (r) => num(r.ai_messages), right: true },
+          { label: 'AI 토큰', sort: 'ai_tokens', render: (r) => num(r.ai_tokens), right: true },
+          { label: 'R2 쓰기', sort: 'r2_class_a', render: (r) => num(r.r2_class_a), right: true },
+          { label: 'R2 읽기', sort: 'r2_class_b', render: (r) => num(r.r2_class_b), right: true },
         ]} />
     </>
   )

@@ -347,9 +347,9 @@ def block_member(sub: str, body: ReasonIn, request: Request, p: Principal = Depe
 
 
 @router.post("/account-blocks/{bid}/lift")
-def lift_block(bid: int, request: Request, body: ReasonIn | None = None, p: Principal = Depends(operator)):
+def lift_block(bid: int, body: ReasonIn, request: Request, p: Principal = Depends(operator)):
     """Sign-in works again. Revoked API tokens and closed conversations stay as they are: the person makes new ones.
-    Recorded in the operator trail (platform.admin_actions) with the console's reason, when one is sent.
+    Recorded in the operator trail (platform.admin_actions) with the reason.
     still_blocked: another account with the same address is blocked too, so sign-in stays refused."""
     from . import session
     with engine.begin() as c:
@@ -357,7 +357,7 @@ def lift_block(bid: int, request: Request, body: ReasonIn | None = None, p: Prin
         sub = c.execute(text("select platform.account_unblock(:i, :b)"), {"i": bid, "b": p.email}).scalar()
         if sub is None:
             raise UdcpError("VAL.NOT_FOUND", "no live block with that id")
-        audit_in(c, p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason if body else None},
+        audit_in(c, p, "member.unblocked", "user", sub, {"block_id": bid, "reason": body.reason},
                  request.state.trace_id)
         still = bool(c.execute(text("select platform.account_blocked(:s, :e)"), {"s": sub, "e": email}).scalar())
         session.unblock(sub)  # last, inside the transaction: Valkey down rolls the lift back, so it can be retried
