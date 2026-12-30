@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import quote, urljoin, urlsplit
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
 
 from . import connectform, connections, egress, profile, research, sources, webtable, websearch
@@ -36,8 +36,28 @@ GENERIC = {"데이터", "자료", "정보", "통계", "현황", "목록", "조�
            "한국", "가격", "표", "분석", "api", "openapi", "data", "dataset", "information", "statistics", "list", "price", "korea"}
 
 
+# A place alone: 서울, 서울특별시, 전국
+_PLACE = re.compile(r"(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|제주|충[청북남]|전[라북남]|경[상북남])(북도|남도|도)?(특별시|광역시|특별자치시|특별자치도|시)?|전국|국내|한국|대한민국")
+
+
+# A time or a breakdown alone: 실시간, 일별, 측정소별
+_WHEN = re.compile(r"실시간|매일|매주|매월|매년|최근|최신|현재|오늘|어제|날짜|[가-힣]{1,5}별")
+
+
+def _groups_of(v) -> list[list]:
+    """A model's word lists as lists: a plain word is a list of one, and '[a, b], [c]' written as text is lists."""
+    out = []
+    for g in v if isinstance(v, list) else [v] if isinstance(v, str) else []:
+        if isinstance(g, str):
+            out += [[w.strip(" \"'") for w in x.split(",")] for x in re.findall(r"\[([^\[\]]*)\]", g)] or [[g]]
+        elif isinstance(g, list):
+            out.append(g)
+    return out
+
+
 class Need(BaseModel):
-    """What the person needs, as settled from the whole conversation. Word lists are [label, synonyms...]."""
+    """What the person needs, as settled from the whole conversation. Word lists are [label, synonyms...]. The tool asks
+    the model for two flat lists, `about` and `detail`: small models get nested lists wrong (evals, 2026-12-30)."""
     subject: str = Field(min_length=1, max_length=100)
     must: list[list[str]] = Field(default_factory=list)  # a source has to name one word of every group
     region: str = Field("", max_length=60)
@@ -46,12 +66,24 @@ class Need(BaseModel):
     purpose: str = Field("", max_length=200)
     queries: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _flat(cls, v):
+        if isinstance(v, dict) and (v.get("about") or v.get("detail")):
+            return v | {"must": [[w for x in _groups_of(v.get(k)) for w in x] for k in ("about", "detail")]}
+        return v
+
     @field_validator("must", "columns", mode="before")
     @classmethod
     def _groups(cls, v):
-        groups = [[g] if isinstance(g, str) else g for g in v or [] if isinstance(g, (str, list))]
+        groups = _groups_of(v)
         out = [[" ".join(str(w).split())[:40] for w in g[:8] if len(str(w).strip()) > 1] for g in groups]
         return [g for g in out if g][:12]
+
+    @field_validator("region", "period", "purpose", mode="before")
+    @classmethod
+    def _text(cls, v):
+        return ", ".join(map(str, v)) if isinstance(v, list) else v or ""
 
     @field_validator("queries", mode="before")
     @classmethod
@@ -59,9 +91,17 @@ class Need(BaseModel):
         return list(dict.fromkeys(q for q in (" ".join(str(x).split())[:100] for x in v or []) if q))[:MAX_QUERIES]
 
     def groups(self) -> list[list[str]]:
-        """The must-have groups without generic words; from the subject when the model gave none that says anything."""
-        kept = [k for g in self.must[:3] if (k := [w for w in g if w.lower() not in GENERIC])]
-        return kept or [[w] for w in self.subject.split() if len(w) > 1 and w.lower() not in GENERIC][:3]
+        """The must-have groups: each phrase without its words for a place, a time, a wanted column or anything generic
+        (_region, _period and the columns judge those); from the subject when nothing that says anything is left."""
+        # 어린이집명 is a column about the subject 어린이집; 매출액 is only a value of it
+        asked = [w.lower() for g in self.columns for w in g if not re.search(r"(명|이름|코드|번호|name|id)$", w.lower())]
+
+        def core(phrase: str) -> str:
+            return " ".join(w for w in phrase.split() if len(w) > 1 and w.lower() not in GENERIC and not _PLACE.fullmatch(w)
+                            and w not in self.region.split() and not _WHEN.fullmatch(w)
+                            and not (" " in phrase and any(w.lower() in c for c in asked)))
+        kept = [k for g in self.must[:3] if (k := list(dict.fromkeys(c for w in g if (c := core(w)))))]
+        return kept or [[w] for w in core(self.subject).split()][:3]
 
     def line(self) -> str:
         """How the need was understood, in one line the person can correct."""
@@ -77,7 +117,11 @@ def _prep(s: str) -> tuple[str, str]:
 
 
 def _has(t: tuple[str, str], word: str) -> bool:
+    """The word, or a phrase by its words in any order; one of four or more may be missing."""
     w = word.lower()
+    parts = w.split()
+    if len(parts) > 1 and sum(_has(t, p) for p in parts) >= len(parts) - (len(parts) > 3):
+        return True
     if re.search(r"[가-힣]", w):  # Korean compounds are written with and without spaces
         return re.sub(r"[\s·ㆍ/_-]+", "", w) in t[1]
     return bool(re.search(rf"(?<![a-z0-9]){re.escape(w)}s?(?![a-z0-9])", t[0]))
@@ -169,8 +213,9 @@ def judge(need: Need, c: dict) -> dict | None:
     c = c | {"_t": _prep(c["text"])}
     head = _prep(c["head"]) if "head" in c else c["_t"]
     groups = need.groups()
-    if not groups or not all(_any(head, g) for g in groups):
+    if not groups or not _any(head, groups[0]):
         return None
+    unnamed = [g[0] for g in groups[1:] if not _any(head, g)]
     ok, covers, region_gap = _region(need, c)
     if not ok:
         return None
@@ -180,12 +225,13 @@ def judge(need: Need, c: dict) -> dict | None:
     if need.columns and not found and c["proof"] in ("page", "live"):  # its columns were read and none is wanted
         return None
     why = [f"{', '.join(found)} 항목이 있어요" if found else f"{need.subject} 관련 자료예요", covers, when]
-    missing = [f"{', '.join(gone)} 항목은 확인하지 못했어요" if gone else "", region_gap, period_gap, *c.get("gaps", [])]
+    missing = [f"{', '.join(unnamed)} 자료인지는 확인하지 못했어요" if unnamed else "",
+               f"{', '.join(gone)} 항목은 확인하지 못했어요" if gone else "", region_gap, period_gap, *c.get("gaps", [])]
     missing = [m for m in missing if m]
     score = 10 * len(found) / max(1, len(need.columns)) + 3 * bool(covers) + 2 * bool(when) - 2 * len(missing) \
         + {"workspace": 6, "live": 5, "directory": 3, "page": 2, "guess": -4}[c["proof"]] \
         + (4 if c.get("connection_id") else 2 if c.get("form") and not c.get("needs_key") else 1 if c.get("form") else 0)
-    return c | {"score": score, "missing": missing, "why": f"{' · '.join(x for x in why if x)} ({_PROOF[c['proof']]})"}
+    return c | {"score": score, "loose": bool(unnamed), "missing": missing, "why": f"{' · '.join(x for x in why if x)} ({_PROOF[c['proof']]})"}
 
 
 # ---- candidates -----------------------------------------------------------------------------------------------------
@@ -430,6 +476,8 @@ def run(ctx: TenantCtx, need: Need, until: float, emit=lambda text: None, web: b
                 _SLOTS.release()
         elif not enough:
             searched["partial"] = True
+    if any(not c["loose"] for c in found):  # the right subject but maybe another part of it: only when nothing fits fully
+        found = [c for c in found if not c["loose"]]
     items: dict[str, dict] = {}
     for c in sorted(found, key=lambda c: -c["score"]):
         items.setdefault(_prep(c["name"])[1], c)
@@ -453,9 +501,12 @@ def _web(need: Need, have: dict, found: list[dict], until: float, emit, gemini_m
     known = {_service(c["path"]) for c in found if c.get("preset") == "data_go_kr"}
     applied = {c.get("signup_url") for c in found}
     listed = {h["page"]: h for q in hits[2:] for h in q or [] if https(h.get("page")) and h["page"] not in applied}
-    catalog = [h for h in listed.values() if judge(need, {
+    fits = [(h, j["loose"]) for h in listed.values() if (j := judge(need, {
         "name": h["title"], "text": f"{h['title']} {_holds(h.get('summary') or '')}", "proof": "guess", "kind": "link", "area": "KR",
-        "region": title_region(h["title"]), "fixed_region": True})][:MAX_PAGES // 2]
+        "region": title_region(h["title"]), "fixed_region": True}))]
+    # a title that names the need beats a summary that only mentions it (매매 in the text about 분양권전매)
+    titled = [h for h, _ in fits if all(_any(_prep(h["title"]), g) for g in need.groups())]
+    catalog = (titled or [h for h, loose in fits if not loose] or [h for h, _ in fits])[:MAX_PAGES // 2]
     named = {h["url"]: h for h in [*(hits[0] or []), *(hits[1] or [])]
              if https(h.get("url")) and urlsplit(h["url"]).hostname not in ("www.data.go.kr", "data.go.kr")}
     pages = list(named.values())[:MAX_PAGES - len(catalog)]

@@ -16,6 +16,7 @@ from test_datasets import base, client, ws  # noqa: F401  (fixtures)
 from test_members import h, workspace
 from test_truncated import db, make, refresh
 from udcp import datasets, objindex, ontology_jobs, worker
+from udcp.assistant import PROVIDERS
 from udcp.db import tenant_session
 from udcp.errors import UdcpError
 from udcp.ontology_model import Derived, ObjectType, Property, Rule
@@ -95,6 +96,9 @@ def publish(u, tid) -> dict:
 @pytest.fixture
 def shop(ws, monkeypatch):  # noqa: F811
     """customers and orders, extracted without any AI key."""
+    for _, _, env in PROVIDERS.values():
+        for name in env.split(","):
+            monkeypatch.delenv(name, raising=False)
     u, tid = ws()
     cid = db(u, tid, monkeypatch)
     c = make(u, tid, connection_id=cid, name="customers", sql=CUSTOMERS)

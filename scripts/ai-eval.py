@@ -28,9 +28,14 @@ ROOT = Path(__file__).resolve().parents[1]
 def first_choice(base: str, key: str, model: str, case: dict) -> tuple[str, dict]:
     """(the tool the model calls first or "ask", its arguments)."""
     past = [{"role": ("user", "assistant")[n % 2], "content": t} for n, t in enumerate(case.get("history", []))]
-    r = httpx.post(base + "/chat/completions", timeout=600, headers={"Authorization": f"Bearer {key}"} if key else {},
-                   json={"model": model, "messages": [{"role": "system", "content": SYSTEM}, *past, {"role": "user", "content": case["prompt"]}],
-                         "tools": OA_TOOLS})
+    def ask():
+        return httpx.post(base + "/chat/completions", timeout=600, headers={"Authorization": f"Bearer {key}"} if key else {},
+                          json={"model": model, "messages": [{"role": "system", "content": SYSTEM}, *past, {"role": "user", "content": case["prompt"]}],
+                                "tools": OA_TOOLS})
+    r = ask()
+    if r.status_code == 429:  # a free key's per-minute limit says nothing about the model
+        time.sleep(30)
+        r = ask()
     r.raise_for_status()
     calls = r.json()["choices"][0]["message"].get("tool_calls") or []
     if not calls:

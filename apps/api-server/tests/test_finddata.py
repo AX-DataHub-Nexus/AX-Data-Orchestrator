@@ -170,7 +170,8 @@ def test_every_directory_sample_is_found_by_its_own_title():
     """A sample whose own words do not lead to it can never be recommended."""
     for key, src in sources.SOURCES.items():
         for s in src["samples"]:
-            word = next(w for w in s["title"].replace("(", " ").replace(")", " ").split() if w.lower() not in finddata.GENERIC and len(w) > 1)
+            word = next(w for w in s["title"].replace("(", " ").replace(")", " ").split()
+                        if w.lower() not in finddata.GENERIC and len(w) > 1 and not finddata._WHEN.fullmatch(w))
             found = finddata._directory(finddata.Need(subject=word, must=[[word]]), {})
             assert any(c["preset"] == key and c.get("form") for c in found), (key, s["title"])
 
@@ -193,3 +194,24 @@ def test_data_go_kr_page_gives_the_request_only_when_all_required_values_are_kno
 def test_connections_module_is_the_one_that_builds_requests():
     url, _ = connections._request({"preset": "frankfurter", "config": {}, "auth_type": "none"}, None, sources.SOURCES["frankfurter"]["samples"][0]["path"])
     assert url.startswith(sources.SOURCES["frankfurter"]["endpoint"])
+
+
+@pytest.mark.parametrize("args, groups", [  # shapes Gemini Flash-Lite really sent on 2026-12-30
+    ({"about": ["상장사 재무제표", "매출액 영업이익 데이터"], "columns": ["[종목코드, 회사명], [매출액, 영업이익]"]}, [["상장사 재무제표"]]),
+    ({"about": ["어린이집 주소 정원"], "region": "부산", "columns": ["[어린이집명, 이름], [주소, 소재지], [정원]"]}, [["어린이집"]]),
+    ({"about": ["미국 기준금리"], "detail": ["일별", "측정소별"], "region": "미국"}, [["기준금리"]]),
+    ({"must": ["[상장사, 기업]", "서울"], "period": ["최근 1년"], "purpose": ["엑셀", "분석"]}, [["상장사", "기업"]]),
+    ({"about": ["전국"], "subject": "서울 미세먼지 데이터"}, [["미세먼지"]])])
+def test_a_small_models_untidy_arguments_keep_only_the_subject(args, groups):
+    assert finddata.Need.model_validate({"subject": "x"} | args).groups() == groups
+
+
+def test_a_source_that_fits_only_the_subject_is_shown_as_such_and_only_when_nothing_fits_fully(web):
+    web["pages"] = {"https://a.test/": {"title": "아파트 분양권 실거래가", "markdown": "표", "tables": [table("금액")]}}
+    web["engines"] = ["https://a.test/"]
+    n = need(about=["아파트"], detail=["전세 실거래가"])
+    [only] = run(n)["items"]
+    assert "전세 실거래가 자료인지는 확인하지 못했어요" in only["missing"]
+    web["pages"]["https://b.test/"] = {"title": "아파트 전세 실거래가", "markdown": "표", "tables": [table("금액")]}
+    web["engines"].append("https://b.test/")
+    assert [i["page"] for i in run(n)["items"]] == ["https://b.test/"]

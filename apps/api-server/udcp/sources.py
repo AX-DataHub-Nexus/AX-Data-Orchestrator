@@ -171,10 +171,10 @@ SOURCES: dict[str, dict] = {
     "frankfurter": _src(
         "환율 (Frankfurter)", GLOBAL, "https://api.frankfurter.dev/v2", "/rates?base=USD&quotes=KRW",
         "유럽중앙은행 등 중앙은행 공시 환율. 키 없이 써요.",
-        ["환율", "exchange rate", "currency", "FX", "외환", "달러", "유로", "엔화", "ECB"],
+        ["환율", "원달러", "exchange rate", "currency", "FX", "외환", "달러", "유로", "엔화", "ECB"],
         "https://frankfurter.dev/", approval="즉시", area="nations",
         samples=[_s("기간별 환율", "/rates?from=2026-01-01&to={yesterday_iso}&base=USD&quotes=KRW,JPY,EUR", "", None,
-                    "행: date(날짜), base(기준 통화), quote(상대 통화), rate(환율)", example="1달러 기준 원·엔·유로, 2026년부터")]),
+                    "원달러(달러 환율)·엔·유로. 행: date(날짜), base(기준 통화), quote(상대 통화), rate(환율)", example="1달러 기준 원·엔·유로, 2026년부터")]),
     "bls": _src(
         "미국 노동통계국 (BLS)", GLOBAL, "https://api.bls.gov/publicAPI/v2/timeseries/data", "/CUUR0000SA0",
         "미국 소비자물가(CPI), 고용, 임금 시계열. 키 없이 하루 25회까지 써요.",
