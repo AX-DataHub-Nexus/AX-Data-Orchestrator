@@ -124,13 +124,12 @@ def test_a_definition_is_limited_in_bytes_and_so_are_edited_proposals(shop, monk
     assert code(client.put(path + b["id"], headers=h(u, tid), json={"row_version": 1, "final": b["proposed"]})) == "VAL.ONTOLOGY_TOO_BIG"
 
 
-def test_proposals_that_cannot_fit_one_definition_are_reported_not_stored(monkeypatch):
+def test_proposals_that_cannot_fit_one_definition_are_reported_not_stored():
     a, b = str(uuid.uuid4()), str(uuid.uuid4())
     objs = [{"kind": "object", "proposed": {"id": i, "dataset_id": i, "x": "가" * n}, "evidence": {"dataset": i}} for i, n in ((a, 10), (b, 1000))]
     link = {"kind": "link", "proposed": {"from_id": a, "to_id": b}, "evidence": {}}
-    monkeypatch.setattr(ontology_jobs, "MAX_DEFINITION", 1000)
     skipped = []
-    assert ontology_jobs._fitting([*objs, link], skipped) == objs[:1]
+    assert ontology_jobs._fitting([*objs, link], skipped, 1000) == objs[:1]
     assert skipped == [{"dataset_id": b, "name": b, "error_code": "VAL.ONTOLOGY_TOO_BIG"}]
 
 
@@ -314,22 +313,22 @@ def test_roles_hold_no_more_than_the_code_uses(live):  # noqa: F811
             assert not has("udcp_app", t, "UPDATE") and not has("udcp_app", t, "UPDATE", "tenant_id")
         assert not has("udcp_app", "ontology_versions", "UPDATE", "created_by")
         assert not has("udcp_app", "ontology_proposal_items", "UPDATE", "proposed")
-        assert [has("udcp_app", t, "DELETE") for t in tables] == [False, False, True]
+        assert [has("udcp_app", t, "DELETE") for t in tables] == [True, True, True]  # finished ones only: a restrictive policy, test_ontology_next
 
 
-def test_discarded_drafts_and_old_versions_do_not_pile_up(live):  # noqa: F811
+def test_discarded_drafts_leave_at_once_and_the_sweep_is_a_backstop(live):  # noqa: F811
     u, tid = live.u, live.tid
-    ok(client.post(f"{API}/draft", headers=h(u, tid), json={}), 201)
-    ok(client.delete(f"{API}/draft", headers=h(u, tid)), 204)
 
     def states():
         with system_engine().begin() as s:
             return sorted(s.execute(text("select state from platform.ontology_versions where tenant_id = :t"), {"t": tid}).scalars())
-    worker.prune_tables()
-    assert states() == ["DISCARDED", "PUBLISHED"]
+    ok(client.post(f"{API}/draft", headers=h(u, tid), json={}), 201)
+    ok(client.delete(f"{API}/draft", headers=h(u, tid)), 204)
+    assert states() == ["PUBLISHED"]
     admin = create_engine(system_engine().url.set(username=os.environ["PG_ADMIN_USER"], password=os.environ["PG_ADMIN_PASSWORD"]))
-    with admin.begin() as s:  # two days later
-        s.execute(text("update platform.ontology_versions set updated_at = now() - interval '2 days' where tenant_id = :t"), {"t": tid})
+    with admin.begin() as s:  # one the code before 0043 left behind, two days ago
+        s.execute(text("""insert into platform.ontology_versions (tenant_id, version_no, state, definition, created_by, updated_at)
+            values (:t, 90, 'DISCARDED', '{}', 'x', now() - interval '2 days')"""), {"t": tid})
     admin.dispose()
     worker.prune_tables()
     assert states() == ["PUBLISHED"]

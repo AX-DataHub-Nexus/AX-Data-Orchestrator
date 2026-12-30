@@ -1105,6 +1105,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ontology/bindings/{dataset_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Binding
+         * @description Check the newest data of a dataset that published object types read, again: after a job that died, or to count
+         *     problems in what is served. It moves to that data only if it passes.
+         */
+        post: operations["check_binding_api_v1_ontology_bindings__dataset_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ontology/versions": {
         parameters: {
             query?: never;
@@ -1332,7 +1353,8 @@ export interface paths {
         /**
          * List Objects
          * @description where=property:operator:value (repeatable, all must hold; operators eq ne gt gte lt lte contains empty not_empty,
-         *     the last two take no value). sort=property or -property.
+         *     the last two take no value). sort=property or -property. issue=rule:<rule id> keeps the objects that break a rule,
+         *     issue=link:<name> those that name an object which is not there.
          */
         get: operations["list_objects_api_v1_ontology_objects__object_type__get"];
         put?: never;
@@ -1954,6 +1976,14 @@ export interface components {
              * Format: date-time
              */
             checked_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "checking" | "refused" | "waiting";
+            /** Issues */
+            issues: components["schemas"]["Issue"][];
+            quality: components["schemas"]["Quality"] | null;
         };
         /** BriefIn */
         BriefIn: {
@@ -2318,6 +2348,8 @@ export interface components {
             property?: string | null;
             /** Count */
             count?: number | null;
+            /** Rule Id */
+            rule_id?: string | null;
         };
         /** Item */
         Item: {
@@ -2380,6 +2412,37 @@ export interface components {
              * Format: password
              */
             key: string;
+        };
+        /**
+         * Limits
+         * @description What this server takes, so a screen need not copy the numbers.
+         */
+        Limits: {
+            /**
+             * Dataset Rows
+             * @default 50000
+             */
+            dataset_rows: number;
+            /**
+             * Dataset Cells
+             * @default 400000
+             */
+            dataset_cells: number;
+            /**
+             * Extracts Per Day
+             * @default 3
+             */
+            extracts_per_day: number;
+            /**
+             * Checks Per Day
+             * @default 60
+             */
+            checks_per_day: number;
+            /**
+             * Ai Calls
+             * @default 4
+             */
+            ai_calls: number;
         };
         /** LinkCheck */
         LinkCheck: {
@@ -2598,6 +2661,16 @@ export interface components {
          * @description version is null until something is published.
          */
         OntologyOut: {
+            /**
+             * @default {
+             *       "dataset_rows": 50000,
+             *       "dataset_cells": 400000,
+             *       "extracts_per_day": 3,
+             *       "checks_per_day": 60,
+             *       "ai_calls": 4
+             *     }
+             */
+            limits: components["schemas"]["Limits"];
             version: components["schemas"]["VersionOut"] | null;
             definition: components["schemas"]["Definition"] | null;
             /** Bindings */
@@ -2647,6 +2720,22 @@ export interface components {
              */
             pii: boolean;
             derived?: components["schemas"]["Derived"] | null;
+        };
+        /**
+         * Quality
+         * @description The data an object type serves, checked over every row. Empty and repeated keys never get this far: they refuse the
+         *     version. GET /objects/{type}?issue=link:<api_name> lists the objects of a broken link.
+         */
+        Quality: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Issues */
+            issues: components["schemas"]["Issue"][];
+            /** Links */
+            links: components["schemas"]["LinkCheck"][];
         };
         /** ReasonIn */
         ReasonIn: {
@@ -5484,6 +5573,40 @@ export interface operations {
             };
         };
     };
+    check_binding_api_v1_ontology_bindings__dataset_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_versions_api_v1_ontology_versions_get: {
         parameters: {
             query?: never;
@@ -5977,6 +6100,7 @@ export interface operations {
             query?: {
                 where?: string[];
                 sort?: string | null;
+                issue?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };
