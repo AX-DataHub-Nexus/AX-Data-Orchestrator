@@ -45,11 +45,11 @@ function Item({ item, i, onOpen }: { item: CatalogItem; i: number; onOpen?: () =
   )
 }
 
-export function Browser({ tenant, edit, conns, presets }: { tenant: string; edit: boolean; conns: Connection[]; presets: Preset[] }) {
+export function Browser({ tenant, edit, conns, presets, initial }: { tenant: string; edit: boolean; conns: Connection[]; presets: Preset[]; initial?: string | null }) {
   const [view, setView] = useState<string | null>(null)
   const [tuning, setTuning] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
-  const [picked, setPicked] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(initial ?? null)
   const [cat, setCat] = useState<Catalog | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -191,7 +191,7 @@ export function Browser({ tenant, edit, conns, presets }: { tenant: string; edit
             {q && groups.length === 0 && <Empty icon="search" title={`'${q}'와 맞는 항목이 없어요`} body="다른 이름이나 일부 글자로 찾아보세요." />}
             {cat?.truncated && <p className="text-[13px] text-sub">항목이 많아 앞부분만 보여 드려요.</p>}
           </div>
-          {cat && <TableView cat={cat} full={view} tenant={edit ? tenant : undefined} onNavigate={setView} onClose={() => setView(null)} />}
+          {cat && <TableView cat={cat} full={view} tenant={edit && p?.dataset === 'query' ? tenant : undefined} onNavigate={setView} onClose={() => setView(null)} />}
           {['postgres', 'mysql'].includes(cat?.kind ?? '') && <TuningDialog tenant={tenant} connId={current.id} name={current.name} open={tuning} onClose={() => setTuning(false)} />}
         </section>
       )}

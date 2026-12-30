@@ -1,4 +1,4 @@
-import type { AiModels, Connection, ConnState } from './api'
+import type { AiModels, Connection, ConnState, Preset } from './api'
 import type { Tone } from './ui'
 
 export const STATE: Record<ConnState, [string, Tone]> = {
@@ -66,6 +66,9 @@ export const JOB: Record<string, [string, Tone]> = {
   PENDING: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
   COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
 }
+
+// what a kind of connection can give: said the same way in the add dialog and the connection list
+export const usage = (p?: Preset): string => !p ? '' : p.dataset ? '데이터셋 가능' : p.kind === 'webhook_out' ? '알림 보내기' : '목록만'
 
 export const unusable = (c: Connection) => c.state === 'NOT_CONFIGURED' || c.state === 'DISABLED'
 

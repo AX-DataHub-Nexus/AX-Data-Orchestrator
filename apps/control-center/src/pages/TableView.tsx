@@ -73,7 +73,7 @@ function meaning(name: string, type: string, isPk: boolean, ref?: [string, strin
   return ''
 }
 
-// tenant is given only to editors: they may import a Postgres table or view as a dataset (one read-only query).
+// tenant is given only when this person may import from this connection (an editor, a kind the server can query).
 export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Catalog; full: string | null; tenant?: string; onNavigate: (full: string) => void; onClose: () => void }) {
   const hit = full ? locate(cat, full) : null
   // remembered per table, so opening another table starts fresh without an effect
@@ -82,7 +82,7 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
   const impErr = impAt.full === full ? impAt.error : null
   const [wmAt, setWmAt] = useState<{ full: string | null; w: WriteMode }>({ full: null, w: WRITE_REPLACE })
   const wm = wmAt.full === full ? wmAt.w : WRITE_REPLACE
-  const importable = !!tenant && ['postgres', 'mysql'].includes(cat.kind) && (hit?.item.type === 'table' || hit?.item.type === 'view')
+  const importable = !!tenant && (hit?.item.type === 'table' || hit?.item.type === 'view')
   const doImport = async () => {
     if (!hit || !tenant) return
     setImpAt({ full, state: 'busy', error: null })
@@ -125,7 +125,7 @@ export function TableView({ cat, full, tenant, onNavigate, onClose }: { cat: Cat
                 <button type="button" className={btn('primary', 'sm')} disabled={imp !== 'idle' || !!writeModeError(wm)} onClick={() => void doImport()}>
                   {imp === 'busy' ? '가져오는 중…' : imp === 'done' ? '가져오기를 시작했어요' : '데이터셋으로 가져오기'}
                 </button>
-                <p className="text-[13px] text-sub" aria-live="polite">{imp === 'done' ? "'가져온 데이터' 탭에서 진행 상황을 볼 수 있어요." : '읽기만 해요. 앞에서부터 최대 1만 행을 가져와요.'}</p>
+                <p className="text-[13px] text-sub" aria-live="polite">{imp === 'done' ? "'내 데이터셋' 탭에서 진행 상황을 볼 수 있어요." : '읽기만 해요. 앞에서부터 최대 1만 행을 가져와요.'}</p>
               </div>
               <details className="rounded-xl border border-grey-100 px-4 py-3">
                 <summary className="cursor-pointer text-[14px] font-semibold text-body">새로 가져올 때 (선택)</summary>

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { api } from '../../lib/api'
 import { Icon } from '../../lib/icons'
 import { btn, ErrorBox, input } from '../../lib/ui'
@@ -6,12 +6,12 @@ import { TAP } from './Ext'
 import { RunStatus } from './RunStatus'
 
 const PART = 1536 * 1024  // datasets.UPLOAD_PART: each request stays under the API's 2 MB body cap
-const MAX = 20 * 1024 * 1024  // the largest UDCP_MAX_RAW_MB; the server enforces its own (smaller in production)
 const ACCEPT = '.csv,.tsv,.xlsx,.json,.jsonl,.ndjson,.zip'
 
 // A file from the person's computer (an AI Hub or 서울 열린데이터광장 download, any CSV/XLSX/JSON/JSONL or a ZIP of
 // them) becomes a dataset: sent in parts, read by the worker, then the same analysis → report → processing.
-export function UploadCard({ tenant, edit, name, onAsk }: { tenant: string; edit: boolean; name: string; onAsk: (t: string) => void }) {
+// onDone: the data page shows the new dataset itself; without it (the chat) the import is followed in place.
+export function UploadCard({ tenant, edit, name, onAsk, onDone }: { tenant: string; edit: boolean; name?: string; onAsk?: (t: string) => void; onDone?: (id: string) => void }) {
   const uid = useId()
   const [file, setFile] = useState<File | null>(null)
   const [entry, setEntry] = useState('')
@@ -19,9 +19,12 @@ export function UploadCard({ tenant, edit, name, onAsk }: { tenant: string; edit
   const [busy, setBusy] = useState(false)
   const [id, setId] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
+  const [max, setMax] = useState<number | null>(null)  // the server's limit; unknown: only the server checks
+  useEffect(() => { api<{ upload_bytes: number }>('/meta/limits').then((l) => setMax(l.upload_bytes), () => setMax(null)) }, [])
+  const mb = max && Math.floor(max / 1024 / 1024)
   const ext = file?.name.split('.').pop()?.toLowerCase() ?? ''
   const problem = !file ? null : !ACCEPT.split(',').includes(`.${ext}`) ? 'CSV, TSV, XLSX, JSON, JSONL 파일이나 ZIP만 올릴 수 있어요.'
-    : file.size === 0 ? '빈 파일이에요.' : file.size > MAX ? '20MB를 넘는 파일은 올릴 수 없어요. 필요한 부분만 나눠 올려 주세요.' : null
+    : file.size === 0 ? '빈 파일이에요.' : max && file.size > max ? `${mb}MB를 넘는 파일은 올릴 수 없어요. 필요한 부분만 나눠 올려 주세요.` : null
   const send = async () => {
     if (!file || problem || busy || id) return
     setBusy(true); setError(null); setSent(0)
@@ -30,14 +33,15 @@ export function UploadCard({ tenant, edit, name, onAsk }: { tenant: string; edit
       const upload = crypto.randomUUID()
       let made: { id: string } | null = null
       for (let n = 0; n < parts; n++) {
-        const q = new URLSearchParams({ name: `${name} · ${file.name}`.slice(0, 100), filename: file.name.slice(-200), entry: entry.trim(),
+        const q = new URLSearchParams({ name: (name ? `${name} · ${file.name}` : file.name).slice(0, 100), filename: file.name.slice(-200), entry: entry.trim(),
           upload_id: upload, part: String(n), parts: String(parts) })
         const r = await api<{ id?: string }>(`/datasets/upload?${q}`, { tenant, method: 'POST', body: file.slice(n * PART, (n + 1) * PART),
           headers: { 'Content-Type': 'application/octet-stream' } })
         setSent(Math.min(file.size, (n + 1) * PART))
         if (r.id) made = { id: r.id }
       }
-      if (made) setId(made.id)
+      if (made && onDone) onDone(made.id)
+      else if (made) setId(made.id)
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   if (id) return <RunStatus tenant={tenant} id={id} onAsk={onAsk} />
@@ -54,7 +58,7 @@ export function UploadCard({ tenant, edit, name, onAsk }: { tenant: string; edit
         </div>
       )}
       <p id={`${uid}-h`} className={`text-[12px] ${problem ? 'text-err' : 'text-sub'}`} role={problem ? 'alert' : undefined}>
-        {problem ?? '한글 CSV는 UTF-8과 CP949(EUC-KR) 모두 읽어요. 엑셀은 첫 번째 시트를 읽어요.'}
+        {problem ?? `${mb ? `${mb}MB까지 올릴 수 있어요. ` : ''}한글 CSV는 UTF-8과 CP949(EUC-KR) 모두 읽어요. 엑셀은 첫 번째 시트를 읽어요.`}
       </p>
       {busy && file && <progress className="h-1.5 w-full accent-primary" max={file.size} value={sent} aria-label="올리는 중" />}
       <ErrorBox error={error} />

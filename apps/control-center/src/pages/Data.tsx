@@ -4,7 +4,9 @@ import { Icon } from '../lib/icons'
 import { ago, JOB, unusable } from '../lib/labels'
 import { navigate } from '../lib/nav'
 import { Tabs } from '../lib/tabs'
-import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { btn, Card, Chip, Empty, ErrorBox, inputMd, PageTitle, Skeleton } from '../lib/ui'
+import { Dialog } from '../lib/dialog'
+import { UploadCard } from '../components/assistant/UploadCard'
 import { Detail } from '../components/data/DatasetDetail'
 import { Browser } from '../components/data/CatalogBrowser'
 import { NewHttpDataset } from '../components/data/NewHttpDataset'
@@ -12,7 +14,7 @@ import { NewHttpDataset } from '../components/data/NewHttpDataset'
 // How fresh the last good version is. Quiet when it is on time; a chip only when it is late.
 // shortcut: judged from version_at and the schedule only (the API has no auto-pause flag yet); add one when it does.
 function freshness(s: DatasetSummary, now: number): string | null {
-  if (!s.version_at) return null
+  if (!s.version_at || s.source.upload) return null  // a file has no source to be late against
   const hours = (now - new Date(s.version_at).getTime()) / 3_600_000
   const late = s.sync_every_hours ? hours > s.sync_every_hours * 2 + 1 : hours > 24 * 7
   if (!late) return null
@@ -20,16 +22,21 @@ function freshness(s: DatasetSummary, now: number): string | null {
   return `${days >= 1 ? `${days}일` : `${Math.floor(hours)}시간`} 전 데이터${s.sync_every_hours ? ' · 새로고침 늦어짐' : ''}`
 }
 
+const param = (k: string) => new URLSearchParams(window.location.search).get(k)
+
 // Need → research → dataset → result and suggestions (docs/architecture/12). Writes need an editor; viewers read.
 export function Data({ tenant, role }: { tenant: string; role: Role }) {
   const edit = role !== 'viewer'
   const [conns, setConns] = useState<Connection[] | null>(null)
   const [presets, setPresets] = useState<Preset[]>([])
-  const [tab, setTab] = useState<'browse' | 'sets'>(() => ['connection', 'dataset'].some((k) => new URLSearchParams(window.location.search).has(k)) ? 'sets' : 'browse')
+  const [want] = useState(() => param('connection'))  // ?connection=: a connection to take data from or look into
+  const [picked, setTab] = useState<'browse' | 'sets' | null>(() => param('dataset') ? 'sets' : null)
   const [sets, setSets] = useState<DatasetSummary[] | null>(null)
-  const [open, setOpen] = useState<string | null>(() => new URLSearchParams(window.location.search).get('dataset'))  // ?dataset=: opened by the overview demo
+  const [open, setOpen] = useState<string | null>(() => param('dataset'))  // ?dataset=: opened by the overview demo
   const [error, setError] = useState<unknown>(null)
-  const chose = useRef(tab === 'sets')  // a tab the user (or a link) picked is kept; otherwise datasets open first once there are any
+  const [uploading, setUploading] = useState(false)
+  const [q, setQ] = useState('')
+  const chose = useRef(!!(want || picked))  // a tab the user (or a link) picked is kept; otherwise datasets open first once there are any
   const [now, setNow] = useState(() => Date.now())
   const [news, setNews] = useState('')  // finished or failed imports, read out by screen readers
   const prev = useRef<Record<string, string | null>>({})
@@ -58,16 +65,23 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
     return () => clearInterval(t)
   }, [busy, load])
 
-  const httpConns = (conns ?? []).filter((c) => !unusable(c) && ['http', 'sample'].includes(presets.find((p) => p.key === c.preset)?.kind ?? ''))
+  const by = (c: Connection) => presets.find((p) => p.key === c.preset)?.dataset
+  const httpConns = (conns ?? []).filter((c) => !unusable(c) && by(c) === 'path')
+  // a wanted API connection opens the form that reads it; every other kind opens in the browser
+  const tab = picked ?? (edit && httpConns.some((c) => c.id === want) ? 'sets' : 'browse')
+  const ready = conns && (!want || presets.length > 0 || error)  // until the kind is known, neither view is right yet
+  const text = q.trim().toLowerCase()
+  const shown = sets?.filter((s) => s.name.toLowerCase().includes(text))
   const TABS = [['browse', '원본 둘러보기'], ['sets', `내 데이터셋${sets?.length ? ` ${sets.length}` : ''}`]] as const
   return (
     <>
-      <PageTitle title="데이터셋" sub="연결한 곳의 표, 컬렉션, 파일을 여기서 열어 봐요." />
+      <PageTitle title="데이터셋" sub="연결한 곳의 표, 컬렉션, 파일을 여기서 열어 봐요."
+        action={edit && <button className={btn('grey')} onClick={() => setUploading(true)}><Icon name="plus" className="size-5" />파일 올리기</button>} />
       <ErrorBox error={error} onRetry={conns ? undefined : load} />
       <p role="status" className="sr-only">{news}</p>
       <Tabs label="데이터셋 보기" tabs={TABS} value={tab} onChange={(t) => { chose.current = true; setTab(t); if (t === 'sets') load() }}>
-      {tab === 'browse' && (conns
-        ? <Browser tenant={tenant} edit={edit} conns={conns.filter((c) => c.preset !== 'webhook_out')} presets={presets} />
+      {tab === 'browse' && (ready
+        ? <Browser tenant={tenant} edit={edit} conns={conns.filter((c) => c.preset !== 'webhook_out')} presets={presets} initial={want} />
         : !error && <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]"><Skeleton className="h-64" /><Skeleton className="h-96" /></div>)}
       {tab === 'sets' && edit && httpConns.length > 0 && <NewHttpDataset tenant={tenant} conns={httpConns} onCreated={load} />}
       {tab === 'sets' && (
@@ -75,11 +89,15 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
         {!sets && !error && <Skeleton className="h-16" count={3} />}
         {sets && sets.length === 0 && <Empty icon="table" title="아직 가져온 데이터가 없어요" body="에이전트에게 필요한 데이터를 말하면 데이터셋을 제안해요. 승인하면 여기에 쌓여요."
           action={<button className={btn('grey')} onClick={() => navigate('/app/assistant')}>에이전트에게 묻기</button>} />}
-        {sets && sets.length > 0 && (
+        {sets && sets.length > 8 && (
+          <input className={`${inputMd} mb-3`} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름으로 찾기" aria-label="데이터셋 찾기" />
+        )}
+        {shown?.length === 0 && q && <Empty icon="search" title={`'${q}'와 맞는 데이터셋이 없어요`} body="다른 이름이나 일부 글자로 찾아보세요." />}
+        {shown && shown.length > 0 && (
           <ul className="grid gap-2">
-            {sets.map((s) => {
+            {shown.map((s) => {
               const [label, tone] = JOB[s.job_state ?? ''] ?? ['—', 'grey']
-              const origin = s.source.pipeline_id ? '데이터 가공 결과' : s.source.sql ? 'SQL 조회' : 'API에서 가져옴'
+              const origin = s.source.pipeline_id ? '데이터 가공 결과' : s.source.upload ? '올린 파일' : s.source.sql ? 'SQL 조회' : 'API에서 가져옴'
               const stale = freshness(s, now)
               return (
                 <li key={s.id}>
@@ -104,6 +122,9 @@ export function Data({ tenant, role }: { tenant: string; role: Role }) {
       </Card>
       )}
       </Tabs>
+      <Dialog open={uploading} onClose={() => setUploading(false)} title="파일 올리기">
+        <UploadCard tenant={tenant} edit={edit} onDone={(id) => { chose.current = true; setUploading(false); setQ(''); setTab('sets'); setOpen(id); load() }} />
+      </Dialog>
     </>
   )
 }

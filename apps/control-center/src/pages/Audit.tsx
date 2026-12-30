@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AuditPage } from '../lib/api'
+import { api, type AuditPage, type Member } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { ACTION_KO } from '../lib/labels'
 import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
 
 const DETAIL_KO: Record<string, string> = { email: '이메일', role: '역할', name: '이름', preset: '서비스', version: '키 버전' }
 const PAGE = 100
+
+// Who did it. members is null when the list could not be read: then a person is left out rather than called gone.
+function who(sub: string | null, members: Member[] | null): string {
+  if (!sub || sub.startsWith('system:')) return '자동 작업'
+  if (sub.startsWith('token:')) return 'API 토큰'
+  if (sub.startsWith('operator:')) return '운영자'
+  if (!members) return ''
+  const m = members.find((x) => x.user_sub === sub)
+  return m ? m.email ?? '이메일 없는 멤버' : '나간 멤버'
+}
 
 // 오늘 / 어제 / 12월 26일: the heading each day's events sit under
 function dayLabel(iso: string) {
@@ -20,6 +30,7 @@ export function Audit({ tenant }: { tenant: string }) {
   const [page, setPage] = useState<AuditPage | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [more, setMore] = useState(false)
+  const [members, setMembers] = useState<Member[] | null>(null)
   // the list shows at once; the chain check re-hashes every kept event, so it is a second request
   const load = useCallback(() => {
     setError(null)
@@ -30,6 +41,7 @@ export function Audit({ tenant }: { tenant: string }) {
     }, setError)
   }, [tenant])
   useEffect(load, [load])
+  useEffect(() => { api<Member[]>('/members', { tenant }).then(setMembers, () => setMembers(null)) }, [tenant])
   const loadMore = async () => {
     if (!page?.next_before_seq) return
     setMore(true); setError(null)
@@ -65,6 +77,7 @@ export function Audit({ tenant }: { tenant: string }) {
                   <li key={e.seq} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 px-5 py-3">
                     <div className="min-w-0">
                       <p className="text-[15px] font-semibold">{ACTION_KO[e.action] ?? e.action}</p>
+                      <p className="break-all text-[13px] text-body">{who(e.actor_sub, members)}</p>
                       {detail.length > 0 && <p className="mt-0.5 line-clamp-2 text-[13px] text-sub">{detail.map(([k, v]) => `${DETAIL_KO[k]} ${String(v)}`).join(' · ')}</p>}
                     </div>
                     <time dateTime={e.occurred_at} className="shrink-0 text-[13px] tabular-nums text-sub">{new Date(e.occurred_at).toLocaleTimeString('ko-KR', { timeStyle: 'short' })}</time>

@@ -5,7 +5,7 @@ import { ago, JOB } from '../../lib/labels'
 import { navigate } from '../../lib/nav'
 import { Select } from '../../lib/select'
 import { useConfirm } from '../../lib/dialog'
-import { btn, Chip, Empty, ErrorBox, input } from '../../lib/ui'
+import { btn, Chip, Empty, ErrorBox, input, Skeleton } from '../../lib/ui'
 import { DatasetChart } from '../../pages/Chart'
 import { ValueCell } from './ValueCell'
 
@@ -115,18 +115,13 @@ function RowsTable({ tenant, id, version, columns, cols }: { tenant: string; id:
 
 export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; id: string; edit: boolean; jobState: string | null; onRefreshed: () => void }) {
   const [d, setD] = useState<Dataset | null>(null)
-  const [rows, setRows] = useState<Record<string, unknown>[] | null>(null)
-  const [total, setTotal] = useState(0)
   const [allCols, setAllCols] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [ask, confirmEl] = useConfirm()
   // only a finished run brings a new version: in-flight state changes (PENDING -> RUNNING ...) share one key
   const settled = jobState && !TERMINAL.has(jobState) ? 'busy' : jobState
   useEffect(() => {
-    api<Dataset>(`/datasets/${id}`, { tenant }).then((x) => {
-      setD(x)
-      if (x.latest) api<{ rows: Record<string, unknown>[]; total: number }>(`/datasets/${id}/rows?limit=500`, { tenant }).then((r) => { setRows(r.rows); setTotal(r.total) }, setError)
-    }, setError)
+    api<Dataset>(`/datasets/${id}`, { tenant }).then(setD, setError)
   }, [tenant, id, settled])
   const refresh = async () => {
     try { await api(`/datasets/${id}/refresh`, { tenant, method: 'POST' }); onRefreshed() } catch (err) { setError(err) }
@@ -143,6 +138,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
   }
   const csv = () => { setError(null); if (d) void download(`/datasets/${id}/export.csv`, tenant, `${d.name}.csv`).catch(setError) }
   const fieldNames = d?.latest?.fields.map((f) => f.name) ?? []
+  const upload = !!d?.source.upload  // a file has nowhere to be read from again
   const cols = allCols ? fieldNames : fieldNames.slice(0, MAX_COLS)
   return (
     <div className="mt-3 grid gap-4 rounded-2xl bg-grey-50 p-4">
@@ -155,8 +151,8 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
             <p className="flex-1 text-[15px] text-sub">{d.latest.row_count.toLocaleString()}행 · 열 {d.latest.fields.length}개 · 버전 {d.versions.length}개</p>
             <button className={btn('grey', 'sm')} onClick={csv}>CSV 받기</button>
             <button className={btn('grey', 'sm')} onClick={() => { setError(null); void download(`/datasets/${id}/export.xlsx`, tenant, `${d.name}.xlsx`).catch(setError) }}>Excel 받기</button>
-            {edit && <button className={btn('grey', 'sm')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" />새로 가져오기</button>}
-            {edit && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
+            {edit && !upload && <button className={btn('grey', 'sm')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" />새로 가져오기</button>}
+            {edit && (!upload || d.sync_every_hours) && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
               options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}
           </div>
           {d.next_sync_at && <p className="-mt-2 text-[13px] text-sub">다음 자동 새로고침: {new Date(d.next_sync_at).toLocaleString('ko-KR')}</p>}
@@ -172,16 +168,13 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
               </div>
             </div>
           </details>
-          {d.latest.suggestions.length > 0 && <Advice items={d.latest.suggestions} />}
-          {rows && rows.length > 0 && <DatasetChart key={d.latest.id} rows={rows} fields={d.latest.fields} />}
-          {rows && rows.length > 0 && (
+          {d.latest.suggestions.length > 0 && <Advice id={id} items={d.latest.suggestions} />}
+          {d.latest.row_count > 0 && <ChartBox key={d.latest.id} tenant={tenant} id={id} latest={d.latest} />}
+          {d.latest.row_count > 0 && (
             <div className="grid gap-1.5">
-            <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-sub tabular-nums">
-              <span>전체 {Math.max(total, d.latest.row_count).toLocaleString()}행{rows.length > PREVIEW ? ` · 차트는 처음 ${rows.length.toLocaleString()}행 기준` : ''}</span>
-              {fieldNames.length > MAX_COLS && (
-                <span>{fieldNames.length}개 열 중 {cols.length}개 표시 <button className="font-semibold text-primary-text hover:underline" onClick={() => setAllCols((v) => !v)}>{allCols ? `${MAX_COLS}개만 보기` : '모든 열 보기'}</button></span>
-              )}
-            </p>
+            {fieldNames.length > MAX_COLS && (
+              <p className="text-[13px] text-sub tabular-nums">{fieldNames.length}개 열 중 {cols.length}개 표시 <button className="font-semibold text-primary-text hover:underline" onClick={() => setAllCols((v) => !v)}>{allCols ? `${MAX_COLS}개만 보기` : '모든 열 보기'}</button></p>
+            )}
             <RowsTable key={d.latest.id} tenant={tenant} id={id} version={d.latest.id} columns={fieldNames} cols={cols} />
             </div>
           )}
@@ -197,6 +190,25 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
   )
 }
 
+// The chart needs up to 500 rows, so they are read only once it is opened.
+function ChartBox({ tenant, id, latest }: { tenant: string; id: string; latest: NonNullable<Dataset['latest']> }) {
+  const [rows, setRows] = useState<Record<string, unknown>[] | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const load = () => {
+    setError(null)
+    api<{ rows: Record<string, unknown>[] }>(`/datasets/${id}/rows?limit=500&version=${latest.id}`, { tenant }).then((r) => setRows(r.rows), setError)
+  }
+  return (
+    <details className="rounded-xl border border-grey-200 bg-white px-4 py-3" onToggle={(e) => { if (e.currentTarget.open && !rows) load() }}>
+      <summary className="cursor-pointer text-[14px] font-semibold">차트로 보기</summary>
+      <div className="mt-3">
+        <ErrorBox error={error} onRetry={load} />
+        {rows ? <DatasetChart rows={rows} fields={latest.fields} /> : !error && <Skeleton className="h-64" />}
+      </div>
+    </details>
+  )
+}
+
 // Profile advice by kind: what to check first (warn), then suggestions (info), each group with its next step.
 const ADVICE: { key: string; title: string; about: string; codes: string[]; action?: [string, string] }[] = [
   { key: 'privacy', title: '개인정보', about: '외부로 보내거나 공유하기 전에 확인하세요', codes: ['PII'], action: ['데이터 가공에서 빼기', '/app/pipelines'] },
@@ -206,7 +218,7 @@ const ADVICE: { key: string; title: string; about: string; codes: string[]; acti
   { key: 'use', title: '활용', about: '이 데이터로 바로 할 수 있는 일', codes: ['DATE'], action: ['데이터 가공에서 쓰기', '/app/pipelines'] },
 ]
 
-function Advice({ items }: { items: { level: string; code: string; message: string; field?: string | null }[] }) {
+function Advice({ id, items }: { id: string; items: { level: string; code: string; message: string; field?: string | null }[] }) {
   const groups = ADVICE.map((g) => ({ ...g, list: items.filter((s) => g.codes.includes(s.code)) }))
   const known = new Set(ADVICE.flatMap((g) => g.codes))
   const other = items.filter((s) => !known.has(s.code))
@@ -237,7 +249,7 @@ function Advice({ items }: { items: { level: string; code: string; message: stri
                   </li>
                 ))}
               </ul>
-              {g.action && <button className={`${btn('weak', 'sm')} justify-self-start`} onClick={() => navigate(g.action![1])}>{g.action[0]}</button>}
+              {g.action && <button className={`${btn('weak', 'sm')} justify-self-start`} onClick={() => navigate(`${g.action![1]}?dataset=${id}`)}>{g.action[0]}</button>}
             </div>
           )
         })}

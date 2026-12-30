@@ -30,7 +30,7 @@ export function NewHttpDataset({ tenant, conns, onCreated }: { tenant: string; c
     size: !Number.isInteger(Number(f.size)) || Number(f.size) < 1 || Number(f.size) > 1000 ? '1에서 1000 사이 정수로 적어 주세요.' : '',
   }
   const ranged = f.path.includes('{start}') && f.path.includes('{end}')  // ECOS, 식품안전나라: row range in the path
-  const conn = f.conn || conns[0]?.id || ''
+  const conn = conns.some((c) => c.id === f.conn) ? f.conn : conns[0]?.id ?? ''
   const ok = conn && f.name.trim() && f.path && !Object.values(bad).some(Boolean) && !writeModeError(wm)
   const submit = async () => {
     setBusy(true)
