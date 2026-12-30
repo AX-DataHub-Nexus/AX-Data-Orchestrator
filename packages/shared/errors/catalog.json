@@ -694,5 +694,65 @@
   "retryable": false,
   "recovery_action": "CONTACT_ADMIN",
   "ko": "워크스페이스 정의가 너무 커서 한 번에 내보낼 수 없어요. 운영자에게 문의해 주세요."
+ },
+ "VAL.ONTOLOGY_NAME_TAKEN": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "같은 영문 이름이 이미 있어요. 다른 이름으로 바꿔 주세요."
+ },
+ "VAL.ONTOLOGY_KEY_REQUIRED": {
+  "status": 422,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "객체를 하나씩 구분할 열(키)을 먼저 골라 주세요."
+ },
+ "VAL.ONTOLOGY_LINK_TARGET": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이어지는 객체를 먼저 승인해 주세요."
+ },
+ "VAL.ONTOLOGY_NAME_FIXED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "이미 게시한 영문 이름은 바꿀 수 없어요. 앱과 스크립트가 이 이름을 쓰고 있을 수 있어요. 한글 이름은 바꿀 수 있어요."
+ },
+ "VAL.ONTOLOGY_DATA_TOO_BIG": {
+  "status": 413,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "데이터가 너무 커서 객체로 읽을 수 없어요. 5만 행, 그리고 행 수와 열 수를 곱해 40만 칸까지예요. 가공에서 열이나 행을 줄여 주세요."
+ },
+ "VAL.ONTOLOGY_NOT_CHECKED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "게시하기 전에 검사를 통과해야 해요. 검사를 다시 실행해 주세요."
+ },
+ "CONFLICT.DRAFT_EXISTS": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "편집 중인 초안이 있어요. 그 초안을 게시하거나 버린 뒤 다시 시도해 주세요."
+ },
+ "CONFLICT.USED_BY_ONTOLOGY": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_INPUT",
+  "ko": "게시된 온톨로지가 이 데이터를 쓰고 있어요. 온톨로지에서 이 데이터를 쓰는 객체를 빼고 게시한 뒤 지워 주세요."
+ },
+ "CONFLICT.CURSOR_EXPIRED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "RELOAD",
+  "ko": "읽는 사이 데이터가 새로 바뀌었어요. 목록을 처음부터 다시 불러와 주세요."
+ },
+ "DATA.TRUNCATED": {
+  "status": 409,
+  "retryable": false,
+  "recovery_action": "FIX_SOURCE",
+  "ko": "원본의 일부 행만 가져왔어요. 빠진 데이터가 있을 수 있어요."
  }
 }

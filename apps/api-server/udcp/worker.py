@@ -26,7 +26,7 @@ from typing import Callable
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
-from . import alerts, billing, datasets, metrics, notify, ratelimit, storage, tracing, vault
+from . import alerts, billing, datasets, metrics, notify, ontology_jobs, ratelimit, storage, tracing, vault
 from .audit import record
 from .config import SWEEP_EVERY
 from .errors import CATALOG, UdcpError
@@ -43,7 +43,9 @@ DEADLINE = 15 * 60
 ME = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 FENCE = "and lease_owner = :me and lease_until > now()"
 # kind -> handler(job) -> result dict. Use tenant_session(job.tenant_id) for tenant data; the payload is untrusted. Raise UdcpError for a known failure; its catalog entry decides retry.
-HANDLERS: dict[str, Callable[["Job"], dict | None]] = {"dataset.ingest": datasets.ingest}
+HANDLERS: dict[str, Callable[["Job"], dict | None]] = {
+    "dataset.ingest": datasets.ingest, "ontology.extract": ontology_jobs.extract, "ontology.validate": ontology_jobs.validate,
+    "ontology.bind": ontology_jobs.bind}
 
 
 @dataclass
@@ -230,7 +232,7 @@ def expire_secrets() -> int:
 
 # Deleted with the workspace, children first. Kept by law or for evidence: payments, top-ups and the credit ledger and
 # balance (billing records), audit events, state history, AI usage. The tenants row stays as an anonymised DELETED tombstone.
-PURGE_TABLES = ("conversation_messages", "conversations", "dataset_versions", "datasets", "briefs", "jobs", "idempotency_keys", "outbox",
+PURGE_TABLES = ("conversation_messages", "conversations", "ontology_bindings", "ontology_proposal_items", "ontology_versions", "dataset_versions", "datasets", "briefs", "jobs", "idempotency_keys", "outbox",
                 "secret_versions", "webhook_events", "connections", "ai_keys", "api_tokens", "pipelines", "invitations", "memberships")
 
 
@@ -239,6 +241,7 @@ def _purge_one(s, r) -> None:
     keys = storage.keys(f"raw/{r.id}/") + storage.keys(f"data/{r.id}/") + storage.keys(f"staging/{r.id}/")
     for k in keys:
         storage.delete(k)
+        datasets._forget(k)  # copies in this process's temp directory
     for table in PURGE_TABLES:
         s.execute(text(f"delete from platform.{table} where tenant_id = :t"), {"t": r.id})
     schemas = s.execute(text("select platform.drop_tenant_schemas(:s)"), {"s": r.slug}).scalar_one()  # ADR-0007 data layers
@@ -300,6 +303,13 @@ def expire_webhook_events() -> int:
 
 # Retention of operational rows (0024). Not here: audit events (prune_audit keeps the chain), billing records.
 PRUNE = {
+    # definitions nobody can publish again: discarded drafts, and published ones past the newest 20 (each up to 1 MB)
+    "ontology_proposal_items": """updated_at < now() - interval '30 days' and (state = 'SUPERSEDED' or exists (
+        select 1 from platform.ontology_versions v where v.id = ontology_version_id and v.state in ('DISCARDED', 'RETIRED')))""",
+    "ontology_versions": """updated_at < now() - interval '30 days' and not exists (
+        select 1 from platform.ontology_proposal_items i where i.ontology_version_id = ontology_versions.id)
+        and (state = 'DISCARDED' or state = 'RETIRED' and (select count(*) from platform.ontology_versions n
+             where n.tenant_id = ontology_versions.tenant_id and n.state = 'RETIRED' and n.version_no > ontology_versions.version_no) >= 20)""",
     "waitlist": "created_at < now() - interval '90 days'",  # M4: refused sign-ups kept 90 days
     "outbox": "published_at < now() - interval '7 days'",
     "idempotency_keys": "expires_at < now() - interval '1 day'",
