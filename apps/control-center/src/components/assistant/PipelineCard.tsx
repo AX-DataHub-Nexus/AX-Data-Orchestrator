@@ -24,7 +24,7 @@ export function PipelineCard({ p, tenant, edit, done }: { p: Proposal; tenant: s
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <div className="mt-3 rounded-2xl border border-grey-200 bg-white p-4">
+    <div className="rounded-2xl border border-grey-200 bg-white p-4">
       <p className="mb-2 flex items-center gap-2 text-[14px] font-semibold"><Chip tone="blue">파이프라인 제안</Chip>승인하면 만들어요</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[14px]">
         <dt className="text-sub">이름</dt><dd className="break-all">{i.name}</dd>

@@ -26,7 +26,7 @@ export function Dialog({ open, onClose, title, children, size = 'md' }:
         <>
           <div className="flex shrink-0 items-start justify-between gap-4 border-b border-transparent px-7 pb-4 pt-7">
             <h2 id={titleId} className="min-w-0 break-words text-[22px] font-bold leading-snug">{title}</h2>
-            <button onClick={onClose} aria-label="닫기" className="-m-1.5 grid size-9 shrink-0 place-items-center rounded-full text-sub hover:bg-grey-100">
+            <button onClick={onClose} aria-label="닫기" className="-m-2.5 grid size-11 shrink-0 place-items-center rounded-full text-sub hover:bg-grey-100">
               <Icon name="x" className="size-5" />
             </button>
           </div>

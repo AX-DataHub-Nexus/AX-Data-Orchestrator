@@ -106,7 +106,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare, quiet, pid, d
   }
   const keyName = i.key_label || (auth === 'bearer' ? '토큰' : 'API 키')
   if (form?.access === 'guide') return (
-    <section aria-label={`${i.source_name} 안내`} className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
+    <section aria-label={`${i.source_name} 안내`} className="overflow-hidden rounded-2xl border border-grey-200 bg-white">
       <header className="grid gap-1 border-b border-grey-100 px-4 py-3.5">
         <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink"><Chip tone="warn">직접 내려받기</Chip>{stripEmoji(i.source_name)}</p>
         {i.why && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(i.why)}</p>}
@@ -188,7 +188,7 @@ export function ConnectionCard({ i, id, tenant, edit, onAsk, bare, quiet, pid, d
   const settled = !form && (ok || reuse)
   if (bare) return <div className="grid gap-3">{!settled && body}{result}</div>
   return (
-    <section aria-label={`${i.source_name} 연결`} className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
+    <section aria-label={`${i.source_name} 연결`} className="overflow-hidden rounded-2xl border border-grey-200 bg-white">
       <header className="grid gap-1 border-b border-grey-100 px-4 py-3.5">
         <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink"><Chip tone={reuse || !keyed ? 'ok' : 'blue'}>{reuse ? '이미 연결됨' : keyed ? '키 필요' : '키 없이 사용'}</Chip>{stripEmoji(i.source_name)}</p>
         {i.why && <p className="text-[14px] leading-relaxed text-sub">{stripEmoji(i.why)}</p>}

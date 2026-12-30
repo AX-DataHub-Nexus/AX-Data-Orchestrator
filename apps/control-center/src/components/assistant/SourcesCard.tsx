@@ -20,7 +20,7 @@ export function SourcesCard({ p, tenant, edit, results, onPick, onEdit }: { p: P
   const { items, understood, searched } = p.input as Input
   const [opened, setOpened] = useState<number | null>(0)  // the best match is ready to use; the others open on demand
   return (
-    <section aria-label="데이터 출처" className="mt-3 overflow-hidden rounded-2xl border border-grey-200 bg-white">
+    <section aria-label="데이터 출처" className="overflow-hidden rounded-2xl border border-grey-200 bg-white">
       <header className="border-b border-grey-100 bg-grey-50/60 px-4 py-3">
         <h3 className="flex items-center gap-2 text-[13px] font-semibold text-body"><Icon name="db" className="size-4 text-sub" />{items.length ? `조건에 맞는 데이터 ${items.length}개` : '조건에 맞는 데이터를 찾지 못했어요'}</h3>
       </header>

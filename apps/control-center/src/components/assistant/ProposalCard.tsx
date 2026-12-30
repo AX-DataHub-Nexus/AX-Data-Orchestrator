@@ -31,7 +31,7 @@ export function ProposalCard({ p, tenant, edit, made, onAsk }: { p: Proposal; te
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <div className="mt-3 rounded-2xl border border-grey-200 bg-white p-4">
+    <div className="rounded-2xl border border-grey-200 bg-white p-4">
       <p className="mb-2 flex items-center gap-2 text-[14px] font-semibold"><Chip tone="blue">{p.type === 'brief' ? '니즈 명세 제안' : '데이터셋 제안'}</Chip>승인하면 실행돼요</p>
       {p.type === 'dataset' && <p className="text-[15px] font-semibold text-ink">{String(i.name ?? '')}</p>}
       {/* exactly what will run, never the AI's own words: open where a person can judge it, folded where it is a request path */}
