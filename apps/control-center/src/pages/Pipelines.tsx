@@ -44,7 +44,7 @@ function Menu({ label, icon, children }: { label: string; icon: 'download' | 'me
       <summary aria-label={icon === 'menu' ? label : undefined} className={`${btn('grey', 'sm')} list-none [&::-webkit-details-marker]:hidden`}>
         <Icon name={icon} />{icon !== 'menu' && <>{label}<Icon name="chevron" className="size-3.5 rotate-90" /></>}
       </summary>
-      <div className="absolute right-0 z-20 mt-1.5 grid w-max min-w-44 gap-0.5 rounded-2xl bg-white p-1.5 shadow-[0_12px_32px_rgba(0,23,51,0.14)] ring-1 ring-grey-200">{children}</div>
+      <div className="absolute left-0 z-20 mt-1.5 grid w-max min-w-44 gap-0.5 rounded-2xl sm:left-auto sm:right-0 bg-white p-1.5 shadow-[0_12px_32px_rgba(0,23,51,0.14)] ring-1 ring-grey-200">{children}</div>
     </details>
   )
 }
