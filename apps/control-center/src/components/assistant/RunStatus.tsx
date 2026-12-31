@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Dataset, type DatasetRun } from '../../lib/api'
+import { api, type Dataset } from '../../lib/api'
 import { Icon } from '../../lib/icons'
 import { navigate } from '../../lib/nav'
 import { btn, Chip, CopyButton, ErrorBox } from '../../lib/ui'
@@ -113,26 +113,25 @@ export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; o
   const [round, setRound] = useState(0)  // bumped by "다시 가져오기": polls the new run
   const [retrying, setRetrying] = useState(false)
   const [dailyOn, setDailyOn] = useState(false)
-  const [cut, setCut] = useState(false)  // the source had more than was brought in
   useEffect(() => {
-    let n = 0, stop = false, t: ReturnType<typeof setTimeout>
+    let n = 0, misses = 0, stop = false, t: ReturnType<typeof setTimeout>
     const tick = async () => {
       try {
         const x = await api<Dataset>(`/datasets/${id}`, { tenant, poll: n > 0 })
         if (stop) return
         setD(x)
+        misses = 0; setError(null)
         if (x.job_state && DONE.includes(x.job_state) && (round === 0 || n > 0)) return
-      } catch (err) { if (!stop) setError(err); return }
+      } catch (err) {  // one missed poll is not the end: the import goes on
+        if (stop) return
+        if (++misses >= 3) { setError(err); setLate(true); return }
+      }
       if (++n >= 45) { setLate(true); return }  // about 90 seconds; the data page keeps tracking it
       t = setTimeout(() => void tick(), 2000)
     }
     void tick()
     return () => { stop = true; clearTimeout(t) }
   }, [tenant, id, round])
-  const ready = d?.job_state === 'COMPLETED' ? d.version_id : null
-  useEffect(() => {
-    if (ready) api<DatasetRun[]>(`/datasets/${id}/runs`, { tenant }).then((r) => setCut(!!r[0]?.truncated), () => setCut(false))  // only a note: nothing to report when it fails
-  }, [tenant, id, ready])
   const retry = async () => {
     setRetrying(true); setError(null)
     try { await api(`/datasets/${id}/refresh`, { tenant, method: 'POST' }); setLate(false); setD(null); setRound((r) => r + 1) } catch (err) { setError(err) } finally { setRetrying(false) }
@@ -149,7 +148,7 @@ export function RunStatus({ tenant, id, onAsk }: { tenant: string; id: string; o
   const failed = st === 'FAILED' || st === 'CANCELLED'
   return (
     <div className="grid gap-2.5 rounded-xl bg-grey-50 px-3 py-3 text-[14px]">
-      <div role="status">{st === 'COMPLETED' ? <p className="flex flex-wrap items-center gap-2"><Chip tone="ok">가져왔어요</Chip><span className="font-semibold tabular-nums text-ink">{(d?.row_count ?? 0).toLocaleString()}행{cut && <span className="font-normal text-sub"> · 원본의 일부만 가져왔어요</span>}</span></p>
+      <div role="status">{st === 'COMPLETED' ? <p className="flex flex-wrap items-center gap-2"><Chip tone="ok">가져왔어요</Chip><span className="font-semibold tabular-nums text-ink">{(d?.row_count ?? 0).toLocaleString()}행{d?.latest?.truncated && <span className="font-normal text-sub"> · 원본의 일부만 가져왔어요</span>}</span></p>
         : failed ? <p className="text-err">가져오지 못했어요{d?.job_error_message || d?.job_error ? `: ${d.job_error_message ?? d.job_error}` : ''}</p>
         : late ? <p className="text-sub">아직 가져오는 중이에요. 데이터 화면에서 이어서 볼 수 있어요.</p> : null}</div>
       {st === 'COMPLETED' ? d?.version_id && <FirstRows tenant={tenant} d={d} /> : !failed && !late && <Analyzing state={st} />}

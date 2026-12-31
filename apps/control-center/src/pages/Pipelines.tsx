@@ -64,6 +64,8 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const [result, setResult] = useState<RunResult | null>(null)
   const [columns, setColumns] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)  // the editor is inert meanwhile: an edit would be marked as saved
+  const doc = useRef(0)  // which pipeline is on screen: a reply for an earlier one must not attach to this one
   const [error, setError] = useState<unknown>(null)
   const [saved, setSaved] = useState(true)
   const [models, setModels] = useState<AiModels | null>(null)
@@ -93,6 +95,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const open = async (p: Pipeline | null, force = false) => {
     if (!force && !saved && nodes.length > 0 && !(await ask({ ...DISCARD, body: '버리고 다른 파이프라인을 열까요?' }))) return
     const [n, e] = p ? fromGraph(p.graph) : [[], []]
+    doc.current++
     setNodes(n); setEdges(e); setCurrent(p?.id ?? null); setName(p?.name ?? '새 파이프라인'); version.current = p?.row_version ?? null
     setPicked(null); setResult(null); setSaved(true)
   }
@@ -117,6 +120,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       if (!r) { setRecipe('bad'); return }
       if (dirty.current && !(await ask({ ...DISCARD, body: '버리고 받은 레시피를 열까요?' }))) return
       const [n, e] = fromGraph(r.graph)
+      doc.current++
       setNodes(n); setEdges(e); setCurrent(null); version.current = null; setName(r.name || '새 파이프라인'); setPicked(null); setResult(null); setSaved(false); setRecipe('opened')
     }
     const onHash = () => void take()
@@ -199,8 +203,10 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
 
   const run = async (nodeId?: string) => {
     setBusy(true); setError(null)
+    const at = doc.current
     try {
       const r = await api<RunResult>('/pipelines/run', { tenant, method: 'POST', body: JSON.stringify({ graph: toGraph(nodes, edges), node_id: nodeId ?? null }) })
+      if (at !== doc.current) return
       // an AI plan is untrusted output: one that doesn't fit the step schema is neither shown nor kept
       const bad = Object.values(r.nodes).map((x) => (x.plan ? planError(x.plan) : null)).find(Boolean)
       if (bad) { setError(invalid(bad)); setResult(null); return }
@@ -212,14 +218,16 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const save = async (): Promise<string | null> => {
-    setBusy(true); setError(null)
+    setBusy(true); setSaving(true); setError(null)
+    const at = doc.current
     try {
       const body = JSON.stringify({ name: name.trim() || '새 파이프라인', graph: toGraph(nodes, edges), row_version: current ? version.current : null })
       const p = current ? await api<Pipeline>(`/pipelines/${current}`, { tenant, method: 'PUT', body })
         : await api<Pipeline>('/pipelines', { tenant, method: 'POST', body })
-      setCurrent(p.id); version.current = p.row_version; setSaved(true); void load()
+      if (at === doc.current) { setCurrent(p.id); version.current = p.row_version; setSaved(true) }  // else another was opened by a link
+      void load()
       return p.id
-    } catch (err) { setError(err); return null } finally { setBusy(false) }
+    } catch (err) { setError(err); return null } finally { setBusy(false); setSaving(false) }
   }
   const exportAs = async (fmt: 'csv' | 'xlsx') => {
     const id = saved && current ? current : canEdit ? await save() : null
@@ -350,14 +358,14 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
 
       <div role="toolbar" aria-label="파이프라인" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-card)] border border-grey-200 bg-white p-2.5">
         <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center gap-2">
-          <Select label="저장된 파이프라인" size="sm" className="w-full min-w-0 sm:w-52" value={current ?? ''} disabled={items === null}
+          <Select label="저장된 파이프라인" size="sm" className="w-full min-w-0 sm:w-52" value={current ?? ''} disabled={busy || items === null}
             placeholder={items === null ? '불러오는 중…' : items.length ? '저장된 파이프라인' : '저장된 파이프라인 없음'}
             options={(items ?? []).map((p) => ({ value: p.id, label: p.name }))}
             onChange={(v) => void open(items?.find((p) => p.id === v) ?? null)} />
-          <input aria-label="파이프라인 이름" className={`${inputSm} min-w-0 flex-1 font-semibold sm:max-w-72`} value={name} maxLength={80} disabled={!canEdit}
+          <input aria-label="파이프라인 이름" className={`${inputSm} min-w-0 flex-1 font-semibold sm:max-w-72`} value={name} maxLength={80} disabled={busy || !canEdit}
             onChange={(e) => { setName(e.target.value); setSaved(false) }} />
           {!saved && canEdit && nodes.length > 0 && <Chip tone="warn">저장 안 됨</Chip>}
-          <button className={btn('grey', 'sm')} onClick={() => void open(null)}><Icon name="plus" />새로 만들기</button>
+          <button className={btn('grey', 'sm')} disabled={busy} onClick={() => void open(null)}><Icon name="plus" />새로 만들기</button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Menu label="내보내기" icon="download">
@@ -395,7 +403,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       )}</div>
 
       {nodes.length === 0 && !current && items && items.length > 0 && (
-        <section aria-labelledby="saved-pipelines" className="overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-white">
+        <section inert={saving} aria-labelledby="saved-pipelines" className="overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-white">
           <h2 id="saved-pipelines" className="border-b border-grey-200 bg-grey-50 px-4 py-2 text-[13px] font-semibold text-body">저장한 파이프라인 <span className="tabular-nums text-sub">{items.length}</span></h2>
           <ul className="max-h-[300px] divide-y divide-grey-100 overflow-y-auto">
             {items.map((p) => {
@@ -417,7 +425,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       )}
 
       {/* 3 columns only from xl: next to the 256px app sidebar, lg leaves too little room for the canvas */}
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_300px]">
+      <div inert={saving} className="grid min-w-0 gap-3 lg:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_300px]">
         <aside aria-label="블록" className="grid min-w-0 content-start divide-y divide-grey-100 rounded-[var(--radius-card)] border border-grey-200 bg-white">
           <div className="grid min-w-0 gap-1 p-3">
             <StepHead n={1}>데이터 고르기</StepHead>
@@ -505,6 +513,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
             {canEdit && (saved && current ? <Chip tone="grey">저장됨</Chip> : <Chip tone="warn">저장되지 않은 변경</Chip>)}
             {rows && <span className="ml-auto text-[13px] tabular-nums text-sub">전체 {rows.total.toLocaleString('ko-KR')}행 중 {rows.rows.length.toLocaleString('ko-KR')}행 · 열 {rows.columns.length}개</span>}
           </header>
+          {rows?.truncated && <p className="mb-3 rounded-xl border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] text-body"><b className="font-semibold text-ink">원본의 일부만 계산했어요.</b> 행 수와 합계, CSV·Excel 파일은 전체 데이터의 값이 아닐 수 있어요.</p>}
           {!rows ? <p className="rounded-xl bg-err-weak px-4 py-3 text-[14px] text-err">앞 단계에서 오류가 나서 결과가 없어요. '오류'가 표시된 블록을 눌러 설정을 확인하세요.</p>
             : rows.rows.length === 0 ? <Empty icon="search" title="조건에 맞는 행이 없어요" body="필터 조건을 넓히거나 앞 단계의 설정을 확인해 보세요." /> : <Preview rows={rows} />}
         </section>

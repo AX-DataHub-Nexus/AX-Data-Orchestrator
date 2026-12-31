@@ -572,7 +572,7 @@ def _portal(need: Need, queries: list[str], until: float) -> tuple[list[dict], b
             break
         asked.update(qs)
         got, cut = _gather([lambda q=q: websearch.data_go_kr(q) for q in qs], until)
-        late |= cut
+        late |= cut or None in got  # None: that search failed
         for h in (h for x in got for h in x or [] if https(h.get("page"))):
             hits.setdefault(h["page"], h)
     return list(hits.values()), late

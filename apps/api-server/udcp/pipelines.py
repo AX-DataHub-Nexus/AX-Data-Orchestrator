@@ -139,30 +139,49 @@ def _q_mysql(ident: str) -> str:
     return "`" + ident.replace("`", "``") + "`"
 
 
+def _need(rows: list[dict], *cols) -> None:
+    """A configured column that no row has (renamed at the source, a typo) must not read as a sum of 0 or no rows."""
+    for col in cols:
+        if rows and not any(col in r for r in rows):
+            name = str(col)[:100]
+            raise UdcpError("DATA.REQUIRED_MISSING", f"no column {name!r}",
+                            say=f"'{name}' 열이 데이터에 없어요. 원본의 열 이름이 바뀌었는지 확인해 주세요.")
+
+
 def _transform(n: Node, ins: list[list[dict]], handles: list[str | None]) -> list[dict]:
     c, rows = n.config, ins[0] if ins else []
     if n.type == "filter":
         op = c.get("op", "eq")
         if op not in ("eq", "ne", "gt", "gte", "lt", "lte", "contains", "empty", "not_empty") or not c.get("column"):
             raise ValueError("filter")
+        _need(rows, c["column"])
         return [r for r in rows if _match(r.get(c["column"]), op, c.get("value", ""))]
     if n.type == "select":
         keep = [str(x) for x in c.get("columns") or []]
         if not keep:
             raise ValueError("select")
+        _need(rows, *keep)
         return [{k: r.get(k) for k in keep} for r in rows]
     if n.type == "rename":
         m = {str(k): str(v) for k, v in (c.get("mapping") or {}).items() if v}
+        _need(rows, *m)
         return [{m.get(k, k): v for k, v in r.items()} for r in rows]
     if n.type == "sort":
         if not c.get("column"):
             raise ValueError("sort")
+        _need(rows, c["column"])
         return sorted(rows, key=lambda r: _key(r.get(c["column"])), reverse=bool(c.get("desc")))
     if n.type == "limit":
         return rows[:max(1, min(int(c.get("n", 100)), NODE_ROWS))]
     if n.type == "aggregate":
         by = [str(x) for x in c.get("group_by") or []]
         metrics = c.get("metrics") or [{"op": "count"}]
+        _need(rows, *by, *(m["column"] for m in metrics if m.get("op", "count") != "count" and m.get("column")))
+        for col in {m.get("column") for m in metrics if m.get("op") in ("sum", "avg", "min", "max")} - {None, ""}:
+            if any(r.get(col) not in (None, "") for r in rows) and all(_num(r.get(col)) is None for r in rows):
+                name = str(col)[:100]
+                raise UdcpError("DATA.TYPE_ERROR", f"no numbers in column {name!r}",
+                                say=f"'{name}' 열에 숫자로 읽을 수 있는 값이 없어요. '1,200원' 같은 글자는 앞에 '자동 정리' 블록을 넣으면 숫자로 바뀌어요.")
         groups: dict[tuple, list[dict]] = {}
         for r in rows:
             groups.setdefault(tuple(r.get(k) for k in by), []).append(r)
@@ -186,6 +205,8 @@ def _transform(n: Node, ins: list[list[dict]], handles: list[str | None]) -> lis
         if sorted(h or "" for h in handles) != ["left", "right"] or not c.get("left_key") or not c.get("right_key"):
             raise ValueError("join")
         left, right = (ins[0], ins[1]) if handles[0] == "left" else (ins[1], ins[0])
+        _need(left, c["left_key"])
+        _need(right, c["right_key"])
         index: dict[str, list[dict]] = {}
         for r in right:
             index.setdefault(str(r.get(c["right_key"])), []).append(r)
@@ -439,7 +460,7 @@ def run_graph(ctx: TenantCtx, g: Graph, target: str | None = None, preview: int 
             data[i] = rows
             status[i] = {"state": "ok", "rows": len(rows), "truncated": truncated, **extra}
         except UdcpError as e:
-            status[i] = {"state": "error", "code": e.code, "message": e.entry["ko"], **extra}
+            status[i] = {"state": "error", "code": e.code, "message": e.say or e.entry["ko"], **extra}
         except (ValueError, TypeError, KeyError, AttributeError) as e:  # a missing or malformed setting on this node
             log.warning("pipeline node failed node=%s type=%s error=%s", i, n.type, type(e).__name__)  # no values
             status[i] = {"state": "error", "code": "VAL.INVALID_INPUT", "message": CATALOG["VAL.INVALID_INPUT"]["ko"], **extra}
