@@ -20,7 +20,7 @@ type GraphJson = { nodes: { id: string; type: StepType; config: Cfg; position?: 
 
 export type Pipeline = { id: string; name: string; graph: GraphJson; updated_at: string; row_version: number }
 
-export type RunResult = { nodes: Record<string, NodeState>; target: string; result: { columns: string[]; rows: Record<string, unknown>[]; total: number } | null }
+export type RunResult = { nodes: Record<string, NodeState>; target: string; result: { columns: string[]; rows: Record<string, unknown>[]; total: number; truncated: boolean } | null }
 
 export const KINDS: Record<StepType, { label: string; icon: IconName; inputs: number; about: string }> = {
   'source.dataset': { label: '데이터셋', icon: 'table', inputs: 0, about: '저장된 데이터셋의 최신 버전' },

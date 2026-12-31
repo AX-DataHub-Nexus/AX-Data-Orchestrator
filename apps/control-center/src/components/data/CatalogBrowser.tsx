@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Catalog, type CatalogItem, type Connection, type Preset } from '../../lib/api'
 import { BrandMark } from '../../lib/brandmark'
 import { Icon, type IconName } from '../../lib/icons'
@@ -59,14 +59,20 @@ export function Browser({ tenant, edit, conns, presets, initial }: { tenant: str
   const [q, setQ] = useState('')
   const preset = (c: Connection) => presets.find((p) => p.key === c.preset)
   const current = conns.find((c) => c.id === picked) ?? conns.find((c) => !unusable(c)) ?? conns[0]
+  const shown = useRef<string | undefined>(undefined)  // a reply for a connection that is no longer picked is dropped
   const refresh = useCallback(async (id: string) => {
     setBusy(true)
     setError(null)
-    try { setCat(await api<Catalog>(`/connections/${id}/catalog`, { tenant, method: 'POST' })) } catch (err) { setError(err) } finally { setBusy(false) }
+    try {
+      const c = await api<Catalog>(`/connections/${id}/catalog`, { tenant, method: 'POST' })
+      if (shown.current === id) setCat(c)
+    } catch (err) { if (shown.current === id) setError(err) } finally { if (shown.current === id) setBusy(false) }
   }, [tenant])
   useEffect(() => {
     if (!current) return
     let live = true
+    shown.current = current.id
+    setBusy(false)
     setCat(null)
     setError(null)
     setQ('')

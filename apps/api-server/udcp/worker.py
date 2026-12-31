@@ -170,7 +170,10 @@ def _reap_one(s, r) -> None:
     to = "RETRYING" if r.attempt < r.max_attempts else "FAILED"
     _move(s, r.id, to, r.row_version, "RECOVERY.LEASE_EXPIRED", fenced=False)
     s.execute(text("update platform.jobs set lease_owner = null, lease_until = null, "
-                   "next_attempt_at = now() + make_interval(secs => :b) where id = :id"), {"b": _backoff(r.attempt), "id": r.id})
+                   "result = coalesce(cast(:r as jsonb), result), "
+                   "next_attempt_at = now() + make_interval(secs => :b) where id = :id"),
+              {"b": _backoff(r.attempt), "id": r.id,  # without a reason the console shows no line for the failure
+               "r": '{"error_code": "INTERNAL.UNEXPECTED"}' if to == "FAILED" else None})
     if to == "FAILED":  # every attempt lost its worker (crash, out of memory)
         alerts.report("INTERNAL.UNEXPECTED", f"job {r.kind}", r.trace_id)
 

@@ -184,6 +184,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed, path }: { tena
             {edit && (!upload || d.sync_every_hours) && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
               options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}
           </div>
+          {d.latest.truncated && <p className="rounded-xl border border-grey-200 bg-white px-4 py-3 text-[14px] text-body"><b className="font-semibold text-ink">원본의 일부만 가져왔어요.</b> 행 수와 합계는 전체 데이터의 값이 아닐 수 있어요.</p>}
           {d.next_sync_at && <p className="-mt-2 text-[13px] text-sub">다음 자동 새로고침: {new Date(d.next_sync_at).toLocaleString('ko-KR')}</p>}
           {d.latest.suggestions.length > 0 && <Advice id={id} items={d.latest.suggestions} />}
           {d.latest.row_count > 0 && (

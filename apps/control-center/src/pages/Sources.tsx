@@ -28,10 +28,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [now] = useState(() => Date.now())
 
   const load = useCallback(() => api<Connection[]>('/connections', { tenant }).then(setList, setError), [tenant])
-  useEffect(() => {
-    void load()
-    api<Preset[]>('/connection-presets').then(setPresets, setError)
-  }, [load])
+  const loadPresets = useCallback(() => api<Preset[]>('/connection-presets').then(setPresets, setError), [])
+  useEffect(() => { void load(); void loadPresets() }, [load, loadPresets])
 
   const preset = (k: string) => presets.find((p) => p.key === k)
   const presetName = (k: string) => preset(k)?.name ?? k
@@ -54,7 +52,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
     <>
       <PageTitle title="데이터 연결" sub={<>연결에 쓴 키는 암호화해서 보관하고, 다시 보여 주지 않아요. <a href="/docs" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">연결 방법 보기</a></>}
         action={canEdit && <button className={btn('primary', 'md')} onClick={() => setAdding(true)}><Icon name="plus" className="size-5" />데이터 연결</button>} />
-      <ErrorBox error={error} onRetry={list ? undefined : () => { setError(null); void load() }} />
+      <ErrorBox error={error} onRetry={list && presets.length ? undefined : () => { setError(null); void load(); void loadPresets() }} />
 
       {!list ? (!error && <Card className="p-4 md:p-4"><Skeleton className="h-[72px]" count={3} /></Card>)
       : list.length === 0 ? (

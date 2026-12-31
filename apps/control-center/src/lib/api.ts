@@ -123,7 +123,7 @@ export type DatasetSummary = {
   sync_every_hours: 1 | 6 | 24 | null; next_sync_at: string | null
 }
 export type Dataset = DatasetSummary & {
-  latest: { id: string; row_count: number; fields: FieldSpec[]; profile: Record<string, unknown>; suggestions: Suggestion[]; created_at: string } | null
+  latest: { id: string; row_count: number; fields: FieldSpec[]; profile: Record<string, unknown>; suggestions: Suggestion[]; created_at: string; truncated: boolean | null } | null
   versions: { id: string; row_count: number; created_at: string }[]
 }
 export type Proposal = { id: string; type: 'brief' | 'dataset' | 'sql' | 'connection' | 'sources' | 'choices' | 'pipeline'; input: Record<string, unknown> }

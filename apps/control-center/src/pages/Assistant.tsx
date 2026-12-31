@@ -105,13 +105,15 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   }, [msgs])
   // the free allowance changes with every message: refetch after each one and when the tab comes back, newest request wins
   const modelsReq = useRef<AbortController | null>(null)
+  const [modelsError, setModelsError] = useState<unknown>(null)
+  const [lost, setLost] = useState<{ id: string; error: unknown } | null>(null)  // a chat that could not be restored
   const loadModels = useCallback(() => {
     modelsReq.current?.abort()
     const ctl = new AbortController()
     modelsReq.current = ctl
     api<AiModels>('/assistant/models', { tenant, signal: ctl.signal }).then(
-      (m) => { if (!ctl.signal.aborted) setModels(m) },
-      () => { if (!ctl.signal.aborted) setModels(null) },
+      (m) => { if (!ctl.signal.aborted) { setModels(m); setModelsError(null) } },
+      (e) => { if (!ctl.signal.aborted) setModelsError(e) },  // the last answer stays: one blip must not lock the chat
     )
   }, [tenant])
   useEffect(() => { if (ws) loadModels() }, [ws, loadModels])
@@ -129,6 +131,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
     if (!message.trim() || busy || !ready) return
     setBusy(true)
     setError(null)
+    setLost(null)
     setSaid('답을 만드는 중이에요')
     // optimistic: this message spends one free answer; loadModels() in finally brings the server's number
     if (fp?.source !== 'workspace') setModels((m) => m && m.free.model === m.default && m.free.left > 0 ? { ...m, free: { ...m.free, left: m.free.left - 1 } } : m)
@@ -159,7 +162,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
   }
   const compose = (t: string) => { setText(t); document.getElementById('ask')?.focus() }
   // asks again in place of the failed or stopped turn
-  const again = (q: Msg, a: Msg) => { const rest = msgs.filter((m) => m !== q && m !== a); setMsgs(rest); void send(q.text, rest) }
+  const again = (q: Msg, a: Msg) => { if (busy || !ready) return; const rest = msgs.filter((m) => m !== q && m !== a); setMsgs(rest); void send(q.text, rest) }
   // A card asks for the person. It may call back after its own await, so it must reach the latest state; while another
   // answer is being written the question waits in the composer instead of getting lost.
   const pickRef = useRef<(t: string) => void>(() => {})
@@ -170,7 +173,7 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
     follow.current = true
     setMsgs((ms) => [...ms, { key: newKey(), role: 'assistant', text: '', upload: true }])
   }
-  const fresh = () => { live.current?.abort(); setMsgs([]); setCid(null); setError(null); setResults({}); remember(null) }
+  const fresh = () => { live.current?.abort(); setMsgs([]); setCid(null); setError(null); setLost(null); setResults({}); remember(null) }
   const showHistory = () => { setConvs('loading'); api<Conversation[]>('/assistant/conversations', { tenant }).then(setConvs, (e) => { setConvs(null); setError(e) }) }
   // quiet: restoring after a reload; a conversation that expired (30 days) or was deleted just starts a fresh chat
   const open = useCallback(async (id: string, quiet = false) => {
@@ -182,9 +185,12 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
       setCid(c.id)
       remember(c.id)
       setError(null)
+      setLost(null)
     } catch (err) {
-      if (err instanceof ApiError && err.problem.error_code === 'VAL.NOT_FOUND') remember(null)
+      const gone = err instanceof ApiError && err.problem.error_code === 'VAL.NOT_FOUND'
+      if (gone) remember(null)
       if (!quiet) setError(err)
+      else if (!gone) setLost({ id, error: err })
     } finally { setConvs(null); setRestoring(false) }
   }, [tenant, remember])
   useEffect(() => { const id = recall(); if (id) void open(id, true) }, [recall, open])
@@ -298,6 +304,8 @@ export function Assistant({ tenant, role, active = true }: { tenant: string; rol
       </div>
       <div className="mx-auto w-full max-w-[760px] pt-2 max-md:-mx-4 max-md:w-auto max-md:max-w-none max-md:border-t max-md:border-grey-200 max-md:bg-white max-md:px-3 max-md:pb-[env(safe-area-inset-bottom)] sm:max-md:-mx-5 md:pb-5">
         <ErrorBox error={error} />
+        {lost && <ErrorBox error={lost.error} onRetry={() => void open(lost.id, true)} />}
+        {!models && <ErrorBox error={modelsError} onRetry={loadModels} />}
         {models && !ready && (
           <div role="status" className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-grey-200 bg-grey-50 px-3 py-2.5 text-[13px] text-body">
             <span>지금 쓸 수 있는 AI가 없어요. {manager ? 'AI 키를 넣으면 바로 쓸 수 있어요.' : '관리자에게 AI 키 연결을 요청하거나 다음 달 무료 사용량을 기다려 주세요.'}</span>
