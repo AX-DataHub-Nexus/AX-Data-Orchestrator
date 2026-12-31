@@ -56,6 +56,9 @@ SHARES = {"r2_class_a": (CLASS_A // 10, CLASS_A // 20), "r2_class_b": (None, CLA
           "firecrawl_credits": (max(5, FIRECRAWL // 20), max(5, FIRECRAWL // 5))}
 GLOBAL = {"r2_class_a": CLASS_A, "r2_class_b": CLASS_B, "egress_bytes": EGRESS_HARD, "firecrawl_credits": FIRECRAWL}
 ALWAYS = {"firecrawl_credits"}  # counted with the guard off too: a development key has the same free plan
+# Neon free: 1 GB, and the daily pg_dump leaves through its 5 GB a month. Past this nothing that grows the database starts.
+DB_CAP = int(_env("UDCP_FREE_DB_MB", "450")) * MB
+DB_TTL = 60.0  # seconds a process trusts the size it read
 STORAGE_PERSON = int(_env("UDCP_FREE_STORAGE_PERSON_MB", "500")) * MB
 OVERHEAD = 1500  # bytes per outbound request beyond headers and body: TCP/TLS handshake and framing
 S3_CLASS = {"PUT": "r2_class_a", "POST": "r2_class_a", "LIST": "r2_class_a", "GET": "r2_class_b", "HEAD": "r2_class_b"}
@@ -238,6 +241,23 @@ def check_storage(tenant, adding: int) -> None:
         raise UdcpError(CODE, f"person storage {row.person}+{adding} over {STORAGE_PERSON}")
     if row.total + adding > STORAGE_CAP:
         raise UdcpError(CODE, f"r2 storage {row.total}+{adding} over {STORAGE_CAP}")
+
+
+_db_size = {"v": 0, "at": -1e9}
+
+
+def check_db() -> None:
+    """Refuse new data, drafts and workspaces once the whole database is near its free limit. Reads and deletes go on."""
+    if not on():
+        return
+    if time.monotonic() - _db_size["at"] >= DB_TTL:
+        try:
+            _db_size["v"] = _db("select pg_database_size(current_database()) as v").v
+        except Exception as e:  # noqa: BLE001  fail closed
+            raise UdcpError(STORE_DOWN, f"database size unreadable ({type(e).__name__})") from None
+        _db_size["at"] = time.monotonic()
+    if _db_size["v"] >= DB_CAP:
+        raise UdcpError(CODE, f"database {_db_size['v']} over {DB_CAP}")
 
 
 def cached_usage() -> dict[str, tuple[int, int]]:

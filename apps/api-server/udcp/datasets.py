@@ -177,6 +177,7 @@ def _active_job(s, dataset_id) -> uuid.UUID | None:
 
 
 def _take_run_slot(tenant_id) -> None:
+    freetier.check_db()
     if not ratelimit.take(tenant_id, "dataset_run", RUNS_PER_DAY, 86400):
         raise UdcpError("RATE.DAILY_RUNS", f"{RUNS_PER_DAY} dataset runs a day per workspace")
 

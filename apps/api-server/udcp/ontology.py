@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from . import objindex, ratelimit
+from . import freetier, objindex, ratelimit
 from .audit import MANAGERS, record, require_role
 from .auth import TenantCtx, tenant
 from .config import CONSOLE_URL
@@ -278,6 +278,7 @@ def tidy(s) -> None:
 
 
 def new_draft(s, tid, by: str, d: Definition, trace=None):
+    freetier.check_db()
     if not ratelimit.take(tid, "ontology_draft", DRAFTS_PER_DAY, 86400):  # each may hold MAX_DEFINITION of the 0.5 GB all workspaces share
         raise UdcpError("RATE.DAILY_ONTOLOGY", f"{DRAFTS_PER_DAY} new drafts a day")
     r = s.execute(text("""insert into platform.ontology_versions (tenant_id, version_no, definition, created_by)

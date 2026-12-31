@@ -316,7 +316,8 @@ PRUNE = {
     "waitlist": "created_at < now() - interval '90 days'",  # M4: refused sign-ups kept 90 days
     "outbox": "published_at < now() - interval '7 days'",
     "idempotency_keys": "expires_at < now() - interval '1 day'",
-    "state_transitions": f"created_at < now() - interval '{KEEP_AUDIT}'",
+    # a job's history goes with the job (90 days below): it is most of this table
+    "state_transitions": f"created_at < now() - interval '{KEEP_AUDIT}' or entity_type = 'job' and created_at < now() - interval '90 days'",
     # a dataset's latest ingest stays: the dataset page shows its state and error
     "jobs": """state in ('COMPLETED', 'FAILED', 'CANCELLED') and updated_at < now() - interval '90 days'
         and not exists (select 1 from platform.dataset_versions v where v.job_id = jobs.id)
@@ -368,7 +369,13 @@ def _sync_one(s, r) -> None:
             values (:t, 'dataset', :d, 'udcp.dataset.schedule_paused', cast(:p as jsonb))"""),
                   {"t": r.tenant_id, "d": r.id, "p": json.dumps({"event": "dataset.schedule_paused", "error_code": code})})
         return
-    datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
+    try:  # scheduled runs share the workspace's daily runs: thirty hourly datasets must not fill the one job slot
+        datasets._take_run_slot(r.tenant_id)
+        datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
+    except UdcpError as e:
+        if not e.code.startswith("RATE."):
+            raise
+        log.warning("scheduled refresh skipped tenant=%s dataset=%s (%s)", r.tenant_id, r.id, e.code)
     # From now, not from the missed slot: a worker that was down queues one refresh, not a backlog.
     s.execute(text("update platform.datasets set next_sync_at = now() + make_interval(hours => sync_every_hours) "
                    "where id = :d"), {"d": r.id})

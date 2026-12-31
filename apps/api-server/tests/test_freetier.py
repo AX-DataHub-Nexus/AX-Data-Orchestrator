@@ -99,6 +99,21 @@ def test_outbound_requests_are_charged_and_stop_at_the_cap(guard, monkeypatch):
         freetier.reserve.set(False)
 
 
+def test_a_full_database_refuses_new_data_and_reads_the_size_once_a_minute(guard, monkeypatch, tenant):
+    from udcp import datasets
+    monkeypatch.setattr(freetier, "_db_size", {"v": 0, "at": -1e9})
+    freetier.check_db()
+    size = freetier._db_size["v"]
+    assert size > 1_000_000  # the real size of the real database
+    monkeypatch.setattr(freetier, "DB_CAP", size)
+    assert "database" in refused(freetier.check_db)
+    assert "database" in refused(datasets._take_run_slot, tenant)
+    monkeypatch.setattr(freetier, "_db", lambda *a, **k: 1 / 0)
+    assert "database" in refused(freetier.check_db)  # the cached size, no second read
+    freetier._db_size["at"] = -1e9
+    refused(freetier.check_db, code=freetier.STORE_DOWN)
+
+
 def test_storage_cap_counts_the_creator_and_the_platform(guard, monkeypatch, tenant):
     total = freetier._db("select total from platform.stored_bytes_of(null)").total
     monkeypatch.setattr(freetier, "STORAGE_CAP", total + 100)

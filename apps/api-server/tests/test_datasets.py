@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 import idp
 from test_members import h, workspace
-from udcp import profile, research, storage, worker
+from udcp import datasets, profile, research, storage, worker
 from udcp.errors import UdcpError
 from udcp.main import app
 from udcp.provisioning import system_engine
@@ -359,6 +359,17 @@ def test_scheduled_refresh_queues_once_when_due(ws, base):
                         {"d": d["id"]}).scalar_one()
     assert nxt
     assert client.put(url, headers=h(u, tid), json={"every_hours": None}).json()["next_sync_at"] is None
+
+
+def test_a_scheduled_refresh_past_the_daily_runs_is_skipped_and_the_schedule_goes_on(ws, base, monkeypatch):
+    u, tid, did, run, slot = scheduled(ws, base)
+    assert run()["state"] == "COMPLETED"
+    monkeypatch.setattr(datasets, "RUNS_PER_DAY", 0)
+    assert slot() == 6
+    with system_engine().begin() as s:
+        jobs = s.execute(text("select count(*) from platform.jobs where payload->>'dataset_id' = :d"), {"d": did}).scalar_one()
+        nxt = s.execute(text("select next_sync_at > now() + interval '5 hours' from platform.datasets where id = :d"), {"d": did}).scalar_one()
+    assert jobs == 1 and nxt
 
 
 def test_a_schedule_that_keeps_failing_pauses_itself(ws, base):
