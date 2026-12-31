@@ -111,7 +111,7 @@ def test_missing_tenant_context_maps_to_common_error():
     new_job(make_tenant())
     r = client.get("/api/v1/_test/no-tenant")
     assert r.status_code == 500 and r.json()["error_code"] == "TENANT.CONTEXT_MISSING"
-    assert r.json()["error_message"].startswith("테넌트")
+    assert r.json()["error_message"].startswith("워크스페이스")
 
 
 def test_egress_ips_are_public_and_parsed_strictly(monkeypatch):
