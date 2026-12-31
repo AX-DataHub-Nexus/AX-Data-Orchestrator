@@ -35,7 +35,7 @@ export const Config = memo(function Config({ id, data, tenant, columns, disabled
       case 'ai': return <AiConfig cfg={c} disabled={disabled} onChange={onChange} tenant={tenant} source={source} />
       case 'source.table': return <TablePick tenant={tenant} cfg={c} disabled={disabled} onChange={onChange} />
       case 'source.sql': return (
-        <label className={labelCls}>읽기 전용 쿼리
+        <label className={labelCls}>읽기 전용 조회문(SQL)
           <textarea className="min-h-28 rounded-[12px] border border-field p-3 font-mono text-[13px] font-normal focus:border-primary focus:outline-hidden focus:ring-4 focus:ring-primary/15" disabled={disabled}
             value={String(c.sql ?? '')} onChange={(e) => onChange({ sql: e.target.value })} />
           <span className="font-normal text-sub">select·with로 시작하는 한 문장, 최대 5,000행을 읽어요.</span>

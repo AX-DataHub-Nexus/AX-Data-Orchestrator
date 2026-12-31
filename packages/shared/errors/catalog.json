@@ -3,7 +3,7 @@
   "status": 502,
   "retryable": false,
   "recovery_action": "ROTATE_SECRET",
-  "ko": "AI Provider 인증에 실패했습니다. 에이전트 화면의 'AI 키'에서 키를 확인하세요."
+  "ko": "AI 서비스 인증에 실패했어요. 에이전트 화면의 'AI 키'에서 키를 확인하세요."
  },
  "AI.BUDGET_EXCEEDED": {
   "status": 402,
@@ -15,7 +15,7 @@
   "status": 422,
   "retryable": false,
   "recovery_action": "NONE",
-  "ko": "AI Provider가 요청을 거부했습니다. 내용을 바꿔 다시 물어보세요."
+  "ko": "AI 서비스가 요청을 거부했어요. 내용을 바꿔 다시 물어보세요."
  },
  "AI.CONTEXT_OVERFLOW": {
   "status": 422,
@@ -87,7 +87,7 @@
   "status": 401,
   "retryable": false,
   "recovery_action": "ROTATE_SECRET",
-  "ko": "인증정보가 올바르지 않습니다. Integration Hub에서 키를 확인하세요."
+  "ko": "인증 정보가 올바르지 않아요. '데이터 연결' 화면에서 키를 확인하세요."
  }, "AUTH.KEY_FORMAT": {
   "status": 401,
   "retryable": false,
@@ -111,7 +111,7 @@
   "status": 401,
   "retryable": false,
   "recovery_action": "REAUTHORIZE",
-  "ko": "OAuth 토큰 갱신에 실패했습니다. 다시 승인하세요."
+  "ko": "로그인 연결을 갱신하지 못했어요. 다시 연결해 주세요."
  },
  "AUTH.PROVIDER_UNAVAILABLE": {
   "status": 503,
@@ -219,7 +219,7 @@
   "status": 409,
   "retryable": false,
   "recovery_action": "FIX_SOURCE",
-  "ko": "데이터 정합성 규칙을 위반했습니다."
+  "ko": "데이터 일관성 규칙에 맞지 않아요."
  },
  "DATA.NO_RECORDS": {
   "status": 422,
@@ -231,13 +231,13 @@
   "status": 409,
   "retryable": false,
   "recovery_action": "FIX_SOURCE",
-  "ko": "적재 전후 건수 또는 합계가 일치하지 않아 반영을 중단했습니다."
+  "ko": "가져온 데이터의 건수나 합계가 원본과 맞지 않아 저장을 멈췄어요."
  },
  "DATA.REQUIRED_MISSING": {
   "status": 422,
   "retryable": false,
   "recovery_action": "QUARANTINE_RECORDS",
-  "ko": "필수값이 비어 있는 레코드가 있습니다."
+  "ko": "필수 항목이 비어 있는 행이 있어요."
  },
  "DATA.ROBOTS_DISALLOWED": {
   "status": 422,
@@ -351,7 +351,7 @@
   "status": 502,
   "retryable": true,
   "recovery_action": "CHECK_ENDPOINT",
-  "ko": "대상 주소를 찾을 수 없습니다(DNS). 주소에 오타가 없는지 확인하세요."
+  "ko": "주소를 찾을 수 없어요. 주소 철자를 확인하세요."
  },
  "NET.EGRESS_BLOCKED": {
   "status": 403,
@@ -435,7 +435,7 @@
   "status": 403,
   "retryable": false,
   "recovery_action": "REQUEST_ACCESS",
-  "ko": "필요한 권한 범위가 없습니다."
+  "ko": "필요한 접근 권한이 없어요."
  },
  "RATE.LIMITED": {
   "status": 429,
@@ -561,7 +561,7 @@
   "status": 409,
   "retryable": false,
   "recovery_action": "APPROVE_SCHEMA_CHANGE",
-  "ko": "원본 스키마가 등록된 스키마와 다릅니다."
+  "ko": "원본 데이터의 구조가 처음 등록한 구조와 달라요."
  },
  "SCHEMA.UNAPPROVED_CHANGE": {
   "status": 409,
@@ -609,7 +609,7 @@
   "status": 500,
   "retryable": false,
   "recovery_action": "CONTACT_ADMIN",
-  "ko": "테넌트 정보가 없어 요청을 처리할 수 없습니다."
+  "ko": "워크스페이스 정보가 없어 요청을 처리할 수 없어요."
  },
  "TENANT.DELETION_SCHEDULED": {
   "status": 409,

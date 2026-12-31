@@ -81,7 +81,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         env:
           POSTGRES_PASSWORD: ci-superuser-only
           POSTGRES_DB: udcp

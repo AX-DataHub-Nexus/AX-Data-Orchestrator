@@ -59,6 +59,26 @@ def _is_id(ws: list[str]) -> bool:
     return bool(ws) and ws[-1] in names.ID_WORDS
 
 
+# A business limit or a "must be filled in" is proposed only where the column's name supports it (ADR-0019 §15).
+_AMOUNT = {"price", "amount", "cost", "fee", "charge", "tax", "total", "subtotal", "sum", "salary", "budget", "discount",
+           "quantity", "count", "stock", "inventory", "age", "weight", "length", "width", "height", "size", "volume",
+           "distance", "duration", "downtime", "sec", "min", "minute", "hour", "day", "kg", "km"}
+_SHARE = {"rate", "ratio", "percent"}
+_AMOUNT_KO = re.compile(r"(금|액|비|료|수|량|률|율|시간|무게|길이|거리)$")
+_READING = {"temperature", "latitude", "longitude", "balance", "profit", "change", "diff", "difference", "delta", "variance"}
+_READING_KO = re.compile(r"증감|차액|차이|손익|잔액|이익|온도|위도|경도")
+
+
+def _reading(name: str, ws: list[str]) -> bool:
+    """A measured or signed value: it may go below zero, and a missed reading is normal."""
+    return bool(set(ws) & _READING or _READING_KO.search(name))
+
+
+def _amount(name: str, ws: list[str]) -> bool:
+    """A quantity that cannot be negative. An unknown name is not one: no rule is better than a made-up one."""
+    return not _reading(name, ws) and bool(ws[-1:] and ws[-1] in _AMOUNT or set(ws) & _SHARE or _AMOUNT_KO.search(name))
+
+
 # ---- step 1: object types, properties, keys ----------------------------------------------------------------------
 
 def _ptype(f: dict) -> str:
@@ -122,15 +142,17 @@ def _object(con, s: Source, used: set) -> dict:
                      source_column=f["name"], type=_ptype(f), pii=bool(f.get("pii")))
         ident = _is_id(w) or f["name"] in key
         # step 3: what every row shows. Observations, not business rules: all start as info
-        if f["null_rate"] == 0 and s.rows and f["name"] not in key:
+        if f["null_rate"] == 0 and s.rows and f["name"] not in key and not _reading(f["name"], w):
             rules.append(Rule(label=f"{p.label}: 비어 있지 않음", kind="required", property=p.api_name))
-        if p.type == "string" and not p.pii and not ident and 1 < f["distinct"] <= ALLOWED_MAX and f["distinct"] * 3 <= s.rows:
+        # a name that repeats is no category; a yes/no column is one however short the table
+        if (p.type == "string" and not p.pii and not ident and w[-1:] not in (["name"], ["title"]) and 1 < f["distinct"] <= ALLOWED_MAX
+                and (f["distinct"] * 3 <= s.rows or w[-1:] == ["yn"])):
             p.type = "enum"
             vals = _values(con, i)
             rules.append(Rule(label=f"{p.label}: 정해진 값 {len(vals)}가지 중 하나", kind="allowed", property=p.api_name, values=vals))
-        if p.type in NUMERIC and not ident and f.get("min") is not None and f["min"] >= 0:
+        if p.type in NUMERIC and not ident and _amount(f["name"], w) and f.get("min") is not None and f["min"] >= 0:
             # the largest value seen is not a limit (the next order may be bigger); zero is, and a share has a top
-            top = (1 if f["max"] <= 1 else 100 if f["max"] <= 100 else None) if set(w) & {"rate", "ratio", "percent"} else None
+            top = (1 if f["max"] <= 1 else 100 if f["max"] <= 100 else None) if set(w) & _SHARE else None
             rules.append(Rule(label=f"{p.label}: 0 이상" + (f" {top} 이하" if top else ""), kind="range", property=p.api_name, min=0, max=top))
         props.append(p)
     title = next((p.api_name for p in props if p.type == "string" and p.source_column not in key
@@ -230,6 +252,18 @@ def _links(sources: list[Source], objs: dict[uuid.UUID, ObjectType]) -> list[dic
     return out
 
 
+def _linked(item: dict, link: dict, target: str, key: list[str]) -> None:
+    """A column that points at another object: that object's keys are its values, not a fixed list, and a pointer named
+    after a role (검사자, 담당) is often filled in later, unlike the plain one (고객 번호)."""
+    if len(link["on"]) > 1:
+        return
+    o, c = item["proposed"], link["on"][0]["from_column"]
+    prop = next(p["api_name"] for p in o["properties"] if p["source_column"] == c)
+    plain = set(names.words(c)) - set(names.ID_WORDS) <= {*names.object_words(target), *names.words(key[0])}
+    drop = {"allowed"} if plain else {"allowed", "required"}
+    o["rules"] = [r for r in o["rules"] if r["property"] != prop or r["kind"] not in drop]
+
+
 def by_rules(sources: list[Source], base: Definition | None = None) -> list[dict]:
     """Proposals for datasets that `base` has no object type for, and links it does not have. Existing object types
     take part as link targets and sources."""
@@ -247,8 +281,11 @@ def by_rules(sources: list[Source], base: Definition | None = None) -> list[dict
         items.append(item)
     have = {(str(x.from_id), str(x.to_id), tuple((c.from_column, c.to_column) for c in x.on)) for x in base.link_types}
     taken = {x.api_name for x in base.link_types}
+    mine, target = {i["proposed"]["id"]: i for i in items}, {str(objs[s.dataset_id].id): (s.name, objs[s.dataset_id].key) for s in sources}
     for x in _links(sources, objs):
         p = x["proposed"]
+        if p["from_id"] in mine:
+            _linked(mine[p["from_id"]], p, *target[p["to_id"]])
         if (p["from_id"], p["to_id"], tuple((c["from_column"], c["to_column"]) for c in p["on"])) not in have:
             p["api_name"] = _taken(p["api_name"], taken)
             items.append(x)

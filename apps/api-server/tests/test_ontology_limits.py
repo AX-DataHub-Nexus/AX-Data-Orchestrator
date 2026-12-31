@@ -15,7 +15,7 @@ from test_datasets import base, client, ws  # noqa: F401  (fixtures)
 from test_members import h
 from test_ontology import API, ORDERS, code, decide, extracted, items, jobs, live, ok, reshape, shop, table, thing  # noqa: F401
 from test_truncated import make, refresh
-from udcp import datasets, objindex, ontology, ontology_jobs, ontology_model, ontology_names, worker
+from udcp import datasets, objindex, ontology, ontology_jobs, ontology_model, ontology_names, profile, worker
 from udcp.db import engine, tenant_session
 from udcp.errors import UdcpError
 from udcp.ontology_extract import Source, by_rules
@@ -332,3 +332,17 @@ def test_discarded_drafts_leave_at_once_and_the_sweep_is_a_backstop(live):  # no
     admin.dispose()
     worker.prune_tables()
     assert states() == ["PUBLISHED"]
+
+def test_rules_follow_what_a_column_means(tmp_path):
+    def source(name, rows):
+        fields, path = profile.analyze(rows)[0], str(tmp_path / f"{name}.db")
+        objindex.build((json.dumps(r, ensure_ascii=False) for r in rows), [f["name"] for f in fields], path)
+        return Source(uuid.uuid4(), name, uuid.uuid4(), fields, len(rows), False, path)
+    staff = [{"직원번호": f"E{i}", "직원명": f"직원{i % 3}", "사용여부": "Y" if i else "N"} for i in range(5)]
+    lots = [{"LOT_NO": f"L{i:03d}", "EMP_NO": f"E{i % 5}", "INSP_EMP_NO": f"E{i % 4}", "수량": i, "온도": 20 + i, "층": 1 + i % 9} for i in range(60)]
+    items = by_rules([source("직원", staff), source("LOT_INFO", lots)])
+    got = {(p["source_column"], r["kind"]) for i in items if i["kind"] == "object" for p in i["proposed"]["properties"]
+           for r in i["proposed"]["rules"] if r["property"] == p["api_name"]}
+    assert got == {("직원명", "required"), ("사용여부", "required"), ("사용여부", "allowed"),  # names repeat; five rows are enough for Y/N
+                   ("EMP_NO", "required"),  # a pointer: its values are the staff; the inspector may come later
+                   ("수량", "required"), ("수량", "range"), ("층", "required")}  # a temperature may be missing or negative

@@ -11,7 +11,7 @@ Nexus(コードネーム UDCP)は、AI がアシストするデータプラッ�
 | 領域 | 技術 |
 |---|---|
 | バックエンド(API) | Python 3.12+、FastAPI、SQLAlchemy 2、Alembic、psycopg 3 |
-| データベース | PostgreSQL 17、RLS(`FORCE`、`app.tenant_id`)、DB ロール分離(migrator、app、system) |
+| データベース | PostgreSQL 18、RLS(`FORCE`、`app.tenant_id`)、DB ロール分離(migrator、app、system) |
 | キャッシュ・セッション | Valkey 8 |
 | ワーカー | `udcp.worker`(同じコードベース): ジョブ配信、リース、reaper、定期更新、outbox relay |
 | コンソール | React 19、Vite 8、TypeScript 7、Tailwind CSS 4、Three.js 0.188、React Flow(`@xyflow/react`)、Playwright |
@@ -29,7 +29,7 @@ flowchart LR
   U[ブラウザ] --> C[コンソール<br/>React + Vite]
   C -- /api --> A[API<br/>FastAPI]
   A --> G[Google OIDC]
-  A --> P[(Postgres 17<br/>RLS + テナント別スキーマ)]
+  A --> P[(Postgres 18<br/>RLS + テナント別スキーマ)]
   A --> V[(Valkey<br/>セッション、レート制限)]
   A --> AI[AI プロバイダー<br/>free:auto / BYOK]
   W[ワーカー] --> P

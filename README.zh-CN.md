@@ -11,7 +11,7 @@ Nexus(代号 UDCP)是一个由 AI 辅助的数据平台。你可以接入 HTTP A
 | 领域 | 技术 |
 |---|---|
 | 后端(API) | Python 3.12+、FastAPI、SQLAlchemy 2、Alembic、psycopg 3 |
-| 数据库 | PostgreSQL 17,RLS(`FORCE`、`app.tenant_id`),数据库角色分离(migrator、app、system) |
+| 数据库 | PostgreSQL 18,RLS(`FORCE`、`app.tenant_id`),数据库角色分离(migrator、app、system) |
 | 缓存/会话 | Valkey 8 |
 | Worker | `udcp.worker`(同一代码库):任务分发、租约、reaper、定时刷新、outbox relay |
 | 控制台 | React 19、Vite 8、TypeScript 7、Tailwind CSS 4、Three.js 0.188、React Flow(`@xyflow/react`)、Playwright |
@@ -29,7 +29,7 @@ flowchart LR
   U[浏览器] --> C[控制台<br/>React + Vite]
   C -- /api --> A[API<br/>FastAPI]
   A --> G[Google OIDC]
-  A --> P[(Postgres 17<br/>RLS + 按租户 schema)]
+  A --> P[(Postgres 18<br/>RLS + 按租户 schema)]
   A --> V[(Valkey<br/>会话、限流)]
   A --> AI[AI 提供商<br/>free:auto / BYOK]
   W[Worker] --> P

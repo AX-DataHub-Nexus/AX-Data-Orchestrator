@@ -9,7 +9,7 @@ import { type Secret, wire } from '../../lib/secret'
 import { SecretFields } from './SecretFields'
 import { Mark } from './Mark'
 
-const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', oauth2: 'OAuth 2.0 (클라이언트 자격 증명)', none: '키 없이 사용' }
+const AUTH_KO: Record<AuthType, string> = { api_key: 'API 키 (헤더)', bearer: 'Bearer 토큰', basic: '아이디와 비밀번호', oauth2: 'OAuth 2.0 (앱 아이디·비밀키)', none: '키 없이 사용' }
 
 // a dataset can be made from it, or only its list can be seen: the server decides (presets.py dataset_from)
 const Kind = ({ p }: { p: Preset }) => <Chip tone={p.dataset ? 'blue' : 'grey'}>{usage(p)}</Chip>
@@ -263,8 +263,8 @@ export function AddDialog({ open, presets, tenant, conns, onClose, onDone }:
               </Field>
               {preset.kind === 'postgres' && (
                 <details className="rounded-2xl bg-grey-50 px-4 py-3" open={!!ssh.host}>
-                  <summary className="cursor-pointer text-[15px] font-semibold text-body">사설망 DB라면: SSH 서버(배스천)를 거쳐 연결 (선택)</summary>
-                  <p className="mt-2 text-[13px] leading-relaxed text-sub">위 주소는 배스천에서 본 DB 주소예요(예: 10.0.1.5). 저장하면 Nexus 전용 공개키를 보여 드려요. 비밀번호 방식 SSH는 쓰지 않아요.</p>
+                  <summary className="cursor-pointer text-[15px] font-semibold text-body">사설망 DB라면: 중계 서버(배스천)를 거쳐 연결 (선택)</summary>
+                  <p className="mt-2 text-[13px] leading-relaxed text-sub">위 주소는 중계 서버에서 본 DB 주소예요(예: 10.0.1.5). 저장하면 Nexus 전용 공개키를 보여 드려요. 비밀번호 방식 SSH는 쓰지 않아요.</p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_96px_1fr]">
                     <Field label="배스천 주소"><input className={input} value={ssh.host} spellCheck={false} placeholder="bastion.example.com" onChange={(e) => setSsh({ ...ssh, host: e.target.value })} pattern="^[A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?$" /></Field>
                     <Field label="포트"><input className={input} inputMode="numeric" value={ssh.port} onChange={(e) => setSsh({ ...ssh, port: e.target.value })} required={!!ssh.host} pattern="^[0-9]{1,5}$" /></Field>
