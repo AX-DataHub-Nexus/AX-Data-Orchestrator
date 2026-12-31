@@ -33,6 +33,7 @@ dev = [
     "hypothesis>=6.179.0",
     "import-linter>=2.18",
     "ruff>=0.17.8",
+    "pyarrow>=19",
 ]
 
 [tool.pytest.ini_options]

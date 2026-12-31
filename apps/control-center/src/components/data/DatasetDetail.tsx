@@ -180,6 +180,7 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed, path }: { tena
             <p className="flex-1 text-[14px] tabular-nums text-body">{d.latest.row_count.toLocaleString()}행 · 열 {d.latest.fields.length}개 · 버전 {d.versions.length}개</p>
             <button className={btn('grey', 'sm')} onClick={csv}>CSV 받기</button>
             <button className={btn('grey', 'sm')} onClick={() => { setError(null); void download(`/datasets/${id}/export.xlsx`, tenant, `${d.name}.xlsx`).catch(setError) }}>Excel 받기</button>
+            <button className={btn('grey', 'sm')} title="분석 도구용 파일이에요. 엑셀로는 열 수 없어요." onClick={() => { setError(null); void download(`/datasets/${id}/export.parquet`, tenant, `${d.name}.parquet`).catch(setError) }}>Parquet 받기</button>
             {edit && !upload && <button className={btn('grey', 'sm')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" />새로 가져오기</button>}
             {edit && (!upload || d.sync_every_hours) && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
               options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}

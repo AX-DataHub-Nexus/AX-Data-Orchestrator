@@ -541,7 +541,7 @@ def run(body: RunIn, ctx: TenantCtx = Depends(tenant)):
 
 
 @router.get("/pipelines/{pid}/export.{fmt}")
-def export(pid: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
+def export(pid: uuid.UUID, fmt: Literal["csv", "xlsx", "parquet"], request: Request, ctx: TenantCtx = Depends(tenant)):
     p = _get(ctx, pid)
     with _xlsx_slot():  # run_graph holds every row in memory: same one-at-a-time slot as dataset exports (ADR-0016 §4)
         out = run_graph(ctx, Graph.model_validate(p["graph"]), preview=NODE_ROWS, ai=False)

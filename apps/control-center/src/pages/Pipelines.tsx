@@ -221,7 +221,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       return p.id
     } catch (err) { setError(err); return null } finally { setBusy(false) }
   }
-  const exportAs = async (fmt: 'csv' | 'xlsx') => {
+  const exportAs = async (fmt: 'csv' | 'xlsx' | 'parquet') => {
     const id = saved && current ? current : canEdit ? await save() : null
     if (!id) return
     try { await download(`/pipelines/${id}/export.${fmt}`, tenant, `${name.trim() || 'pipeline'}.${fmt}`) } catch (err) { setError(err) }
@@ -365,6 +365,8 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
               title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
+            <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('parquet')}
+              title="분석 도구용 파일이에요. 엑셀로는 열 수 없어요."><Icon name="download" />Parquet로 받기</button>
             {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 새로고침' : '데이터셋으로 저장'}</button>}
           </Menu>
           {current && canEdit && <Menu label="더 보기" icon="menu">
