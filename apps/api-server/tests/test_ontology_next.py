@@ -280,3 +280,42 @@ def test_a_question_in_the_chat(live, monkeypatch):  # noqa: F811
 def test_tools_are_registered_once():
     names = [t["name"] for t in assistant.TOOLS]
     assert len(names) == len(set(names)) and ontology_ask.NAMES <= set(names) and ontology_ask.NAMES <= set(assistant.TOOL_STATUS)
+
+
+def test_values_sent_to_the_model_are_audited_and_a_personal_mark_binds_the_column(live, monkeypatch):  # noqa: F811
+    u, tid = live.u, live.tid
+
+    def sent(name, **args):
+        seen = {"hosts": [], "datasets": [], "queried": []}
+        assert not tool(u, tid, name, seen=seen, **args)[1]
+        return set(seen["datasets"])
+    orders, customers = str(live.orders), str(live.customers)
+    assert sent("find_objects", **FIND | {"type": "order"}) == {orders}  # 03 M1
+    link = next(o for o in tool(u, tid, "describe_ontology")[0]["objects"] if o["name"] == "order")["links"][0]["name"]
+    assert sent("summarize_objects", type="order", **SUM | {"group_by": link}) == {orders, customers}
+
+    sample = tool(u, tid, "get_dataset", dataset_id=orders)[0]
+    assert sample["sample_rows"][0]["amount"] != "••••" and any("max" in f for f in sample["latest"]["fields"] if f["name"] == "amount")
+    real = ontology_ask._live
+
+    def marked(ctx):  # 'amount' marked personal, and a second property that reads the same column without the mark
+        got = real(ctx)
+        d = got.d.model_copy(deep=True)
+        o = next(x for x in d.object_types if x.api_name == "order")
+        p = next(x for x in o.properties if x.source_column == "amount")
+        o.properties.append(p.model_copy(update={"id": uuid.uuid4(), "api_name": "amount_again"}))
+        p.pii, got.d = True, d
+        return got
+    monkeypatch.setattr(ontology_ask, "_live", marked)
+    sample = tool(u, tid, "get_dataset", dataset_id=orders)[0]
+    assert {r["amount"] for r in sample["sample_rows"]} == {"••••"}
+    assert not any("max" in f for f in sample["latest"]["fields"] if f["name"] == "amount")
+    assert tool(u, tid, "find_objects", **FIND | {"type": "order", "sort": "amount_again"})[0] == {"masked": "amount_again"}
+
+
+def test_a_masked_value_is_matched_by_whole_words_only(live):  # noqa: F811
+    def by(op, value, said):
+        return tool(live.u, live.tid, "find_objects", said, **FIND | {"type": "customer", "where": [{"property": "customer_name", "op": op, "value": value}]})[0]
+    assert by("eq", "김하나", "김하나의 주문")["total"] == by("eq", "김하나", "김하나 고객님이 산 것")["total"] == 1
+    for op, value in (("contains", "하나"), ("contains", "김하"), ("gt", "김하나"), ("ne", "김하나"), ("lte", "김하나")):
+        assert by(op, value, "김하나 고객 찾아 줘") == {"masked": "customer_name"}, (op, value)

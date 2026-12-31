@@ -191,3 +191,78 @@ def test_every_failure_advice_is_keyed_by_a_real_code_or_action():
     known = set(CATALOG) | {e["recovery_action"] for e in CATALOG.values()}
     assert set(notify.ADVICE) <= known
     assert "지워" in notify._advice("RATE.STORAGE_FULL")[1]
+
+
+@pytest.fixture
+def hooks(tenant, other_tenant, monkeypatch):
+    """MOCK receivers: five slow, failing ones in one workspace and one healthy one in another; the clock is simulated."""
+    from types import SimpleNamespace
+
+    from udcp import connections
+    drain()
+    with system_engine().begin() as s:
+        cids = {t: [s.execute(text("""insert into platform.connections (tenant_id, name, preset, auth_type, state, created_by)
+            values (:t, :n, 'webhook_out', 'api_key', 'CONNECTED', 'u') returning id"""), {"t": t, "n": f"h{i}"}).scalar_one() for i in range(n)]
+            for t, n in ((tenant, 5), (other_tenant, 1))}
+    env = SimpleNamespace(now=time.monotonic(), sent=[], slow=set(cids[tenant]), cids=cids, bad=tenant, good=other_tenant)
+
+    def post(cid, _, event):
+        env.sent.append((cid, event["id"]))
+        env.now += 15 if cid in env.slow else 0
+        return SimpleNamespace(status=503 if cid in env.slow else 200)
+
+    def finished(t):
+        with system_engine().begin() as s:
+            j = s.execute(text("insert into platform.jobs (tenant_id, kind, state, payload) values (:t, 'dataset.ingest', 'COMPLETED', '{}') returning id"),
+                          {"t": t}).scalar_one()
+            return s.execute(text("""insert into platform.outbox (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                values (:t, 'job', :j, 'udcp.state.changed', '{"to": "COMPLETED"}') returning id"""), {"t": t, "j": j}).scalar_one()
+    env.finished = finished
+    monkeypatch.setattr(connections, "unsealed", lambda ctx, cid, _: (cid, None, None))
+    monkeypatch.setattr(connections, "post_event", post)
+    monkeypatch.setattr(notify, "time", SimpleNamespace(monotonic=lambda: env.now, time=time.time))
+    monkeypatch.setattr(notify, "_slow", set())
+    monkeypatch.setattr(notify, "retry_at", None)
+    monkeypatch.setattr(notify, "_tries", 0)
+    yield env
+    with system_engine().begin() as s:
+        s.execute(text("update platform.outbox set published_at = now() where published_at is null and tenant_id = any(:t)"), {"t": [tenant, other_tenant]})
+
+
+def published(oid):
+    with system_engine().connect() as s:
+        return s.execute(text("select published_at from platform.outbox where id = :o"), {"o": oid}).scalar() is not None
+
+
+def test_slow_receivers_do_not_hold_back_another_workspace(hooks):
+    bad = [hooks.finished(hooks.bad) for _ in range(20)]
+    good = hooks.finished(hooks.good)
+    start = hooks.now
+    notify.relay()
+    assert hooks.now - start <= notify.HOOK_SHARE + 15  # one send may overshoot the share
+    assert published(good) and not any(map(published, bad))
+    assert worker.MIN_WAIT <= worker.next_wait() <= notify.RETRY[0]  # retried soon, not at the next hourly sweep
+    late = hooks.finished(hooks.good)
+    hooks.sent.clear()
+    notify.relay()
+    assert hooks.sent[0] == (hooks.cids[hooks.good][0], str(late))  # the old backlog no longer goes first
+
+
+def test_a_receiver_that_keeps_failing_is_paused_with_a_notice(hooks, monkeypatch):
+    broken, *fine = hooks.cids[hooks.bad]
+    hooks.slow = {broken}
+    mails = []
+    monkeypatch.setattr(notify, "send", lambda to, subject, body: mails.append((to, subject)))
+    with system_engine().begin() as s:
+        s.execute(text("insert into platform.memberships (tenant_id, user_sub, email, role) values (:t, 'zz-o', 'zz-o@example.com', 'owner')"),
+                  {"t": hooks.bad})
+    oid = hooks.finished(hooks.bad)
+    for _ in range(notify.PAUSE_AFTER):
+        notify.relay()
+    notify.relay()  # the notice, and the event to the receivers that are left
+    with system_engine().connect() as s:
+        states = dict(s.execute(text("select id, state from platform.connections where tenant_id = :t"), {"t": hooks.bad}).all())
+        detail = s.execute(text("select detail from audit.audit_events where tenant_id = :t and action = 'webhook.paused'"), {"t": hooks.bad}).scalars().all()
+    assert states == {broken: "CONNECTION_FAILED"} | {c: "CONNECTED" for c in fine} and detail == [{"status": "5xx"}]
+    assert [m[0] for m in mails] == [["zz-o@example.com"]] and "'h0' 전송을 멈췄어요" in mails[0][1] and published(oid)
+    assert notify.retry_at is None

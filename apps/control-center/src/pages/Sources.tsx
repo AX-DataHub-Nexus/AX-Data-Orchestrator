@@ -87,7 +87,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
                   </button>
                   {!expanded && tone === 'err' && (
                     <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-3.5 md:pl-[76px]">
-                      <span className="text-[14px] text-err">{resultText(c.state, c.last_test?.error_code)}</span>
+                      <span className="text-[14px] text-err">{c.preset === 'webhook_out' && c.state === 'CONNECTION_FAILED' && !c.last_test?.error_code  // its last test passed: notify.py paused it
+                        ? '전송이 계속 실패해 멈췄어요. 받는 주소를 확인하고 다시 확인을 눌러 주세요.' : resultText(c.state, c.last_test?.error_code)}</span>
                       {canEdit && <button className={btn('grey', 'sm')} disabled={testing === c.id} onClick={() => void check(c)}>
                         {testing === c.id ? '확인하는 중…' : '다시 확인'}</button>}
                     </div>

@@ -9,6 +9,9 @@ from udcp.main import app
 from udcp.provisioning import system_engine
 
 client = TestClient(app)
+# answer without any sign-in (test_auth.PUBLIC checks those), or check a signature of their own
+PUBLIC = {"GET /livez", "GET /health", "GET /status", "GET /auth/login", "GET /auth/callback", "GET /auth/session", "POST /auth/logout",
+          "POST /auth/dev-login", "POST /hooks/{cid}", "GET /meta/egress", "GET /meta/limits", "GET /meta/state-machines"}
 
 
 @pytest.fixture
@@ -84,7 +87,8 @@ def test_a_scoped_token_reaches_only_its_areas(team):
 
 def test_tokens_cannot_reach_data_through_the_assistant_or_a_pipeline_outside_their_scopes(team):
     owner, _, tid = team
-    ai = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "a", "scopes": ["assistant"]}).json()
+    assert client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "a", "scopes": ["assistant"]}).status_code == 422
+    ai = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "a"}).json()
     r = client.post("/api/v1/assistant/messages", headers=bearer(ai["token"]), json={"message": "데이터셋 보여 줘"})
     assert r.status_code == 403 and r.json()["error_code"] == "PERM.DENIED"  # the assistant is for people only
     assert client.get("/api/v1/assistant/conversations", headers=bearer(ai["token"])).status_code == 403
@@ -96,3 +100,24 @@ def test_tokens_cannot_reach_data_through_the_assistant_or_a_pipeline_outside_th
     both = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "b", "scopes": ["pipelines", "datasets"]}).json()
     r = client.post("/api/v1/pipelines/run", headers=bearer(both["token"]), json={"graph": graph})
     assert r.status_code == 200 and r.json()["nodes"]["s"]["code"] == "VAL.NOT_FOUND"  # allowed; the dataset is just missing
+
+
+def test_a_route_is_closed_to_tokens_until_it_is_listed(team, monkeypatch):
+    """G-1: every route of the API, with the strongest token there is. A new route fails here only if it lets tokens in."""
+    from udcp import auth
+    owner, _, tid = team
+    t = client.post("/api/v1/api-tokens", headers=h(owner, tid), json={"name": "all", "role": "editor"}).json()["token"]
+    monkeypatch.setattr(auth, "TOKEN_RATE", 10_000)
+    known, reached = set(), set()
+    for path, ops in app.openapi()["paths"].items():
+        if not path.startswith("/api/v1/") or path.startswith("/api/v1/_test/"):
+            continue
+        for method in ops:
+            route = f"{method.upper()} {path.removeprefix('/api/v1')}"
+            known.add(route)
+            if route in PUBLIC:
+                continue
+            r = client.request(method.upper(), path.replace("{fmt}", "csv").replace("{", "").replace("}", ""), headers=bearer(t))
+            if r.status_code not in (401, 403):
+                reached.add(route)
+    assert reached == auth.TOKEN_ROUTES and auth.TOKEN_ROUTES <= known

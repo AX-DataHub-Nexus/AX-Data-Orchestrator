@@ -126,15 +126,34 @@ export const fromGraph = (g: GraphJson): [Step[], Edge[]] => [
 // Recipe link: the graph in the URL hash (never sent to a server). Opened as an unsaved copy; running or saving goes
 // through the normal endpoints, so the opener's own role and data decide what works.
 export const RECIPE = '#recipe='
+export const RECIPE_MAX = 20_000  // characters; a link past it is neither made nor opened
+
+/** What people typed into the blocks and a link would carry: SQL, filter values, AI instructions (and the saved AI plan made from one). */
+export const typedIn = (g: GraphJson): { label: string; text: string }[] => g.nodes.flatMap(({ type, config: c }) => {
+  const v = type === 'source.sql' ? c.sql : type === 'filter' ? c.value : type === 'ai' ? c.instruction : null
+  return has(v) ? [{ label: type === 'filter' ? '조건 값' : KINDS[type].label, text: String(v) }] : []
+})
+
+export const withoutTyped = (g: GraphJson): GraphJson => ({ ...g, nodes: g.nodes.map((n) => {
+  if (n.type === 'source.sql') return { ...n, config: { ...n.config, sql: '' } }
+  if (n.type === 'filter') return { ...n, config: { ...n.config, value: '' } }
+  if (n.type === 'ai') return { ...n, config: { ...n.config, instruction: '', plan: undefined } }
+  return n
+}) })
 
 export const toB64 = (s: string) => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }
 
 const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))
 
 export const readRecipe = (hash: string): { name: string; graph: GraphJson } | null => {
-  if (!hash.startsWith(RECIPE)) return null
+  if (!hash.startsWith(RECIPE) || hash.length > RECIPE_MAX) return null
   try {
     const r = JSON.parse(fromB64(hash.slice(RECIPE.length)))
-    return typeof r?.name === 'string' && Array.isArray(r?.graph?.nodes) && Array.isArray(r?.graph?.edges) ? { name: r.name.slice(0, 80), graph: r.graph } : null
+    const { nodes, edges } = r.graph
+    const fits = typeof r.name === 'string' && Array.isArray(nodes) && Array.isArray(edges) && nodes.length <= 50 && edges.length <= 100
+      && nodes.every((n) => typeof n.id === 'string' && Object.hasOwn(KINDS, n.type) && n.config && typeof n.config === 'object' && !Array.isArray(n.config)
+        && (n.position == null || (Number.isFinite(n.position.x) && Number.isFinite(n.position.y))))
+      && edges.every((e) => typeof e.source === 'string' && typeof e.target === 'string')
+    return fits ? { name: r.name.slice(0, 80), graph: { nodes, edges } } : null
   } catch { return null }
 }

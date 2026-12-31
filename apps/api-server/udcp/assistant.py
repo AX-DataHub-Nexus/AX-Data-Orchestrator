@@ -235,9 +235,10 @@ def _for_ai(d: dict) -> dict:
     if not latest:
         return d
     keep = ("name", "type", "null_rate", "distinct", "format", "pii")
-    fields = [{k: f[k] for k in keep if k in f} | ({"min": f["min"], "max": f["max"]} if "min" in f and f.get("type") in ("integer", "number") and not pii_column(f["name"]) else {})
+    personal = {f["name"] for f in latest.get("fields") or [] if f.get("pii") or pii_column(f["name"])}
+    fields = [{k: f[k] for k in keep if k in f} | ({"min": f["min"], "max": f["max"]} if "min" in f and f.get("type") in ("integer", "number") and f["name"] not in personal else {})
               for f in latest.get("fields") or []]
-    hints = [s for s in latest.get("suggestions") or [] if s.get("code") != "DATE" or not pii_column(s["field"])]  # old ones quote dates
+    hints = [s for s in latest.get("suggestions") or [] if s.get("code") != "DATE" or not (s["field"] in personal or pii_column(s["field"]))]  # old ones quote dates
     return d | {"latest": latest | {"fields": fields, "suggestions": hints}}
 
 
@@ -350,6 +351,13 @@ def run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict 
     return out
 
 
+UNKNOWN_URL = "이 주소는 사용자 메시지나 이번 답의 검색 결과에 나온 적이 없어 열지 않습니다. 사용자에게 주소를 받거나 find_data로 다시 찾으세요."
+
+
+def _urls(text_: str) -> set[str]:
+    return {u.rstrip(".,;:!?") for u in re.findall(r"https?://[^\s<>()\[\]\"']+", text_)}
+
+
 def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict) -> tuple[str, bool]:
     urls: set = seen.setdefault("urls", set())  # pages read_web_page may open: named by the user or by a search result
     try:
@@ -366,6 +374,8 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
             url = str(args["url"])
             if not url.startswith(("https://", "http://")) or len(url) > 500:
                 raise ValueError("url")
+            if url not in urls:
+                return UNKNOWN_URL, True
             seen["hosts"].append(urlsplit(url).hostname)
             result = research.fetch(url)
             wanted = [str(w) for w in args.get("wanted_fields") or []][:50]
@@ -386,7 +396,7 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
             url = str(args["url"])[:2000]
             # injected text cannot make the agent send workspace data to a URL it composed itself
             if url not in urls:
-                return "이 주소는 사용자 메시지나 검색 결과에 나온 적이 없어 열지 않습니다. 사용자에게 주소를 받거나 find_data로 찾으세요.", True
+                return UNKNOWN_URL, True
             seen["hosts"].append(urlsplit(url).hostname)
             got = webtable.page(url, [str(f) for f in args.get("fields") or []], ctx.tenant_id)
             # a page with a table: one click imports it; once a need is settled, only a table that holds some of it
@@ -401,7 +411,10 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
                 if not isinstance(o, dict):  # model-written arguments: anything but an object is skipped
                     continue
                 label, kind, value = str(o.get("label", ""))[:40], o.get("kind"), str(o.get("value", ""))[:300]
-                # only the console's own pages: a model-written URL never becomes a button
+                # only the console's own pages: a model-written URL never becomes a button, nor (as an 'ask' the click
+                # sends) a message of the user's
+                if kind == "ask" and _urls(value) - urls:
+                    continue
                 if not label or (kind == "open" and not _APP_PATH.match(value)) or kind not in ("ask", "open"):
                     continue
                 opts.append({"label": label, "kind": kind, "value": value})
@@ -441,6 +454,9 @@ def _run_tool(ctx: TenantCtx, name: str, args: dict, proposals: list, seen: dict
             d = get_dataset(ctx, uuid.UUID(str(args["dataset_id"])))
             seen["datasets"].append(str(d["id"]))
             latest = d.get("latest") or {}
+            if latest:  # a column marked personal in the published ontology is personal here too
+                marked = ontology_ask.flagged_columns(ctx, d["id"])
+                latest["fields"] = [f | {"pii": True} if f["name"] in marked else f for f in latest.get("fields") or []]
             sample = _mask(_latest_rows(ctx, d["id"], SAMPLE_ROWS), latest.get("fields") or [], latest.get("row_count")) \
                 if latest else []
             return _untrusted(_for_ai(d) | {"sample_rows": sample}), False
@@ -819,9 +835,9 @@ def _next_steps(out: dict) -> dict:
 
 
 def _known_urls(body: ChatIn) -> set[str]:
-    """URLs the user or the assistant named in this conversation: pages the fetch/connect tools may open."""
-    return {u.rstrip(".,;:!?") for t in [*(x.text for x in body.history), body.message]
-            for u in re.findall(r"https://[^\s<>()\[\]\"']+", t)}
+    """URLs the user wrote in this conversation: pages the fetch tools may open. Not the assistant's earlier answers: injected
+    text could have it print an address that carries data and open that address in the next turn."""
+    return _urls("\n".join([*(t.text for t in body.history if t.role == "user"), body.message]))
 
 
 def _chat(ctx: TenantCtx, body: ChatIn, emit, pid: str, model: str, owner, trace: str | None = None) -> dict:

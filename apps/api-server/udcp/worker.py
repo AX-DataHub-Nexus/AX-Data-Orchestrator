@@ -419,7 +419,8 @@ def next_wait() -> float:
         return min(60.0, SWEEP_EVERY)
     # shortcut: a schedule set while the sweeper sleeps is seen at the next sweep (up to SWEEP_EVERY late);
     # wake the sweeper from the dataset API if hourly schedules must start on the minute.
-    return SWEEP_EVERY if s is None else min(max(float(s), MIN_WAIT), SWEEP_EVERY)
+    waits = [float(x) for x in (s, notify.retry_at and notify.retry_at - time.time()) if x is not None]
+    return min(max(min(waits), MIN_WAIT), SWEEP_EVERY) if waits else SWEEP_EVERY
 
 
 def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Callable[[], None], Callable[[], None]]:

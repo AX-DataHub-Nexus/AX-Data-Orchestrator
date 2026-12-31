@@ -34,7 +34,7 @@ export const ACTION_KO: Record<string, string> = {
   'tenant.created': '워크스페이스를 만들었어요', 'tenant.deletion_scheduled': '워크스페이스 삭제를 예약했어요', 'tenant.restored': '워크스페이스를 복구했어요', 'tenant.purged': '워크스페이스 데이터를 파기했어요', 'member.account_deleted': '멤버가 계정을 삭제했어요', 'invitation.created': '팀원을 초대했어요', 'invitation.revoked': '초대를 취소했어요',
   'member.joined': '팀원이 참여했어요', 'member.role_changed': '역할을 바꿨어요', 'member.removed': '팀원을 내보냈어요',
   'member.left': '팀원이 나갔어요', 'connection.created': '서비스를 연결했어요', 'connection.updated': '연결 설정을 바꿨어요', 'connection.ssh_host_key_pinned': 'SSH 배스천 지문을 고정했어요', 'connection.ssh_host_key_replaced': 'SSH 배스천 지문을 바꿨어요',
-  'connection.deleted': '연결을 삭제했어요', 'secret.rotated': '키를 바꿨어요', 'secret.expired': '만료된 키를 폐기했어요',
+  'connection.deleted': '연결을 삭제했어요', 'webhook.paused': '계속 실패한 웹훅 전송을 멈췄어요', 'secret.rotated': '키를 바꿨어요', 'secret.expired': '만료된 키를 폐기했어요',
   'connection.catalog_refreshed': '표 목록을 새로 읽었어요', 'connection.tuning_started': '진단 항목 적용을 시작했어요', 'connection.tuning_applied': '진단 항목을 적용했어요', 'connection.sql_started': 'DB 변경 실행을 시작했어요', 'connection.sql_executed': 'DB 변경을 실행했어요', 'ai_key.saved': 'AI 키를 등록했어요', 'ai_key.deleted': 'AI 키를 삭제했어요',
   'assistant.message': '에이전트에게 물었어요', 'brief.created': '필요한 데이터를 정리했어요', 'research.fetched': 'API 문서를 분석했어요',
   'dataset.deleted': '데이터셋을 지웠어요', 'dataset.run_cancelled': '데이터 가져오기를 취소했어요', 'dataset.schedule_paused': '계속 실패해서 자동 새로고침을 멈췄어요', 'data.exported': '데이터를 내려받았어요', 'api_token.created': 'API 토큰을 만들었어요', 'api_token.revoked': 'API 토큰을 폐기했어요', 'credits.adjusted': '운영자가 크레딧을 조정했어요', 'credits.refunded': '크레딧을 환불했어요', 'account.blocked': '계정 이용이 제한됐어요', 'security.signal': '보안 정책에 어긋나는 요청이 감지됐어요', 'assistant.profanity': '대화에서 욕설이 감지됐어요',
