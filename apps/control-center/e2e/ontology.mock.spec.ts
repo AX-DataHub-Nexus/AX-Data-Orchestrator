@@ -45,11 +45,11 @@ for (const width of [1440, 360]) {
     await shot(page, `check-${width}`)
     w.onto = PUBLISHED; w.draft = null; w.runs = []
     await see('find'); await see('find-order', `${HOME}?type=order`); await see('object', `${HOME}?type=customer&key=C-1`); await see('map', `${HOME}?view=map`); await see('history', `${HOME}?view=history`); await see('no-draft', `${HOME}?view=draft`)
-    // every button and link inside the page can be hit with a finger
+    // every button and link inside the page can be hit with a finger (a link inside a sentence is exempt, WCAG 2.5.8)
     if (width === 360) for (const path of [HOME, `${HOME}?view=map`]) {
       await page.goto(path)
       await expect(page.getByRole('status', { name: '불러오는 중이에요' })).toHaveCount(0)
-      const small = await page.locator('main button, main a').evaluateAll((els) => els.filter((e) => { const h = (e as HTMLElement).offsetHeight; return h > 0 && h < 36 }).map((e) => e.textContent))
+      const small = await page.locator('main button, main a:not(p a)').evaluateAll((els) => els.filter((e) => { const h = (e as HTMLElement).offsetHeight; return h > 0 && h < 36 }).map((e) => e.textContent))
       expect(small).toEqual([])
     }
     expect(errors).toEqual([])
