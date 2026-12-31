@@ -253,7 +253,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     if (!current) return
     try {
       const made = (await resultsOf(current)).map((d) => `'${d.name}'`).join(', ')
-      const body = made ? `이 파이프라인으로 만든 ${made} 데이터셋은 남지만, 더 이상 새로고침되지 않아요. 원본 데이터는 그대로예요.` : '원본 데이터는 그대로예요.'
+      const body = made ? `이 파이프라인으로 만든 ${made} 데이터셋은 남지만, 더 이상 자동으로 갱신되지 않아요. 원본 데이터는 그대로예요.` : '원본 데이터는 그대로예요.'
       if (!(await ask({ title: `'${name}' 파이프라인을 지울까요?`, body, ok: '삭제', tone: 'danger' }))) return
       await api(`/pipelines/${current}`, { tenant, method: 'DELETE' }); void open(null, true); void load()
     } catch (err) { setError(err) }
@@ -338,7 +338,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
             )
           })}
         <Config key={st.id} id={st.id} data={st.data} tenant={tenant} columns={columns} disabled={!canEdit} onSet={setConfig} source={upstream(st.id)} />
-        <button className={`${btn('grey', 'sm')} w-full`} disabled={busy} onClick={() => void run(st.id)}>{busy ? '실행 중…' : '이 단계까지 미리보기'}</button>
+        <button className={`${btn('grey', 'sm')} w-full`} disabled={busy} onClick={() => void run(st.id)}>{busy ? '실행 중…' : '이 블록까지 미리보기'}</button>
         {canEdit && <button className={`${btn('danger', 'sm')} w-full`} onClick={() => removeBlock(st.id)}><Icon name="trash" />블록 삭제</button>}
       </div>
     </>
@@ -373,7 +373,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
               title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
-            {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 새로고침' : '데이터셋으로 저장'}</button>}
+            {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 다시 만들기' : '데이터셋으로 저장'}</button>}
           </Menu>
           {current && canEdit && <Menu label="더 보기" icon="menu">
             <button data-item className={`${item} text-err`} onClick={() => void remove()}><Icon name="trash" />파이프라인 삭제</button>

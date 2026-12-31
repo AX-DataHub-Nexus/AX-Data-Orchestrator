@@ -80,7 +80,7 @@ test('processing keeps the dataset, and storing the result again refreshes the s
   await expect.poll(async () => (await (await page.request.get(`/api/v1/datasets/${result.id}`, { headers: { 'X-Tenant-Id': tid } })).json()).latest?.row_count, { timeout: 20_000 }).toBe(200)
   await at(page, `pipelines?id=${result.source.pipeline_id}`)
   await expect(page.getByLabel('파이프라인 이름')).toHaveValue(`${from.name} 가공`)
-  await store('결과 데이터셋 새로고침')
+  await store('결과 데이터셋 다시 만들기')
   await expect(page.getByText('이미 만든 결과 데이터셋을 새로 채우고 있어요.')).toBeVisible()
   expect((await datasets(page)).filter((d) => d.source.pipeline_id)).toHaveLength(1)
   await page.getByLabel('더 보기').click()
