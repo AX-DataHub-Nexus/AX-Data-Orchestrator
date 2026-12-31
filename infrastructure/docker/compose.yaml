@@ -71,7 +71,7 @@ services:
     deploy: {resources: {limits: {memory: 1g}}}
 
   mongo-fixture:  # a source DB for connection tests only, not a platform engine (outside ADR-0005's scope)
-    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    image: mongo:8.3@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236
     profiles: [fixtures]
     environment:
       MONGO_INITDB_ROOT_USERNAME: udcp_fixture
