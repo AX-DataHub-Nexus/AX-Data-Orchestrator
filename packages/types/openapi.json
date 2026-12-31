@@ -3227,7 +3227,8 @@
       "schema": {
        "enum": [
         "csv",
-        "xlsx"
+        "xlsx",
+        "parquet"
        ],
        "type": "string",
        "title": "Fmt"
@@ -4830,7 +4831,8 @@
       "schema": {
        "enum": [
         "csv",
-        "xlsx"
+        "xlsx",
+        "parquet"
        ],
        "type": "string",
        "title": "Fmt"

@@ -97,6 +97,9 @@ def test_pipeline_joins_a_dataset_with_a_live_query(base, monkeypatch):  # noqa:
         assert len(table) == 3 and "tier" in table[0]
         xlsx_r = client.get(f"/api/v1/pipelines/{pid}/export.xlsx", headers=h(u, tid))
         assert xlsx_r.status_code == 200 and xlsx_r.content[:2] == b"PK"  # the build slot is free again before the xlsx takes it
+        pq_r = client.get(f"/api/v1/pipelines/{pid}/export.parquet", headers=h(u, tid))
+        import pyarrow.parquet as pq
+        assert pq.read_table(io.BytesIO(pq_r.content)).to_pylist()[0]["tier"] == "gold"
 
         cyc = client.post("/api/v1/pipelines", headers=h(u, tid), json={"name": "x", "graph": {
             "nodes": [{"id": "a", "type": "filter"}, {"id": "b", "type": "filter"}],

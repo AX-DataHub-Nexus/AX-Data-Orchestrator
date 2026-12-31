@@ -44,7 +44,7 @@ function Menu({ label, icon, children }: { label: string; icon: 'download' | 'me
       <summary aria-label={icon === 'menu' ? label : undefined} className={`${btn('grey', 'sm')} list-none [&::-webkit-details-marker]:hidden`}>
         <Icon name={icon} />{icon !== 'menu' && <>{label}<Icon name="chevron" className="size-3.5 rotate-90" /></>}
       </summary>
-      <div className="absolute right-0 z-20 mt-1.5 grid w-max min-w-44 gap-0.5 rounded-2xl bg-white p-1.5 shadow-[0_12px_32px_rgba(0,23,51,0.14)] ring-1 ring-grey-200">{children}</div>
+      <div className="absolute left-0 z-20 mt-1.5 grid w-max min-w-44 gap-0.5 rounded-2xl sm:left-auto sm:right-0 bg-white p-1.5 shadow-[0_12px_32px_rgba(0,23,51,0.14)] ring-1 ring-grey-200">{children}</div>
     </details>
   )
 }
@@ -247,7 +247,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       return p.id
     } catch (err) { setError(err); return null } finally { setBusy(false); setSaving(false) }
   }
-  const exportAs = async (fmt: 'csv' | 'xlsx') => {
+  const exportAs = async (fmt: 'csv' | 'xlsx' | 'parquet') => {
     const id = saved && current ? current : canEdit ? await save() : null
     if (!id) return
     try { await download(`/pipelines/${id}/export.${fmt}`, tenant, `${name.trim() || 'pipeline'}.${fmt}`) } catch (err) { setError(err) }
@@ -401,6 +401,8 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
               title="블록 구성과 블록에 쓴 내용이 링크에 담겨요. 데이터 행은 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
+            <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('parquet')}
+              title="분석 도구용 파일이에요. 엑셀로는 열 수 없어요."><Icon name="download" />Parquet로 받기</button>
             {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 다시 만들기' : '데이터셋으로 저장'}</button>}
           </Menu>
           {current && canEdit && <Menu label="더 보기" icon="menu">

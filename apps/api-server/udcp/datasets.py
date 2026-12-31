@@ -34,7 +34,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import egress, filerows, freetier, profile, ratelimit, research, sample, storage, vault, xlsx
+from . import egress, filerows, freetier, parquet, profile, ratelimit, research, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
@@ -818,12 +818,20 @@ def _table(cols: list[str], data: Iterable[dict], fmt: str, name: str) -> Respon
     if fmt == "xlsx":
         return Response(xlsx.build(cols, data), media_type=XLSX,
                         headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
+    if fmt == "parquet":
+        return _parquet(cols, lambda: data, name)
     return StreamingResponse(_csv_lines(cols, data), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
 
 
+def _parquet(cols: list[str], open_rows, name: str) -> Response:
+    """Streamed row group by row group: no row cap and no slot, like CSV."""
+    return StreamingResponse(parquet.stream(cols, open_rows), media_type="application/vnd.apache.parquet",
+                             headers={"Content-Disposition": f'attachment; filename="{name}.parquet"'})
+
+
 def table_file(cols: list[str], data: list[dict], fmt: str, name: str) -> Response:
-    """CSV (UTF-8 BOM, formula-safe cells) or a one-sheet xlsx."""
+    """CSV (UTF-8 BOM, formula-safe cells), a one-sheet xlsx or Parquet."""
     if fmt == "xlsx":
         _xlsx_cap(len(data))
     with _xlsx_slot() if fmt == "xlsx" else nullcontext():
@@ -847,7 +855,7 @@ def _csv_lines(cols: list[str], data):
 
 
 @router.get("/datasets/{did}/export.{fmt}")
-def export(did: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
+def export(did: uuid.UUID, fmt: Literal["csv", "xlsx", "parquet"], request: Request, ctx: TenantCtx = Depends(tenant)):
     v = _version(ctx, did)
     if fmt == "xlsx":
         _xlsx_cap(v.row_count)
@@ -860,7 +868,14 @@ def export(did: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: T
         if not cols or len(cols) >= profile.MAX_FIELDS:  # the profile stops there: read the names from the rows
             cols = column_names(map(json.loads, f))
             f.seek(0)
-        return _table(cols, map(json.loads, f), fmt, f"dataset-{did}")
+
+        def rows():  # from the start again: parquet reads the file twice
+            f.seek(0)
+            return map(json.loads, f)
+
+        if fmt == "parquet":
+            return _parquet(cols, rows, f"dataset-{did}")
+        return _table(cols, rows(), fmt, f"dataset-{did}")
 
 
 # ---- ingest (worker) ---------------------------------------------------------------------------------------------

@@ -4724,7 +4724,7 @@ export interface operations {
             };
             path: {
                 did: string;
-                fmt: "csv" | "xlsx";
+                fmt: "csv" | "xlsx" | "parquet";
             };
             cookie?: never;
         };
@@ -5515,7 +5515,7 @@ export interface operations {
             };
             path: {
                 pid: string;
-                fmt: "csv" | "xlsx";
+                fmt: "csv" | "xlsx" | "parquet";
             };
             cookie?: never;
         };
