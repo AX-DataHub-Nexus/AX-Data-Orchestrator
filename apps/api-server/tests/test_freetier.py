@@ -169,7 +169,7 @@ def test_backup_stops_before_an_upload_that_does_not_fit(guard, monkeypatch):
          "secret": "s", "region": "auto"}
     total = freetier._db("select total from platform.stored_bytes_of(null)").total
     monkeypatch.setattr(freetier, "STORAGE_CAP", total + 10)
-    assert "r2 storage" in refused(backup.s3, t, "PUT", "pg/udcp/x.dump.enc", b"y" * 11)  # size check first
+    assert "r2 storage" in refused(backup.s3, t, "PUT", "pg/udcp/x.dump.enc", b"y" * 11, code=freetier.FULL)  # size check first
     freetier._level["r2_class_b"] = (guard, freetier.CLASS_B)
     refused(backup.s3, t, "GET", "pg/udcp/x.dump.enc")
 
