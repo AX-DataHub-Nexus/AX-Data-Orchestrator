@@ -106,10 +106,10 @@ def test_a_full_database_refuses_new_data_and_reads_the_size_once_a_minute(guard
     size = freetier._db_size["v"]
     assert size > 1_000_000  # the real size of the real database
     monkeypatch.setattr(freetier, "DB_CAP", size)
-    assert "database" in refused(freetier.check_db)
-    assert "database" in refused(datasets._take_run_slot, tenant)
+    assert "database" in refused(freetier.check_db, code=freetier.FULL)
+    assert "database" in refused(datasets._take_run_slot, tenant, code=freetier.FULL)
     monkeypatch.setattr(freetier, "_db", lambda *a, **k: 1 / 0)
-    assert "database" in refused(freetier.check_db)  # the cached size, no second read
+    assert "database" in refused(freetier.check_db, code=freetier.FULL)  # the cached size, no second read
     freetier._db_size["at"] = -1e9
     refused(freetier.check_db, code=freetier.STORE_DOWN)
 
@@ -118,9 +118,9 @@ def test_storage_cap_counts_the_creator_and_the_platform(guard, monkeypatch, ten
     total = freetier._db("select total from platform.stored_bytes_of(null)").total
     monkeypatch.setattr(freetier, "STORAGE_CAP", total + 100)
     freetier.check_storage(tenant, 100)
-    assert "r2 storage" in refused(freetier.check_storage, tenant, 101)
+    assert "r2 storage" in refused(freetier.check_storage, tenant, 101, code=freetier.FULL)
     monkeypatch.setattr(freetier, "STORAGE_PERSON", 10)
-    assert "person" in refused(freetier.check_storage, tenant, 11)
+    assert "person" in refused(freetier.check_storage, tenant, 11, code="RATE.STORAGE_FULL")
 
 
 def test_api_responses_are_counted_and_stop_at_soft_and_hard_caps(guard):

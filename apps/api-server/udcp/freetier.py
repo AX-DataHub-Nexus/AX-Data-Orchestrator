@@ -39,6 +39,7 @@ from .errors import UdcpError
 
 log = logging.getLogger("udcp.freetier")
 CODE = "RATE.FREE_TIER_REACHED"
+FULL = "RATE.SERVICE_FULL"  # storage: unlike the monthly counters it does not reopen by itself
 STORE_DOWN = "DB.CONNECTION_FAILED"  # refused as well (fail closed), but retryable: the month is not over
 MB, GB = 1024 * 1024, 1024 ** 3
 _env = os.environ.get
@@ -238,9 +239,9 @@ def check_storage(tenant, adding: int) -> None:
     except Exception as e:  # noqa: BLE001  fail closed
         raise UdcpError(STORE_DOWN, f"usage store unavailable ({type(e).__name__})") from None
     if row.person + adding > STORAGE_PERSON:
-        raise UdcpError(CODE, f"person storage {row.person}+{adding} over {STORAGE_PERSON}")
+        raise UdcpError("RATE.STORAGE_FULL", f"person storage {row.person}+{adding} over {STORAGE_PERSON}")
     if row.total + adding > STORAGE_CAP:
-        raise UdcpError(CODE, f"r2 storage {row.total}+{adding} over {STORAGE_CAP}")
+        raise UdcpError(FULL, f"r2 storage {row.total}+{adding} over {STORAGE_CAP}")
 
 
 _db_size = {"v": 0, "at": -1e9}
@@ -257,7 +258,7 @@ def check_db() -> None:
             raise UdcpError(STORE_DOWN, f"database size unreadable ({type(e).__name__})") from None
         _db_size["at"] = time.monotonic()
     if _db_size["v"] >= DB_CAP:
-        raise UdcpError(CODE, f"database {_db_size['v']} over {DB_CAP}")
+        raise UdcpError(FULL, f"database {_db_size['v']} over {DB_CAP}")
 
 
 def cached_usage() -> dict[str, tuple[int, int]]:
