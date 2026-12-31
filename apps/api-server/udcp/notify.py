@@ -12,24 +12,37 @@ older than FRESH (three sweeps, if that is longer: an event waits for a sweep, a
 only marked published: turning the relay on never mails about old history. Delivery is at most once per event: events
 are marked before mailing; a mail that fails is logged, its dedupe key released and its event reopened.
 A finished dataset refresh is also POSTed, signed, to the workspace's webhook_out connections: at least once while
-FRESH (a failed delivery reopens the event, so receivers dedupe by id).
+FRESH (a failed delivery reopens the event, so receivers dedupe by id). One pass spends at most HOOK_PASS seconds on
+deliveries and HOOK_SHARE on one workspace, checked before each send (one send may overshoot by egress.DEADLINE), so slow
+receivers hold back neither other workspaces nor the sweeper. A receiver that failed is not tried again in that pass, and
+after PAUSE_AFTER failed passes its connection becomes CONNECTION_FAILED until a person tests it again.
 Job-failure mail is optional (M3): a member can turn it off per workspace (platform.notify_prefs), and a workspace
 sends at most OPTIONAL_MAIL_PER_DAY of it a UTC day, so one noisy workspace cannot spend the provider quota that
 invitations need. Every other mail here is essential and ignores both.
 """
 import json
 import logging
+import math
+import time
 from datetime import timedelta
 
 from sqlalchemy import text
 
+from .audit import record
 from .config import CONSOLE_URL, OPTIONAL_MAIL_PER_DAY, SWEEP_EVERY, operators
 from .errors import CATALOG, UdcpError
 from .mail import ROLE_KO, send
 from .provisioning import system_engine
+from .state_machine import transition
 
 log = logging.getLogger("udcp.notify")
 DEDUPE, FRESH, WARN_DAYS, BATCH = 86_400, timedelta(hours=1), 7, 200
+HOOK_PASS, HOOK_SHARE, PAUSE_AFTER = 30.0, 10.0, 5
+RETRY = (60, 300, 900)  # seconds until the relay runs again after a pass that reopened events; then only the sweeps do
+# shortcut: in memory, a restart forgets them and the next sweep retries; a deliveries table if delivery must be guaranteed
+retry_at: float | None = None  # time.time() of that next run, read by worker.next_wait
+_tries = 0
+_slow: set = set()  # receivers and workspaces whose last delivery failed: served last
 
 
 def _first(key: str, ttl: int, down: bool = True) -> bool:
@@ -152,6 +165,18 @@ def _expired_mail(s, r) -> dict | None:
                     f"예약 새로고침이 멈춰요.\n\n데이터 연결 화면에서 새 키를 넣어 주세요.\n{_url(s, r.tenant_id, '/sources')}\n"}
 
 
+def _hook_paused_mail(s, r) -> dict | None:
+    name = s.execute(text("select name from platform.connections where id = :c"), {"c": r.aggregate_id}).scalar()
+    ws, to = _managers(s, r.tenant_id)
+    key = f"udcp:notify:{r.tenant_id}:hook_paused:{r.aggregate_id}"
+    if name is None or not to or not _first(key, DEDUPE):
+        return None
+    return {"key": key, "to": to, "subject": f"[Nexus] '{ws}' 웹훅 '{name}' 전송을 멈췄어요",
+            "body": f"'{ws}' 워크스페이스의 웹훅 '{name}'에 알림을 계속 보내지 못해 전송을 멈췄어요. 데이터 새로고침은 그대로 이어져요.\n\n"
+                    f"할 일: 받는 주소가 열려 있는지 보고, 데이터 연결 화면에서 이 연결을 다시 테스트해 주세요. 성공하면 다시 보내요.\n"
+                    f"{_url(s, r.tenant_id, '/sources')}\n"}
+
+
 def _member_mail(s, r, p: dict) -> dict | None:
     """members.py queues these with the address to tell; the removed member's address is gone from memberships."""
     ws = s.execute(text("select name from platform.tenants where id = :t"), {"t": r.tenant_id}).scalar()
@@ -206,36 +231,90 @@ def _ingest_event(s, r) -> dict | None:
             "at": r.created_at.isoformat()}
 
 
-def _deliver(tid, event: dict) -> bool:
+def _failed(tid, cid, status: int | None) -> None:
+    """Count a failed pass of one receiver; the PAUSE_AFTER-th in a row (within a day of each other) pauses it."""
+    from .db import tenant_session
+    from .ratelimit import _client
+    key = f"udcp:hookfail:{tid}:{cid}"
+    try:  # Valkey down: no pause; never raises, or the events of this pass would be lost
+        n = _client().incr(key)
+        _client().expire(key, 86_400)
+        if n < PAUSE_AFTER:
+            return
+        with tenant_session(tid) as s:
+            c = s.execute(text("select state, row_version from platform.connections where id = :c for update"), {"c": cid}).one_or_none()
+            if c and c.state == "CONNECTED":
+                transition(s, "connection", cid, "CONNECTION_FAILED", expected_version=c.row_version, actor_type="system",
+                           actor_id="system:notify", reason_code="webhook.delivery_failed")
+                record(s, tid, "system:notify", "webhook.paused", "connection", str(cid),
+                       {"status": f"{status // 100}xx" if status else "no_answer"})
+        _client().delete(key)
+    except Exception as e:
+        log.warning("webhook_out failure count: %s", type(e).__name__)
+
+
+def _deliver(tid, event: dict, until: float = math.inf, down: set | None = None) -> bool:
     """POST the event to each CONNECTED webhook_out connection of the workspace. False if any failed: the outbox row
-    is reopened and every receiver gets it again (they dedupe by id). A workspace that is not ACTIVE sends nothing."""
+    is reopened and every receiver gets it again (they dedupe by id). A workspace that is not ACTIVE sends nothing.
+    until: time.monotonic() after which nothing more is sent. down: receivers that failed in this pass, skipped here."""
     from .auth import Principal, TenantCtx
     from .connections import post_event, unsealed
     from .db import tenant_session
+    from .ratelimit import _client
+    down = set() if down is None else down
     ctx = TenantCtx(tid, "system", Principal("notify", None))
     with tenant_session(tid) as s:
         cids = s.execute(text("select id from platform.connections where preset = 'webhook_out' and state = 'CONNECTED' "
                               "and exists (select 1 from platform.tenants where id = :t and state = 'ACTIVE') "
                               "order by created_at limit 5"), {"t": tid}).scalars().all()  # shortcut: 5 receivers per workspace
     ok = True
-    for cid in cids:
+    for cid in sorted(cids, key=_slow.__contains__):
+        if cid in down or time.monotonic() >= until:
+            ok = False
+            continue
+        status = None
         try:
             conn, secret, _ = unsealed(ctx, cid, None)
-            ok &= 200 <= post_event(conn, secret, event).status < 300
+            status = post_event(conn, secret, event).status
             del secret
         except Exception as e:  # one bad receiver never stops the others; the message may hold a host name
             log.warning("webhook_out delivery failed: %s", type(e).__name__)
+        if status and 200 <= status < 300:
+            _slow.discard(cid)
+            try:
+                _client().delete(f"udcp:hookfail:{tid}:{cid}")
+            except Exception:
+                pass
+        else:
             ok = False
+            down.add(cid)
+            _slow.update((cid, tid))
+            _failed(tid, cid, status)
+    if ok:
+        _slow.discard(tid)
     return ok
+
+
+def _deliver_all(hooks: list) -> list:
+    """-> outbox ids to reopen: a receiver failed, or this pass or the workspace's share of it ran out of time."""
+    end, spent, down, again = time.monotonic() + HOOK_PASS, {}, set(), []
+    for i, tid, e in sorted(hooks, key=lambda h: h[1] in _slow):  # an old backlog must not go first in every pass
+        t = time.monotonic()
+        if t >= end or spent.get(tid, 0) >= HOOK_SHARE or not _deliver(tid, e, min(end, t + HOOK_SHARE - spent.get(tid, 0)), down):
+            again.append(i)
+        spent[tid] = spent.get(tid, 0) + time.monotonic() - t
+    return again
 
 
 def relay() -> int:
     """-> events marked published in this pass."""
+    global retry_at, _tries
     with system_engine().begin() as s:
         rows = s.execute(text("""select id, tenant_id, aggregate_type, aggregate_id, payload, created_at, created_at > now() - :fresh as fresh
             from platform.outbox where published_at is null order by id for update skip locked limit :n"""),
                          {"fresh": max(FRESH, timedelta(seconds=3 * SWEEP_EVERY)), "n": BATCH}).all()
         if not rows:
+            retry_at, _tries = None, 0
             return 0
         s.execute(text("update platform.outbox set published_at = now() where id = any(:ids)"), {"ids": [r.id for r in rows]})
         mails, hooks = [], []
@@ -249,6 +328,8 @@ def relay() -> int:
                 hooks.append((r.id, r.tenant_id, e))
             elif r.aggregate_type == "connection" and p.get("to") == "NOT_CONFIGURED" and p.get("reason_code") == "secret.expired":
                 mails.append((r.id, _expired_mail(s, r)))
+            elif r.aggregate_type == "connection" and p.get("reason_code") == "webhook.delivery_failed":
+                mails.append((r.id, _hook_paused_mail(s, r)))
             elif r.aggregate_type == "dataset" and p.get("event") == "dataset.schedule_paused":
                 mails.append((r.id, _paused_mail(s, r, p)))
             elif r.aggregate_type == "member":
@@ -259,8 +340,9 @@ def relay() -> int:
                 mails.append((r.id, _deletion_mail(s, r)))
     # after the commit: a slow mail server never holds the outbox lock
     failed = [i for i, m in mails if m and not _mail(m["to"], m["subject"], m["body"], m["key"])]
-    failed += [i for i, tid, e in hooks if not _deliver(tid, e)]
-    if failed:  # retried next sweep while the event is still fresh; older ones are only marked
+    failed += _deliver_all(hooks)
+    retry_at, _tries = (time.time() + RETRY[_tries], _tries + 1) if failed and _tries < len(RETRY) else (None, _tries if failed else 0)
+    if failed:  # retried at retry_at and on every sweep while the event is still fresh; older ones are only marked
         with system_engine().begin() as s:
             s.execute(text("update platform.outbox set published_at = null where id = any(:ids)"), {"ids": failed})
     return len(rows)

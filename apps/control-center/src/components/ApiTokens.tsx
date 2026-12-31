@@ -60,6 +60,7 @@ export function ApiTokens({ tenant }: { tenant: string }) {
             ))}
           </ul>
           <p className="mt-3 text-[13px] text-sub">요청 헤더에 <code className="font-mono">Authorization: Bearer 토큰</code>을 넣어요. 만든 사람이 워크스페이스를 나가면 그 토큰도 멈춰요.</p>
+          <p className="mt-1 text-[13px] text-sub">토큰은 데이터를 읽고, 편집 토큰은 새로고침·올리기·가공 실행·니즈 등록만 할 수 있어요. 연결과 키, 저장한 파이프라인은 바꿀 수 없어요.</p>
         </Card>}
       <Dialog open={!!form} onClose={() => setForm(null)} title="API 토큰 만들기">
         {form && <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void create() }}>
@@ -69,7 +70,7 @@ export function ApiTokens({ tenant }: { tenant: string }) {
           <Select label="권한" value={form.role} onChange={(v) => setForm({ ...form, role: v })}
             options={[{ value: 'viewer', label: ROLE_KO.viewer, hint: '읽기만 해요' }, { value: 'editor', label: '편집자', hint: '연결·데이터셋을 만들고 바꿔요' }]} />
           <Select label="쓸 수 있는 곳" value={form.scope} onChange={(v) => setForm({ ...form, scope: v })}
-            options={[{ value: '', label: form.ids.length ? '고른 데이터셋만' : '워크스페이스 API 전체' },
+            options={[{ value: '', label: form.ids.length ? '고른 데이터셋만' : '토큰으로 쓸 수 있는 API 전체' },
               { value: 'datasets', label: '데이터셋만', hint: form.ids.length ? '데이터셋을 고르면 쓸 수 없어요' : '목록·행·내보내기', disabled: form.ids.length > 0 },
               { value: 'datasets,pipelines', label: '데이터셋과 데이터 가공', hint: form.ids.length ? '데이터셋을 고르면 쓸 수 없어요' : undefined, disabled: form.ids.length > 0 },
               { value: 'connections', label: form.ids.length ? '연결과 고른 데이터셋' : '연결만' },

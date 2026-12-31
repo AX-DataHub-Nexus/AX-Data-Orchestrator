@@ -36,6 +36,19 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 API_TOKEN = "nx_"
 TOKEN_RATE = 120  # requests a minute per API token: a leaked or looping script cannot flood the workspace
 
+# Every route an API token may call (below /api/v1); any other route refuses tokens, so a new route is closed until it is
+# listed here. The token's role and scopes still apply. Connections, keys, saved pipelines and members are for people.
+TOKEN_ROUTES = frozenset({
+    "GET /briefs", "POST /briefs",
+    "GET /datasets", "GET /datasets/{did}", "GET /datasets/{did}/rows", "GET /datasets/{did}/openapi.json",
+    "GET /datasets/{did}/runs", "GET /datasets/{did}/export.{fmt}",
+    "POST /datasets/upload", "POST /datasets/{did}/refresh", "POST /datasets/{did}/runs/{jid}/cancel",
+    "GET /pipelines", "GET /pipelines/{pid}", "GET /pipelines/{pid}/export.{fmt}", "POST /pipelines/run",
+    "GET /connections", "GET /connections/{cid}/catalog",
+    "GET /ontology", "GET /ontology/objects/{object_type}", "GET /ontology/objects/{object_type}/{key}",
+    "GET /ontology/objects/{object_type}/{key}/links/{link}", "GET /ontology/openapi.json",
+})
+
 
 def caller(request: Request, authorization: str | None = Header(default=None)) -> Principal:
     """A person (session cookie) or a workspace API token (0020). Only `tenant` takes tokens."""
@@ -47,7 +60,9 @@ def caller(request: Request, authorization: str | None = Header(default=None)) -
                         {"h": hashlib.sha256(raw.encode()).digest()}).one_or_none()
     if row is None:  # unknown, revoked, expired, or its creator left the workspace
         raise UdcpError("AUTH.UNAUTHENTICATED", "api token not valid")
-    if row.scopes and not any(request.url.path.startswith(f"/api/v1/{sc}") for sc in row.scopes):
+    if f"{request.method} {request.scope['route'].path.removeprefix('/api/v1')}" not in TOKEN_ROUTES:
+        raise UdcpError("PERM.DENIED", "this route is not open to api tokens")
+    if row.scopes and not any(f"{request.url.path}/".startswith(f"/api/v1/{sc}/") for sc in row.scopes):
         raise UdcpError("PERM.DENIED", "outside this api token's scopes")
     from . import ratelimit
     if not ratelimit.take(row.tenant_id, f"token:{row.id}", TOKEN_RATE, 60):

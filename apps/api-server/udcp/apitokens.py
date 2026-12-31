@@ -1,8 +1,8 @@
 """Workspace API tokens (0020): owners and admins make them for scripts and servers; the token is shown once.
 
 A request with `Authorization: Bearer nx_...` acts in that one workspace with the token's role (editor or viewer,
-capped by its creator's current role), audited as `token:<id>`. Account routes (workspaces, devices, account
-deletion) refuse tokens. Revoked, expired, or its creator left: the token stops working at once.
+capped by its creator's current role), audited as `token:<id>`. It reaches only the routes in auth.TOKEN_ROUTES;
+every other route refuses tokens. Revoked, expired, or its creator left: the token stops working at once.
 """
 import secrets
 import uuid
@@ -26,8 +26,8 @@ class TokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f]+$")
     role: Literal["editor", "viewer"] = "viewer"
     days: int = Field(default=90, ge=1, le=365)
-    # empty: every workspace API the role allows; otherwise only these areas (/api/v1/<scope>...)
-    scopes: list[Literal["datasets", "pipelines", "connections", "briefs", "assistant", "ontology"]] = Field(default=[], max_length=6)
+    # empty: every route in auth.TOKEN_ROUTES the role allows; otherwise only these areas of it (/api/v1/<scope>...)
+    scopes: list[Literal["datasets", "pipelines", "connections", "briefs", "ontology"]] = Field(default=[], max_length=5)
     # only these datasets (/api/v1/datasets/<id>...): stored as 'datasets/<id>' scopes (0033); not the dataset list
     dataset_ids: list[uuid.UUID] = Field(default=[], max_length=20)
 

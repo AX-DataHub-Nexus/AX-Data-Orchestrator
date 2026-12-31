@@ -86,7 +86,9 @@ PRESETS: dict[str, dict] = {
                         hints={"endpoint": "https://hooks.example.com/nexus"},
                         docs_url="https://docs.github.com/webhooks/using-webhooks/validating-webhook-deliveries",
                         note="데이터셋 새로고침이 끝나면 이 주소로 JSON을 POST해요. 본문의 HMAC-SHA256이 X-Hub-Signature-256: sha256=… 으로 "
-                             "가요. 같은 알림이 두 번 갈 수 있으니 받는 쪽은 id로 중복을 걸러 주세요."),
+                             "가요. 다시 보낸 가짜 요청을 막으려면 X-Nexus-Signature-256(‘X-Nexus-Timestamp값.본문’의 서명)을 확인하고 "
+                             "5분이 지난 시각은 거절해 주세요. 같은 알림이 두 번 갈 수 있으니 id로 중복을 걸러 주세요. "
+                             "몇 시간 동안 받지 못한 알림은 다시 보내지 않고, 계속 실패하면 전송을 멈춰요."),
     "custom_rest": dict(name="REST API", category="REST API", endpoint=None, test_path=None,
                         auth=["api_key", "bearer", "basic", "oauth2", "none"], key_label="키", key_placeholder="", docs_url=None),
 }

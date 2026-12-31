@@ -1,8 +1,9 @@
 """The assistant's three read tools over the published ontology. They run as the member who asks (RLS, _live) and see no
-more than a dataset's sample does: values of names, addresses, free text and keys are masked, and a masked property can be
-searched only for words the member wrote, or filters would spell the hidden values out one guess at a time. The member
+more than a dataset's sample does: values of names, addresses and free text are masked (text keys too; an integer key is a
+number and passes, as it does in the sample). A masked property can be searched only for whole words the member wrote, or filters would spell the hidden values out one guess at a time. The member
 gets the objects themselves as buttons. The assistant wraps what run() returns as untrusted data.
 """
+import re
 import uuid
 from collections.abc import Callable
 from urllib.parse import urlencode
@@ -12,7 +13,7 @@ from sqlalchemy import text
 from .db import tenant_session
 from .errors import UdcpError
 from .ontology import OPS, Live, _key, _live
-from .ontology_model import ObjectType, Property
+from .ontology_model import Definition, ObjectType, Property
 
 ITEMS, GROUPS, BUTTONS = 20, 20, 6
 HOW = ("count", "sum", "avg", "min", "max")
@@ -37,6 +38,27 @@ TOOLS = [
                       "required": ["type", "where", "how", "measure", "group_by"]}, "strict": True},
 ]
 NAMES = {t["name"] for t in TOOLS}
+# what may follow a word in Korean and still leave it the word the member wrote: 김하나의, 김하나님에게, 1042번
+_ENDING = "(?:님|씨|번)?(?:이|가|은|는|을|를|의|에|와|과|랑|이랑|도|만|로|으로|에서|에게|한테|께|부터|까지|이고|인)?"
+
+
+def flagged(d: Definition, dataset_id) -> set[str]:
+    """Columns of a dataset that any object type marks as personal: the flag is about the column, whoever reads it."""
+    return {p.source_column for o in d.object_types if str(o.dataset_id) == str(dataset_id)
+            for p in o.properties if p.pii and p.source_column}
+
+
+def flagged_columns(ctx, dataset_id) -> set[str]:
+    try:
+        return flagged(_live(ctx).d, dataset_id)
+    except UdcpError as e:
+        if e.code != "VAL.NOT_FOUND":  # nothing published: nothing marked
+            raise
+        return set()
+
+
+def _wrote(value: str, said: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(value.lower())}{_ENDING}(?!\w)", said.lower()) is not None
 
 
 class _Reader:
@@ -58,21 +80,25 @@ class _Reader:
         for o in types:
             if (v := vs.get(self.live.bound[o.id].dataset_version_id)) is None:  # replaced since this answer began
                 raise UdcpError("CONFLICT.CURSOR_EXPIRED", "the bound version is gone")
-            columns = self._safe(v.fields or [], v.row_count)
-            plain = {p.api_name for p in o.properties if p.source_column in columns and not p.pii}
+            columns = self._safe(v.fields or [], v.row_count) - flagged(self.live.d, o.dataset_id)
+            plain = {p.api_name for p in o.properties if p.source_column in columns}
             self._shown[o.id] = plain | {p.api_name for p in o.properties if p.derived and {p.derived.a, p.derived.b or p.derived.a} <= plain and not p.pii}
 
     def tests(self, o: ObjectType, where) -> list[tuple[str, str, str]]:
-        out, said = [], self.seen.get("user_text", "").lower()
+        out, said = [], self.seen.get("user_text", "")
         for w in (where or [])[:10]:
             name, op, value = str(w["property"]), str(w["op"]), str(w.get("value") or "")[:200]
             if op not in OPS:
                 raise ValueError(op)
             if name in {p.api_name for p in o.properties} - self.shown(o) and op not in ("empty", "not_empty") \
-                    and (len(value) < 2 or value.lower() not in said):
+                    and (op not in ("eq", "contains") or len(value) < 2 or not _wrote(value, said)):
                 raise Masked(name)
             out.append((name, op, value))
         return out
+
+    def sent(self, o: ObjectType) -> None:
+        """Values of this object type go to the AI provider: its dataset belongs in the audit record."""
+        self.seen["datasets"].append(str(o.dataset_id))
 
     def visible(self, o: ObjectType, name: str) -> str:
         if name in {p.api_name for p in o.properties} - self.shown(o):
@@ -80,7 +106,7 @@ class _Reader:
         return name
 
     def ref(self, o: ObjectType, x: dict, note: str = "") -> str:
-        """A name the model can use for one object without seeing its key; the member gets it as a button."""
+        """A name the model can use for one object instead of its key; the member gets it as a button."""
         refs = self.seen.setdefault("objects", {})
         ref = next((r for r, k in refs.items() if k == (o.api_name, x["key"])), None)
         if ref is None:
@@ -121,7 +147,7 @@ def run(ctx, name: str, args: dict, proposals: list, seen: dict, safe: Callable)
     try:
         return {"describe_ontology": _describe, "find_objects": _find, "summarize_objects": _summarize}[name](r, args)
     except Masked as e:
-        return {"masked": str(e)}, ("이 속성의 값은 가려져 있습니다. 사용자가 대화에서 말한 두 글자 이상의 값으로만 찾을 수 있고, 정렬하거나 묶을 수 없습니다. "
+        return {"masked": str(e)}, ("이 속성의 값은 가려져 있습니다. 사용자가 대화에서 쓴 두 글자 이상의 단어 그대로, eq나 contains로만 찾을 수 있고, 정렬하거나 묶을 수 없습니다. "
                                     "대상별로 묶으려면 관계 name을 group_by에 쓰세요.")
 
 
@@ -151,6 +177,7 @@ def _find(r: _Reader, args) -> tuple[object, str]:
             raise ValueError("ref")
         kind, key = r.seen["objects"][ref]
         start = live.object(kind)
+        r.sent(start)
         o, mine, theirs, _ = live.other_end(start, link)
         opened, view = live.open(start)
         with opened as con:
@@ -167,6 +194,7 @@ def _find(r: _Reader, args) -> tuple[object, str]:
     opened, view = live.open(o)
     with opened as con:
         items, total = view.fetch(con, eq=eq, where=tests, sort=sort or None, limit=ITEMS)
+    r.sent(o)
     out = {"type": o.api_name, "total": total, "items": [r.item(o, x) for x in items], "all_rows_read": whole and live.whole(o)}
     r.card(o)
     return out, NOTE
@@ -190,10 +218,12 @@ def _summarize(r: _Reader, args) -> tuple[object, str]:
     opened, view = live.open(o)
     with opened as con:
         rows, groups = view.summary(con, where=tests, group=group, how=how, measure=measure or None, limit=GROUPS)
+    r.sent(o)
     out = {"type": o.api_name, "how": how, "all_rows_read": live.whole(o), "groups_in_all": groups}
     if not link:
         return out | {"groups": [{"value": v[0] if by else None, "objects": v[-2], "result": v[-1]} for v in rows]}, "결과는 모든 객체로 센 값입니다."
     target, done = live.d.object(link.to_id), []
+    r.sent(target)
     opened, view = live.open(target)
     with opened as con:
         for *values, n, result in rows:

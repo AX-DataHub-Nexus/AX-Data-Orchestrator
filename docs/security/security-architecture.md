@@ -73,6 +73,9 @@
 - **XSS/CSRF**: React의 기본 이스케이프를 쓰고 `dangerouslySetInnerHTML`을 금지한다. CSP, CSRF 토큰, SameSite를 적용한다.
 - **Rate limit**: 사용자, API client, IP 단위로 Valkey token bucket을 둔다. Open API는 스코프별 쿼터를 둔다.
 - **반출 통제(§15-14)**: export와 Open API는 데이터 분류와 사용자 clearance를 확인한다. 대량 export는 승인을 받아야 하고 감사 기록에 남는다.
+- API 토큰은 `auth.TOKEN_ROUTES`에 적힌 경로만 부른다. 적지 않은 경로는 역할과 스코프에 상관없이 `PERM.DENIED`라서 새 경로는 닫힌 채로 시작한다(test_apitokens가 OpenAPI 전체를 돌며 확인).
+- 보내는 웹훅: 저장할 때와 보낼 때 모두 egress가 주소를 검사한다. `X-Nexus-Signature-256`은 `<X-Nexus-Timestamp>.<본문>`의 HMAC-SHA256이고, 받는 쪽은 5분이 지난 시각을 거절하고 `id`로 중복을 거른다. `X-Hub-Signature-256`(본문만)도 계속 보낸다. 한 번에 30초, 워크스페이스마다 10초까지 쓰고, 5번 실패하면 연결을 `CONNECTION_FAILED`로 바꿔 멈춘 뒤 소유자와 관리자에게 메일을 보낸다.
+- 레시피 링크에는 행이 없지만 데이터셋·연결 id, 열 이름, 블록에 쓴 값이 담긴다. 복사 전에 보여 주고 비울 수 있게 하며, 받은 쪽은 SQL과 AI 요청을 확인한 뒤에만 실행한다.
 
 ## 7. 개인정보 (지시서 누락 → 추가)
 - 수집할 때 민감정보 탐지기(정규식과 사전: 주민등록번호, 전화번호, 이메일, 계좌번호, 카드번호)로 열 단위 분류를 제안하고, 사람이 승인한다.
@@ -84,6 +87,8 @@
 - **프롬프트 인젝션**: 수집 데이터, 웹 결과, 다른 Agent의 출력은 모두 `untrusted` 봉투에 담아 전달한다. 그 안의 문장은 도구 호출 권한을 만들지 못한다. 도구 권한은 Engine이 Task 위험 등급으로 미리 정한다.
 - **Memory**: 저장 전에 비밀값 스캐너를 통과해야 한다. 추론은 `claim`으로 저장하고 `verified`와 구분한다.
 - **CLI 에이전트**: 일회용 컨테이너, egress allowlist, worktree만 마운트한다(11 §8b).
+- 에이전트가 여는 주소는 사용자가 쓴 메시지나 그 답에서 찾은 검색 결과에 있어야 한다. 에이전트의 이전 답에 나온 주소는 믿지 않는다.
+- 온톨로지에서 개인정보로 표시한 열은 데이터셋 표본에서도 가리고, 온톨로지 도구로 보낸 데이터셋도 감사 기록 `datasets_sent`에 남긴다.
 
 ## 9. 감사
 - `audit.audit_events`는 append-only다. 애플리케이션 롤은 INSERT 권한만 가지고, 해시 체인으로 변조를 탐지한다.

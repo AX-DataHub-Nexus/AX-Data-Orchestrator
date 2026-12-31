@@ -196,6 +196,13 @@ def _config(preset: dict, auth_type: str, c: Config) -> dict:
             raise UdcpError("VAL.INVALID_INPUT", "endpoint must be an http(s) URL without credentials or query")
         if c.model_dump(exclude_defaults=True).keys() - {"endpoint"}:
             raise UdcpError("VAL.INVALID_INPUT", "this connection takes its address only")
+        if preset.get("kind") == "webhook_out":  # nobody watches a delivery: refuse an address it may never call now
+            try:
+                egress.resolve(c.endpoint)
+            except egress.Blocked:
+                raise UdcpError("NET.EGRESS_BLOCKED", "destination not allowed") from None
+            except OSError:  # DNS may be down just now; the test and every send check again
+                pass
         return out | {"endpoint": c.endpoint.rstrip("/")}
     if preset["endpoint"] is None:  # custom_rest: user supplies endpoint and test path
         if not c.endpoint or not c.test_path:
@@ -462,12 +469,15 @@ def _request(conn, secret: dict | None, path: str | None = None) -> tuple[str, d
 
 
 def post_event(conn, secret: dict, event: dict) -> egress.Reply:
-    """One signed delivery to a webhook_out connection (same signature format as inbound hooks: GitHub's)."""
+    """One signed delivery to a webhook_out connection. X-Hub-Signature-256 signs the body (GitHub's format, as inbound
+    hooks); X-Nexus-Signature-256 signs "<X-Nexus-Timestamp>.<body>", so a receiver can refuse an old, replayed delivery."""
     import hashlib
     body = json.dumps(event, ensure_ascii=False, default=str).encode()
-    sig = "sha256=" + hmac.new(secret["value"].encode(), body, hashlib.sha256).hexdigest()
+    ts = str(int(time.time()))
+    sig, timed = ("sha256=" + hmac.new(secret["value"].encode(), x, hashlib.sha256).hexdigest() for x in (body, f"{ts}.".encode() + body))
     return egress.get(conn["config"]["endpoint"], {"Content-Type": "application/json", "User-Agent": "UDCP-webhook/1",
-                                                   "X-Hub-Signature-256": sig, "X-Nexus-Event": event["event"]},
+                                                   "X-Hub-Signature-256": sig, "X-Nexus-Timestamp": ts,
+                                                   "X-Nexus-Signature-256": timed, "X-Nexus-Event": event["event"]},
                       max_body=4096, method="POST", content=body)
 
 
@@ -642,7 +652,7 @@ def test(cid: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant),
         try:
             reply = post_event(conn, secret, {"id": f"ping-{uuid.uuid4()}", "event": "ping",
                                               "at": datetime.now(timezone.utc).isoformat()})
-            status, body = reply.status, reply.body
+            status = reply.status // 100 * 100  # the class only: what the receiver answers is not shown
         except Exception as e:  # classified below; message never returned (may contain hostnames/IPs)
             exc = e
         del secret

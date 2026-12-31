@@ -3,12 +3,12 @@ import { addEdge, Background, Controls, ReactFlow, useEdgesState, useNodesState,
 import { api, download, errorCode, type AiModels, type Connection, type DatasetSummary, type Preset, type Role } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
-import { Dialog, useConfirm } from '../lib/dialog'
+import { Dialog, dialogFooter, useConfirm } from '../lib/dialog'
 import { ago, toNum } from '../lib/labels'
 import { useWide } from '../lib/media'
 import { Select } from '../lib/select'
 import { btn, Chip, Empty, ErrorBox, inputSm, PageTitle } from '../lib/ui'
-import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, toB64, readRecipe, planError, invalid } from '../components/pipelines/model'
+import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, RECIPE_MAX, toB64, readRecipe, typedIn, withoutTyped, planError, invalid } from '../components/pipelines/model'
 import { StepNode, summary } from '../components/pipelines/StepNode'
 import { Config } from '../components/pipelines/StepConfig'
 import { ValueCell } from '../components/data/ValueCell'
@@ -72,6 +72,8 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const [recipe, setRecipe] = useState<'opened' | 'bad' | 'copied' | null>(null)
   const [apiDocs, setApiDocs] = useState<string | null>(null)  // the saved result's API reference, given with a copied recipe
   const [ask, confirmEl] = useConfirm()
+  const [sharing, setSharing] = useState(false)  // the question before a recipe link carries what was typed into the blocks
+  const [foreign, setForeign] = useState<ReturnType<typeof typedIn>>([])  // SQL and AI instructions of an opened link, until its first run
   const wide = useWide()
   const [closedFor, setClosedFor] = useState<string | null>(null)  // below lg the block panel is a dialog; closed only for this block
 
@@ -97,7 +99,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     const [n, e] = p ? fromGraph(p.graph) : [[], []]
     doc.current++
     setNodes(n); setEdges(e); setCurrent(p?.id ?? null); setName(p?.name ?? '새 파이프라인'); version.current = p?.row_version ?? null
-    setPicked(null); setResult(null); setSaved(true)
+    setPicked(null); setResult(null); setSaved(true); setForeign([])
   }
 
   const dirty = useRef(false)
@@ -122,6 +124,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       const [n, e] = fromGraph(r.graph)
       doc.current++
       setNodes(n); setEdges(e); setCurrent(null); version.current = null; setName(r.name || '새 파이프라인'); setPicked(null); setResult(null); setSaved(false); setRecipe('opened')
+      setForeign(typedIn(r.graph).filter((x) => x.label !== '조건 값'))
     }
     const onHash = () => void take()
     onHash()
@@ -129,9 +132,15 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     return () => window.removeEventListener('hashchange', onHash)
   }, [setNodes, setEdges, ask])
   const out = current ? datasets.find((d) => d.source.pipeline_id === current) : undefined  // this pipeline's stored result
-  const copyRecipe = async () => {
-    // The recipe carries no workspace data, so it opens in the reader's own workspace; the API docs belong to this one.
-    const url = `${window.location.origin}/app/pipelines${RECIPE}${toB64(JSON.stringify({ name, graph: toGraph(nodes, edges) }))}`
+  const typed = sharing ? typedIn(toGraph(nodes, edges)) : []
+  const copyRecipe = async (blank = false) => {
+    setSharing(false)
+    // No rows, but dataset and connection ids, column names and everything typed into the blocks (unless blanked) go with
+    // the link. It opens in the reader's own workspace; the API docs belong to this one.
+    const graph = toGraph(nodes, edges)
+    const hash = RECIPE + toB64(JSON.stringify({ name, graph: blank ? withoutTyped(graph) : graph }))
+    if (hash.length > RECIPE_MAX) { setError(invalid('레시피가 너무 길어 링크로 만들 수 없어요. 블록이나 쿼리를 줄여 주세요.')); return }
+    const url = `${window.location.origin}/app/pipelines${hash}`
     const docs = out ? `${window.location.origin}${appUrl(`/app/api-docs?dataset=${out.id}`)}` : null
     setApiDocs(docs)
     try { await navigator.clipboard.writeText(docs ? `레시피: ${url}\nAPI 문서: ${docs}` : url); setRecipe('copied') } catch (err) { setError(err) }
@@ -201,7 +210,16 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const edgesChange = useCallback((c: EdgeChange[]) => { onEdgesChange(c); if (c.some((x) => x.type === 'remove')) setSaved(false) }, [onEdgesChange])
   const selectionChange = useCallback(({ nodes: s }: OnSelectionChangeParams) => setPicked(s[0]?.id ?? null), [])
 
+  // SQL and AI instructions that came with a link run only after the reader says so
+  const trusted = async () => {
+    if (!foreign.length) return true
+    if (!(await ask({ title: '링크에서 온 레시피를 실행할까요?', tone: 'primary', ok: '실행',
+      body: '화면에 보이는 SQL과 AI 요청이 내 권한으로 실행돼요. 내용을 확인했을 때만 실행해 주세요.' }))) return false
+    setForeign([])
+    return true
+  }
   const run = async (nodeId?: string) => {
+    if (!(await trusted())) return
     setBusy(true); setError(null)
     const at = doc.current
     try {
@@ -238,6 +256,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const resultsOf = async (id: string) => (await api<DatasetSummary[]>('/datasets', { tenant })).filter((d) => d.source.pipeline_id === id)
   const [stored, setStored] = useState<{ pipeline: string; dataset: string; again: boolean } | null>(null)
   const saveAsDataset = async () => {  // the worker runs it and keeps the result: refresh, schedule, API like any dataset
+    if (!(await trusted())) return
     const id = saved && current ? current : await save()
     if (!id) return
     setBusy(true); setError(null)
@@ -347,6 +366,15 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   return (
     <div className="grid min-w-0 gap-6">
       {confirmEl}
+      <Dialog open={sharing} onClose={() => setSharing(false)} title="직접 쓴 내용도 링크에 담겨요">
+        <p className="text-[16px] leading-relaxed text-body">링크를 받은 사람은 아래 내용을 그대로 볼 수 있어요. 이름이나 전화번호가 있으면 비우고 복사해 주세요.</p>
+        <TypedList items={typed} />
+        <div className={dialogFooter}>
+          <button className={`${btn('primary', 'lg')} col-span-2`} onClick={() => void copyRecipe(true)}>값을 비우고 복사</button>
+          <button className={btn('grey', 'lg')} onClick={() => setSharing(false)}>취소</button>
+          <button className={btn('grey', 'lg')} onClick={() => void copyRecipe()}>그대로 복사</button>
+        </div>
+      </Dialog>
       <PageTitle title="데이터 가공" sub="연결된 DB와 데이터셋을 블록으로 이어, 목적에 맞는 결과 데이터로 뽑아내요." />
       <ErrorBox error={error} action={errorCode(error) === 'VAL.EXPORT_TOO_LARGE' && <button className={btn('grey', 'sm')} onClick={() => { setError(null); void exportAs('csv') }}>CSV로 받기</button>} />
       {models && models.credits === 0 && models.free.left <= LOW && !models.providers.some((p) => p.source === 'workspace') && (
@@ -369,8 +397,8 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Menu label="내보내기" icon="download">
-            <button data-item className={item} disabled={nodes.length === 0} onClick={() => void copyRecipe()}
-              title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
+            <button data-item className={item} disabled={nodes.length === 0} onClick={() => { if (typedIn(toGraph(nodes, edges)).length) setSharing(true); else void copyRecipe() }}
+              title="블록 구성과 블록에 쓴 내용이 링크에 담겨요. 데이터 행은 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
             {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 다시 만들기' : '데이터셋으로 저장'}</button>}
@@ -394,12 +422,17 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
         <p className="rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">
           {recipe === 'opened' ? '링크로 받은 레시피를 열었어요. 아직 저장되지 않았어요. 블록과 SQL을 확인한 뒤 실행하거나 저장해 주세요. 이 워크스페이스에 없는 데이터를 쓰는 블록은 실행할 때 찾을 수 없다고 나와요.'
             : recipe === 'bad' ? '레시피 링크를 읽지 못했어요. 링크가 잘렸는지 확인해 주세요.'
-            : '레시피 링크를 복사했어요. 블록 구성만 담기고 데이터는 담기지 않아요. 받는 사람은 자기 권한으로만 실행할 수 있어요.'}
+            : '레시피 링크를 복사했어요. 블록 구성만 담기고 데이터 행은 담기지 않아요. 받는 사람은 자기 권한으로만 실행할 수 있어요.'}
           {recipe === 'copied' && (apiDocs
             ? <span className="mt-2 flex flex-wrap items-center gap-2">결과 데이터의 API 문서 주소도 함께 복사했어요.
                 <button className={btn('grey', 'sm')} onClick={() => navigate(apiDocs.slice(window.location.origin.length))}>API 문서 열기</button></span>
             : <span className="mt-2 block">결과를 '데이터셋으로 저장'하면 API 문서(Swagger) 주소도 함께 드려요.</span>)}
         </p>
+      )}{foreign.length > 0 && (
+        <div className="mt-2 rounded-[var(--radius-card)] border border-grey-200 bg-white px-4 py-3">
+          <p className="text-[14px] font-semibold">링크에서 온 내용이에요. 실행하기 전에 확인해 주세요.</p>
+          <TypedList items={foreign} />
+        </div>
       )}</div>
 
       {nodes.length === 0 && !current && items && items.length > 0 && (
@@ -542,6 +575,15 @@ const Preview = memo(function Preview({ rows }: { rows: NonNullable<RunResult['r
     </div>
   )
 })
+
+function TypedList({ items }: { items: { label: string; text: string }[] }) {
+  return (
+    <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto" tabIndex={0} aria-label="블록에 쓴 내용">
+      {items.map((x, i) => <li key={i} className="text-[14px]"><span className="text-sub">{x.label}</span>
+        <pre className="mt-0.5 whitespace-pre-wrap break-words rounded-lg bg-grey-50 px-3 py-2 font-mono text-[13px]">{x.text}</pre></li>)}
+    </ul>
+  )
+}
 
 function StepHead({ n, children }: { n: number; children: string }) {
   return (
