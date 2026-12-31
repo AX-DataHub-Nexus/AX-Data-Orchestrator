@@ -390,7 +390,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
         <div className="flex flex-wrap items-center gap-2">
           <Menu label="내보내기" icon="download">
             <button data-item className={item} disabled={nodes.length === 0} onClick={() => { if (typedIn(toGraph(nodes, edges)).length) setSharing(true); else void copyRecipe() }}
-              title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
+              title="블록 구성과 블록에 쓴 내용이 링크에 담겨요. 데이터 행은 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
             {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 새로고침' : '데이터셋으로 저장'}</button>}

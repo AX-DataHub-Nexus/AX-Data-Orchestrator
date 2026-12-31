@@ -45,7 +45,7 @@ TOKEN_ROUTES = frozenset({
     "POST /datasets/upload", "POST /datasets/{did}/refresh", "POST /datasets/{did}/runs/{jid}/cancel",
     "GET /pipelines", "GET /pipelines/{pid}", "GET /pipelines/{pid}/export.{fmt}", "POST /pipelines/run",
     "GET /connections", "GET /connections/{cid}/catalog",
-    "GET /ontology/objects/{object_type}", "GET /ontology/objects/{object_type}/{key}",
+    "GET /ontology", "GET /ontology/objects/{object_type}", "GET /ontology/objects/{object_type}/{key}",
     "GET /ontology/objects/{object_type}/{key}/links/{link}", "GET /ontology/openapi.json",
 })
 
