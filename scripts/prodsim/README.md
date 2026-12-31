@@ -11,7 +11,7 @@
 
 ## smoke/full이 만드는 것 (전부 `zz-prodsim-*`, 끝나면 지운다)
 - 이미지 `zz-prodsim-api`: `apps/api-server/Dockerfile` 그대로.
-- 자체 Postgres 17(`postgres:17.12`, 127.0.0.1:25432, `pg_stat_statements`, `log_connections`). 개발 DB와 롤은 건드리지 않는다.
+- 자체 Postgres 18(`postgres:18.7`, 127.0.0.1:25432, `pg_stat_statements`, `log_connections`). 개발 DB와 롤은 건드리지 않는다.
   - Neon 흉내: 슈퍼유저가 아닌 `neondb_owner`(LOGIN CREATEDB CREATEROLE, BYPASSRLS 없음)가 DB `zz_prodsim`을 만들고 `roles.psql`을 돌린다.
   - 마이그레이션은 `udcp_migrator`로 돈다. 비밀번호는 실행마다 무작위로 만들고 출력하지 않는다.
 - Valkey(`valkey/valkey:8.1.13`, 25MB `noeviction`, 저장 없음): Render Key Value 무료 흉내.
@@ -33,6 +33,6 @@
 5. 수집 중 `docker stop -t 30`(Render 유예 흉내): 종료 시간, 작업 상태, 재시작 뒤 작업 복구.
 6. 유휴 N분: `udcp_*` 롤의 SQL 문 수, 새 연결 수, 열린 연결. livez를 1분마다 친다.
 7. Pages 프록시: 경로 우회(`//evil.com`, 인코딩한 슬래시 등), 헤더 위조, 3MB, 로그인 302와 Set-Cookie, docs 404, 보안 헤더, SPA 대체, 없는 `/assets/x.js`.
-8. 백업: `scripts/backup.py backup`(PG_DUMP_DSN = `udcp_backup`, BACKUP_PUBKEY 봉인, PGDG 17 `pg_dump`는 `bin/pg17`이 공식 이미지로 돌린다) → `restore-check` → 직접 복원한 뒤 표마다 행 수를 비교한다(RLS 표 포함).
+8. 백업: `scripts/backup.py backup`(PG_DUMP_DSN = `udcp_backup`, BACKUP_PUBKEY 봉인, PGDG 18 `pg_dump`는 `bin/pg18`이 공식 이미지로 돌린다) → `restore-check` → 직접 복원한 뒤 표마다 행 수를 비교한다(RLS 표 포함).
 
 PgBouncer: Docker 공식 이미지가 없어 SKIPPED다(AGENTS.md 규칙 7). Neon 풀러 확인은 REAL-CHECKS.md N4에 있다.

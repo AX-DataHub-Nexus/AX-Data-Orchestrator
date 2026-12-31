@@ -104,7 +104,7 @@ def _mail(fp: str, n: int, first: float, last: float, trace_id: str) -> bool:
         return True
     except Exception as e:  # noqa: BLE001  mail.py already maps failures; whatever it is, only log it
         log.warning("alert mail failed (%s)", type(e).__name__)
-        if isinstance(e, UdcpError) and e.code == "RATE.FREE_TIER_REACHED":
+        if isinstance(e, UdcpError) and e.code in ("RATE.FREE_TIER_REACHED", "DB.CONNECTION_FAILED"):
             # refused before sending (egress cap, or the DB that counts it is down): an outage must not use up the cap
             ratelimit._client().decr(f"t:platform:rl:alert:{int(time.time() // DAY)}")
         return False

@@ -3,10 +3,11 @@ import { Dialog } from '../../lib/dialog'
 import { ACTION_KO, STATUS_PARTS } from '../../lib/labels'
 import { Tabs } from '../../lib/tabs'
 import { btn, Chip, Empty } from '../../lib/ui'
-import { A, bytes, Card, DateRange, Facts, filterInput, filterLabel, filters, Id, JOB_KO, JobChip, JobError, Load, Meter, NoRows, nowrap, num, post, qs, ReasonDialog, Refresh, Table, Title, useGet, useSearch, useSynced, when, type Action, type Paged } from './kit'
+import { A, bytes, Card, DateRange, Facts, filterInput, filterLabel, filters, Id, JOB_KO, JobChip, JobError, Load, long, Meter, NoRows, nowrap, num, post, qs, ReasonDialog, Refresh, Table, Title, useGet, useSearch, useSynced, when, type Action, type Paged } from './kit'
 
 type Job = { id: string; tenant_id: string; slug: string; kind: string; state: string; attempt: number; max_attempts: number; error_code: string | null; error_ko: string | null; created_at: string; updated_at: string }
 type JobDetail = Job & { trace_id: string | null; next_attempt_at: string; cancellable: boolean; history: { from_state: string; to_state: string; reason_code: string | null; actor_id: string | null; created_at: string }[] }
+const KINDS = ['dataset.ingest', 'ontology.extract', 'ontology.validate', 'ontology.bind']  // what udcp/worker.py runs
 const GROUP_KO = { failed: '실패 · 시간 초과', running: '진행 · 대기', done: '완료 · 취소' }
 
 export function Jobs() {
@@ -16,16 +17,17 @@ export function Jobs() {
   const [kind, setKind] = useSynced(p.kind ?? '')
   return (
     <>
-      <Title h1="작업" sub="모든 워크스페이스의 작업이에요. 데이터 내용은 보이지 않고, 끝난 작업은 다시 실행할 수 없어요." />
+      <Title h1="작업" sub="모든 워크스페이스의 작업이에요. 데이터 내용은 보이지 않고, 끝난 작업은 다시 실행할 수 없어요." action={<Refresh get={get} />} />
       <form className={`${filters} max-md:grid-cols-[1fr_1fr_auto]`} onSubmit={(e) => { e.preventDefault(); set({ kind: kind.trim() }) }}>
         <label className={filterLabel}>상태
           <select className={filterInput} value={p.group ?? ''} onChange={(e) => set({ group: e.target.value })}>
             <option value="">전체</option>{Object.entries(GROUP_KO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
-        <label className={filterLabel}>종류<input className={filterInput} placeholder="예: dataset.ingest" value={kind} maxLength={60} onChange={(e) => setKind(e.target.value)} /></label>
+        <label className={filterLabel}>종류<input className={filterInput} list="job-kinds" placeholder="예: dataset.ingest" value={kind} maxLength={60} onChange={(e) => setKind(e.target.value)} /></label>
+        <datalist id="job-kinds">{KINDS.map((k) => <option key={k} value={k} />)}</datalist>
         <button className={btn('grey')} type="submit">적용</button>
-        {p.tenant && <button type="button" className={btn('grey')} onClick={() => set({ tenant: null })}>모든 워크스페이스</button>}
+        {p.tenant && <button type="button" className={btn('grey')} onClick={() => set({ tenant: null })}>{get.data?.items[0]?.slug ?? p.tenant.slice(0, 8)}만 보는 중 · 해제</button>}
       </form>
       <Table search={search} set={set} get={get} rowKey={(r) => r.id} minWidth={940}
         empty={<NoRows filtered={!!(p.group || p.kind || p.tenant)} onClear={() => { setKind(''); set({ group: null, kind: null, tenant: null }) }} />}
@@ -33,9 +35,9 @@ export function Jobs() {
           { label: '종류', render: (r) => <A to={`/admin/jobs/${r.id}`}>{r.kind}</A>, className: nowrap },
           { label: '상태', render: (r) => <JobChip state={r.state} /> },
           { label: '바뀐 때', render: (r) => when(r.updated_at), className: nowrap },
-          { label: '워크스페이스', render: (r) => <A to={`/admin/workspaces/${r.tenant_id}`} className="hover:underline">{r.slug}</A> },
-          { label: '오류', render: (r) => <JobError j={r} />, className: 'min-w-[340px]' },
-          { label: '시도', render: (r) => `${r.attempt}/${r.max_attempts}` },
+          { label: '워크스페이스', render: (r) => <A to={`/admin/workspaces/${r.tenant_id}`} className="hover:underline">{r.slug}</A>, className: nowrap },
+          { label: '오류', render: (r) => r.error_code && <JobError j={r} />, className: 'md:min-w-[340px]', wide: true },
+          { label: '시도', render: (r) => `${r.attempt}/${r.max_attempts}`, right: true },
         ]} />
     </>
   )
@@ -46,12 +48,12 @@ export function JobDetailPage({ id }: { id: string }) {
   const [action, setAction] = useState<Action | null>(null)
   return (
     <>
-      <Load get={get}>{(data) => (
+      <Load get={get} missing="/admin/jobs">{(data) => (
         <>
           <Title title={data.kind} sub={<span className="inline-flex flex-wrap items-center gap-2"><JobChip state={data.state} />{!data.cancellable && '시작했거나 끝난 작업은 취소할 수 없어요'}</span>}
-            action={data.cancellable && <button className={btn('danger', 'sm')} onClick={() => setAction({
+            action={<><Refresh get={get} />{data.cancellable && <button className={btn('danger', 'sm')} onClick={() => setAction({
               title: `${data.kind} 작업 취소`, body: '아직 시작하지 않은 작업을 취소해요. 워크스페이스 활동 기록에도 남아요.', ok: '작업 취소', tone: 'danger', done: '작업을 취소했어요',
-              run: (reason) => post(`/admin/jobs/${id}/cancel`, { reason }) })}>작업 취소</button>} />
+              run: (reason) => post(`/admin/jobs/${id}/cancel`, { reason }) })}>작업 취소</button>}</>} />
           <Card title="정보">
             <Facts rows={[
               ['워크스페이스', <A to={`/admin/workspaces/${data.tenant_id}`}>{data.slug}</A>], ['오류', <JobError j={data} />],
@@ -69,7 +71,7 @@ export function JobDetailPage({ id }: { id: string }) {
           </Card>
         </>
       )}</Load>
-      <ReasonDialog action={action} onClose={(changed) => { setAction(null); if (changed) get.reload() }} />
+      <ReasonDialog action={action} onClose={() => setAction(null)} onChanged={get.reload} />
     </>
   )
 }
@@ -150,13 +152,14 @@ export function AuditLog() {
   const [actor, setActor] = useSynced(p.actor ?? '')
   return (
     <>
-      <Title h1="워크스페이스 활동" sub="모든 워크스페이스의 활동 기록이에요. 이 목록을 연 것도 내 조치 기록에 남아요." />
+      <Title h1="워크스페이스 활동" sub="모든 워크스페이스의 활동 기록이에요. 이 목록을 연 것도 내 조치 기록에 남아요. 회원이 붙인 이름과 SQL은 가려서 보여요." action={<Refresh get={get} />} />
       <form className={filters} onSubmit={(e) => { e.preventDefault(); set({ action: action.trim(), actor: actor.trim() }) }}>
-        <label className={filterLabel}>동작(앞부분)<input className={filterInput} placeholder="예: member." value={action} pattern="[a-z_.]*" title="영문 소문자, 밑줄, 마침표만 쓸 수 있어요" maxLength={60} onChange={(e) => setAction(e.target.value)} /></label>
+        <label className={filterLabel}>동작(앞부분)<input className={filterInput} list="audit-actions" placeholder="예: member." value={action} pattern="[a-z_.]*" title="영문 소문자, 밑줄, 마침표만 쓸 수 있어요" maxLength={60} onChange={(e) => setAction(e.target.value)} /></label>
+        <datalist id="audit-actions">{Object.entries(ACTION_KO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</datalist>
         <label className={filterLabel}>누가(계정 ID)<input className={filterInput} value={actor} maxLength={255} onChange={(e) => setActor(e.target.value)} /></label>
         <DateRange search={search} set={set} />
         <button className={`${btn('grey')} ${p.tenant ? '' : 'max-md:col-span-2'}`} type="submit">적용</button>
-        {p.tenant && <button type="button" className={btn('grey')} onClick={() => set({ tenant: null })}>모든 워크스페이스</button>}
+        {p.tenant && <button type="button" className={btn('grey')} onClick={() => set({ tenant: null })}>{get.data?.items[0]?.slug ?? p.tenant.slice(0, 8)}만 보는 중 · 해제</button>}
       </form>
       <Table search={search} set={set} get={get} rowKey={(r) => String(r.id)}
         empty={<NoRows filtered={Object.values(p).some(Boolean)} onClear={() => { setAction(''); setActor(''); set({ tenant: null, action: null, actor: null, since: null, until: null }) }} />}
@@ -165,7 +168,7 @@ export function AuditLog() {
           { label: '때', render: (r) => when(r.occurred_at), className: nowrap },
           { label: '워크스페이스', render: (r) => <button type="button" className="hover:underline" onClick={() => set({ tenant: r.tenant_id })}>{r.slug}</button> },
           { label: '누가', render: (r) => r.actor_sub ? (r.actor_sub.includes(':') && !r.actor_sub.startsWith('operator:') && !r.actor_sub.startsWith('system:') && !r.actor_sub.startsWith('token:')
-            ? <A to={`/admin/members/${encodeURIComponent(r.actor_sub)}`} className="font-mono text-[12px] text-primary-text hover:underline">{r.actor_sub}</A> : <span className="font-mono text-[12px]">{r.actor_sub}</span>) : '—', className: 'break-all' },
+            ? <A to={`/admin/members/${encodeURIComponent(r.actor_sub)}`} className="font-mono text-[12px] text-primary-text hover:underline">{r.actor_sub}</A> : <span className="font-mono text-[12px]">{r.actor_sub}</span>) : '—', className: long, wide: true },
         ]} />
       <Dialog open={!!open} onClose={() => setOpen(null)} title={open ? ACTION_KO[open.action] ?? open.action : ''}>
         {open && <Facts rows={[
@@ -191,7 +194,7 @@ export function OperatorLog() {
   const get = useGet<Paged<OpRow>>(`/admin/operator-log${qs({ acts_only: !all, page: search.get('page') })}`)
   return (
     <>
-      <Title h1="내 조치 기록" sub="운영자 콘솔에서 바꾼 것과 열어 본 것의 기록이에요. 지우거나 고칠 수 없어요." />
+      <Title h1="내 조치 기록" sub="운영자 콘솔에서 바꾼 것과 열어 본 것의 기록이에요. 지우거나 고칠 수 없어요." action={<Refresh get={get} />} />
       <Tabs label="보기" tabs={[['acts', '조치만'], ['all', '열람 포함']]} value={all ? 'all' : 'acts'} onChange={(k) => set({ acts_only: k === 'all' ? 'false' : null })}>
       <Table search={search} set={set} get={get} rowKey={(r) => String(r.id)} minWidth={640}
         empty={<Empty title={all ? '아직 없어요' : '아직 바꾼 것이 없어요'} />}
@@ -200,8 +203,8 @@ export function OperatorLog() {
           { label: '때', render: (r) => when(r.at), className: nowrap },
           { label: '대상', render: (r) => r.target_type === 'user' && r.target_id ? <A to={`/admin/members/${encodeURIComponent(r.target_id)}`}>{r.target_id}</A>
             : r.target_type === 'tenant' && r.target_id ? <A to={`/admin/workspaces/${r.target_id}`}>{r.target_id.slice(0, 8)}</A>
-            : r.target_type === 'job' && r.target_id ? <A to={`/admin/jobs/${r.target_id}`}>{r.target_id.slice(0, 8)}</A> : (r.target_id ?? '—'), className: 'break-all' },
-          { label: '사유', render: (r) => typeof r.detail.reason === 'string' ? r.detail.reason : '—', className: 'break-all' },
+            : r.target_type === 'job' && r.target_id ? <A to={`/admin/jobs/${r.target_id}`}>{r.target_id.slice(0, 8)}</A> : (r.target_id ?? '—'), className: long, wide: true },
+          { label: '사유', render: (r) => typeof r.detail.reason === 'string' && r.detail.reason, className: long, wide: true },
         ]} />
       </Tabs>
     </>

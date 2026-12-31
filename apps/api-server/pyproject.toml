@@ -33,6 +33,7 @@ dev = [
     "hypothesis>=6.179.0",
     "import-linter>=2.18",
     "ruff>=0.17.8",
+    "pyarrow>=19",
 ]
 
 [tool.pytest.ini_options]
@@ -62,7 +63,11 @@ source_modules = ["udcp.config", "udcp.errors", "udcp.redact", "udcp.db", "udcp.
 forbidden_modules = ["udcp.main", "udcp.worker", "udcp.rekey", "udcp.assistant", "udcp.pipelines", "udcp.tuning",
   "udcp.research", "udcp.browse", "udcp.connections", "udcp.datasets", "udcp.billing", "udcp.members",
   "udcp.apitokens", "udcp.webhooks", "udcp.tenants", "udcp.notify", "udcp.audit", "udcp.auth",
-  "udcp.session"]
+  "udcp.session", "udcp.admin", "udcp.platform_admin", "udcp.moderation", "udcp.alerts", "udcp.freechain",
+  "udcp.connectform", "udcp.finddata", "udcp.websearch", "udcp.objindex",
+  "udcp.ontology", "udcp.ontology_ask", "udcp.ontology_extract", "udcp.ontology_jobs", "udcp.ontology_model",
+  "udcp.ontology_names", "udcp.ontology_sql"]
+# not listed: freetier (metrics, storage and tracing count against it) and webtable, firecrawl (profile parses with webtable)
 
 # Bug-finding rules only (pyflakes + syntax); style is left to review. `make ci` runs it.
 [tool.ruff]

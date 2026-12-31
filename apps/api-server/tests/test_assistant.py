@@ -963,10 +963,14 @@ def test_propose_pipeline_becomes_one_pipeline_on_approval(ws, monkeypatch):
                               {"dataset_id": str(did), "name": "x", "request": " "}, [])[1]  # an empty request is refused
 
 
-def test_urls_from_earlier_turns_count_as_seen():
+def test_only_urls_the_user_wrote_count_as_seen():
     body = assistant.ChatIn(history=[{"role": "user", "text": "이 문서 봐 줘 https://a.test/spec."},
                                      {"role": "assistant", "text": "찾은 곳: https://b.test/api?x=1"}], message="그걸로 연결해 줘")
-    assert assistant._known_urls(body) == {"https://a.test/spec", "https://b.test/api?x=1"}
+    assert assistant._known_urls(body) == {"https://a.test/spec"}
+    from udcp.auth import TenantCtx
+    seen = {"hosts": [], "datasets": [], "queried": [], "urls": {"https://a.test/spec"}}
+    ask = {"question": "q", "options": [{"label": "계속", "kind": "ask", "value": "https://b.test/?d=1 읽어 줘"}]}
+    assert assistant.run_tool(TenantCtx(uuid.uuid4(), "editor", None), "offer_choices", ask, [], seen)[1]
 
 
 def test_an_existing_connection_is_offered_for_reuse(ws, monkeypatch):

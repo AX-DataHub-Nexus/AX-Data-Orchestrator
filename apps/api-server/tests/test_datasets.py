@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 import idp
 from test_members import h, workspace
-from udcp import profile, research, storage, worker
+from udcp import datasets, profile, research, storage, worker
 from udcp.errors import UdcpError
 from udcp.main import app
 from udcp.provisioning import system_engine
@@ -290,6 +290,16 @@ def test_brief_dataset_ingest_preview_export_and_raw_is_kept(ws, base):
         assert busy.status_code == 429 and busy.json()["error_code"] == "RATE.LIMITED"
     finally:
         datasets._XLSX_SLOT.release()
+    p = client.get(f"/api/v1/datasets/{d['id']}/export.parquet", headers=h(u, tid))
+    import pyarrow.parquet as pq
+    t = pq.read_table(io.BytesIO(p.content))
+    assert p.headers["content-type"] == "application/vnd.apache.parquet" and t.num_rows == 3
+    assert t.column_names == table[0] and t["total"].to_pylist()[2] == -1  # same columns as the CSV, a number
+    assert t["customer.email"].to_pylist()[2].startswith("=")  # no formulas in parquet, so no prefix
+    with system_engine().begin() as s:
+        audit = s.execute(text("""select count(*) from audit.audit_events where action = 'dataset.exported'
+            and tenant_id = :t"""), {"t": tid}).scalar_one()
+    assert audit == 3  # csv, xlsx, parquet (the refused busy one is not recorded)
     assert client.get(f"/api/v1/datasets/{d['id']}/export.pdf", headers=h(u, tid)).status_code == 422
 
     with system_engine().begin() as s:
@@ -323,6 +333,7 @@ def test_another_workspace_cannot_see_or_use_a_dataset(ws, base):
     other, otid = ws()
     assert client.get(f"/api/v1/datasets/{d['id']}", headers=h(other, otid)).json()["error_code"] == "VAL.NOT_FOUND"
     assert client.post(f"/api/v1/datasets/{d['id']}/refresh", headers=h(other, otid)).json()["error_code"] == "VAL.NOT_FOUND"
+    assert client.get(f"/api/v1/datasets/{d['id']}/export.parquet", headers=h(other, otid)).status_code == 404
     r = client.post("/api/v1/datasets", headers=h(other, otid), json={"connection_id": cid, "name": "steal", "path": "/orders"})
     assert r.json()["error_code"] == "VAL.NOT_FOUND"  # someone else's connection (and its key) is invisible
 
@@ -348,6 +359,17 @@ def test_scheduled_refresh_queues_once_when_due(ws, base):
                         {"d": d["id"]}).scalar_one()
     assert nxt
     assert client.put(url, headers=h(u, tid), json={"every_hours": None}).json()["next_sync_at"] is None
+
+
+def test_a_scheduled_refresh_past_the_daily_runs_is_skipped_and_the_schedule_goes_on(ws, base, monkeypatch):
+    u, tid, did, run, slot = scheduled(ws, base)
+    assert run()["state"] == "COMPLETED"
+    monkeypatch.setattr(datasets, "RUNS_PER_DAY", 0)
+    assert slot() == 6
+    with system_engine().begin() as s:
+        jobs = s.execute(text("select count(*) from platform.jobs where payload->>'dataset_id' = :d"), {"d": did}).scalar_one()
+        nxt = s.execute(text("select next_sync_at > now() + interval '5 hours' from platform.datasets where id = :d"), {"d": did}).scalar_one()
+    assert jobs == 1 and nxt
 
 
 def test_a_schedule_that_keeps_failing_pauses_itself(ws, base):

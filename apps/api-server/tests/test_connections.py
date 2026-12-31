@@ -60,7 +60,8 @@ class Provider(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs
         if self.path.startswith("/hook"):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
-            HOOKS.append({"body": raw, "sig": self.headers.get("X-Hub-Signature-256")})
+            HOOKS.append({"body": raw, "sig": self.headers.get("X-Hub-Signature-256"),
+                          "ts": self.headers.get("X-Nexus-Timestamp"), "timed": self.headers.get("X-Nexus-Signature-256")})
             self.send_response(500 if self.path == "/hook-down" else 204)
             self.end_headers()
             return
@@ -508,6 +509,15 @@ def test_an_outgoing_webhook_is_signed_and_tells_about_finished_refreshes(ws):
             if done():
                 break
         return did, oid
+
+    for bad in ("http://169.254.169.254/x", "https://169.254.169.254/x", "https://127.0.0.1/x", "https://[::ffff:127.0.0.1]/x", "http://hooks.example.com/x"):
+        r = client.post("/api/v1/connections", headers=h(owner, tid), json=body | {"name": "bad", "config": {"endpoint": bad}})
+        assert r.json()["error_code"] == "NET.EGRESS_BLOCKED", bad
+        r = client.patch(f"/api/v1/connections/{c['id']}", headers=h(owner, tid), json={"config": {"endpoint": bad}})
+        assert r.json()["error_code"] == "NET.EGRESS_BLOCKED", bad
+    x = HOOKS[0]
+    assert abs(int(x["ts"]) - time.time()) < 60 and x["timed"] == signature(key, x["ts"].encode() + b"." + x["body"])
+    assert x["timed"] != signature(key, b"1." + x["body"])  # another time does not verify
 
     HOOKS.clear()
     did, _ = finish(lambda: HOOKS)

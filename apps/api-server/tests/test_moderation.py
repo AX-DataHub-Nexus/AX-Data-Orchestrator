@@ -213,7 +213,8 @@ def test_operator_lists_and_lifts_a_block(ws, fake, lift, monkeypatch):
         assert r.status_code == 200
         log = client.get("/api/v1/admin/operator-log", headers=h(admin)).json()["items"]
         assert any(x["action"] == "member.unblocked" and x["target_id"] == u.id and x["detail"]["reason"] == "소명 확인" for x in log)
-        assert client.post(f"/api/v1/admin/account-blocks/{mine['id']}/lift", headers=h(admin)).status_code == 404
+        assert client.post(f"/api/v1/admin/account-blocks/{mine['id']}/lift", headers=h(admin)).status_code == 422  # a reason is required
+        assert client.post(f"/api/v1/admin/account-blocks/{mine['id']}/lift", headers=h(admin), json={"reason": "x"}).status_code == 404
         u._sid = None
         assert client.get("/api/v1/me", headers=h(u)).status_code == 200  # signs in again
     finally:

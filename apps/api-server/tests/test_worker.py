@@ -121,6 +121,8 @@ def test_reaper_recovers_expired_leases(tenant, kind):
     assert worker.reap() >= 2
     assert (row(retry)["state"], row(done)["state"]) == ("RETRYING", "FAILED")
     assert history(retry)[-1] == ("RETRYING", "RECOVERY.LEASE_EXPIRED") and row(retry)["lease_owner"] is None
+    assert row(done)["result"] == {"error_code": "INTERNAL.UNEXPECTED"}  # the console shows a line for the failure
+    assert row(retry)["result"] is None
 
 
 def test_deadline_times_out_running_jobs(tenant, kind):

@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from . import objindex, ratelimit
+from . import freetier, objindex, ratelimit
 from .audit import MANAGERS, record, require_role
 from .auth import TenantCtx, tenant
 from .config import CONSOLE_URL
@@ -25,19 +25,46 @@ from .connections import EDITORS
 from .datasets import MAX_DATASETS
 from .db import tenant_session
 from .errors import CATALOG, UdcpError
-from .ontology_model import MAX_DEFINITION, Definition, LinkType, ObjectType, Property, Rule, RuleProposal, check, index_columns
+from .filerows import MAX_CELLS
+from .ontology_model import AI_CALLS, MAX_DEFINITION, Definition, LinkType, ObjectType, Property, Rule, RuleProposal, check, index_columns
 from .ontology_sql import View, key_parts
 from .state_machine import transition
 
 router = APIRouter(prefix="/api/v1/ontology")
 EXTRACTS_PER_DAY, DRAFTS_PER_DAY, CHECKS_PER_DAY = 3, 10, 60  # per workspace
 PAGE = 50
+QUALITY_ISSUES = 50  # kept per published object type
+KEEP_RETIRED, RETIRED_BYTES = 10, 2 * 1024 * 1024  # earlier published versions one workspace may go back to
 OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "contains", "empty", "not_empty")
 OPEN = "('DRAFT', 'READY')"
-_DONE = "('COMPLETED', 'FAILED', 'CANCELLED')"
+_LIVE = "('QUEUED', 'WAITING_APPROVAL', 'INITIALIZING', 'RUNNING', 'RETRYING', 'TIMEOUT')"  # a positive list can use jobs_tenant_state
 
 
 # ---- answers -----------------------------------------------------------------------------------------------------
+
+class Issue(BaseModel):
+    code: str
+    message: str  # Korean, ready to show
+    target_id: uuid.UUID | None = None  # the object type or link
+    property: str | None = None  # api_name
+    count: int | None = None  # rows
+    rule_id: uuid.UUID | None = None  # GET /objects/{type}?issue=rule:<id> lists them
+
+
+class LinkCheck(BaseModel):
+    link_id: uuid.UUID
+    rows: int  # rows with a value in the link columns
+    matched: int  # of those, rows that find their object
+    verified: bool  # false: one side is cut (or not known to be whole), so these numbers prove nothing
+
+
+class Quality(BaseModel):
+    """The data an object type serves, checked over every row. Empty and repeated keys never get this far: they refuse the
+    version. GET /objects/{type}?issue=link:<api_name> lists the objects of a broken link."""
+    checked_at: datetime
+    issues: list[Issue]
+    links: list[LinkCheck]  # that start at this object type
+
 
 class Binding(BaseModel):
     """What one published object type reads. error_code: the newest data did not pass, so an earlier version is served."""
@@ -51,6 +78,9 @@ class Binding(BaseModel):
     error_code: str | None
     error_message: str | None
     checked_at: datetime
+    status: Literal["ok", "checking", "refused", "waiting"]  # waiting: newer data nobody is checking (the job died); POST .../check
+    issues: list[Issue]  # refused: what is wrong with the newest data
+    quality: Quality | None  # of the data that is served; null: not checked since this was added, POST .../check
 
 
 class VersionOut(BaseModel):
@@ -69,26 +99,21 @@ class VersionDetail(VersionOut):
     definition: Definition
 
 
+class Limits(BaseModel):
+    """What this server takes, so a screen need not copy the numbers."""
+    dataset_rows: int = objindex.MAX_ROWS
+    dataset_cells: int = MAX_CELLS  # rows x columns
+    extracts_per_day: int = EXTRACTS_PER_DAY
+    checks_per_day: int = CHECKS_PER_DAY
+    ai_calls: int = AI_CALLS  # per extraction
+
+
 class OntologyOut(BaseModel):
     """version is null until something is published."""
+    limits: Limits = Limits()
     version: VersionOut | None
     definition: Definition | None
     bindings: list[Binding]
-
-
-class Issue(BaseModel):
-    code: str
-    message: str  # Korean, ready to show
-    target_id: uuid.UUID | None = None  # the object type or link
-    property: str | None = None  # api_name
-    count: int | None = None  # rows
-
-
-class LinkCheck(BaseModel):
-    link_id: uuid.UUID
-    rows: int  # rows with a value in the link columns
-    matched: int  # of those, rows that find their object
-    verified: bool  # false: one side is cut (or not known to be whole), so these numbers prove nothing
 
 
 class Validation(BaseModel):
@@ -167,7 +192,7 @@ class RunOut(BaseModel):
     updated_at: datetime
     error_code: str | None
     error_message: str | None
-    result: dict[str, Any] | None  # extract: {proposed, superseded, skipped[], ai{calls, dropped, error_code, not_sent[]}}
+    result: dict[str, Any] | None  # extract: {proposed, superseded, skipped[{name, error_code, error_message}], ai{calls, dropped, error_code, not_sent[]}}
 
 
 class Violation(BaseModel):
@@ -178,7 +203,7 @@ class Violation(BaseModel):
 
 class ObjectOut(BaseModel):
     key: str  # use it as {key} in the URL as it is (percent-encoded); several key columns are joined with |
-    title: str
+    title: str  # the title property, or the key as people write it
     properties: dict[str, Any]
     violations: list[Violation]
 
@@ -241,7 +266,19 @@ def published_row(s):
     return s.execute(text("select * from platform.ontology_versions where state = 'PUBLISHED'")).one_or_none()
 
 
+def tidy(s) -> None:
+    """Under the lock: finished proposals and drafts go at once; of the earlier published versions the newest stay, up to
+    KEEP_RETIRED and RETIRED_BYTES. The worker's sweep stays as a backstop."""
+    s.execute(text("""delete from platform.ontology_proposal_items where ontology_version_id in (select id from platform.ontology_versions)
+        and (state = 'SUPERSEDED' or ontology_version_id in (select id from platform.ontology_versions where state in ('DISCARDED', 'RETIRED')))"""))
+    s.execute(text("""delete from platform.ontology_versions where state = 'DISCARDED' or id in (select id from (
+        select id, row_number() over w as n, sum(octet_length(definition::text)) over w as size
+        from platform.ontology_versions where state = 'RETIRED' window w as (order by version_no desc)) x where n > :n or size > :b)"""),
+        {"n": KEEP_RETIRED, "b": RETIRED_BYTES})
+
+
 def new_draft(s, tid, by: str, d: Definition, trace=None):
+    freetier.check_db()
     if not ratelimit.take(tid, "ontology_draft", DRAFTS_PER_DAY, 86400):  # each may hold MAX_DEFINITION of the 0.5 GB all workspaces share
         raise UdcpError("RATE.DAILY_ONTOLOGY", f"{DRAFTS_PER_DAY} new drafts a day")
     r = s.execute(text("""insert into platform.ontology_versions (tenant_id, version_no, definition, created_by)
@@ -288,7 +325,7 @@ def queue(s, tid, kind: str, payload: dict, trace=None) -> uuid.UUID:
 
 
 def _active(s, kind: str, payload: dict | None = None):
-    return s.execute(text(f"""select id from platform.jobs where kind = :k and state not in {_DONE}
+    return s.execute(text(f"""select id from platform.jobs where kind = :k and state in {_LIVE}
         and payload @> cast(:p as jsonb) limit 1"""), {"k": kind, "p": json.dumps(payload or {})}).scalar()
 
 
@@ -308,9 +345,11 @@ def _item_out(r) -> Item:
 
 # ---- published ontology ------------------------------------------------------------------------------------------
 
-BOUND = """select b.object_type_id, b.dataset_id, b.dataset_version_id, b.last_error_code, b.checked_at, v.row_count, v.truncated, v.created_at as data_at,
+BOUND = f"""select b.object_type_id, b.dataset_id, b.dataset_version_id, b.last_error_code, b.checked_at, b.issues, b.quality, v.row_count, v.truncated, v.created_at as data_at,
                   exists (select 1 from platform.dataset_versions n where n.dataset_id = b.dataset_id
-                          and n.created_at > v.created_at) as newer_data
+                          and n.created_at > v.created_at) as newer_data,
+                  exists (select 1 from platform.jobs j where j.kind = 'ontology.bind' and j.state in {_LIVE}
+                          and j.dataset_id = cast(b.dataset_id as text)) as checking
            from platform.ontology_bindings b join platform.dataset_versions v on v.id = b.dataset_version_id"""
 
 
@@ -322,8 +361,27 @@ def get_ontology(ctx: TenantCtx = Depends(tenant)):
     if r is None:
         return {"version": None, "definition": None, "bindings": []}
     return {"version": _version_out(r), "definition": r.definition, "bindings": [
-        {**b, "error_code": b["last_error_code"], "error_message": CATALOG[b["last_error_code"]]["ko"] if b["last_error_code"] else None}
+        {**b, "error_code": b["last_error_code"], "error_message": CATALOG[b["last_error_code"]]["ko"] if b["last_error_code"] else None,
+         "issues": b["issues"] or [],
+         "status": "checking" if b["checking"] else "refused" if b["last_error_code"] else "waiting" if b["newer_data"] else "ok"}
         for b in bound]}
+
+
+@router.post("/bindings/{dataset_id}/check", status_code=202, response_model=JobOut)
+def check_binding(dataset_id: uuid.UUID, request: Request, ctx: TenantCtx = Depends(tenant)):
+    """Check the newest data of a dataset that published object types read, again: after a job that died, or to count
+    problems in what is served. It moves to that data only if it passes."""
+    _editor(ctx)
+    with tenant_session(ctx.tenant_id) as s:
+        lock(s, ctx.tenant_id)
+        if s.execute(text("select 1 from platform.ontology_bindings where dataset_id = :d limit 1"), {"d": dataset_id}).first() is None:
+            raise UdcpError("VAL.NOT_FOUND", "no published object type reads this dataset")
+        if job := _active(s, "ontology.bind", {"dataset_id": str(dataset_id)}):
+            return {"job_id": job, "already_queued": True}
+        if not ratelimit.take(ctx.tenant_id, "ontology_check", CHECKS_PER_DAY, 86400):
+            raise UdcpError("RATE.DAILY_ONTOLOGY", f"{CHECKS_PER_DAY} checks a day")
+        return {"job_id": queue(s, ctx.tenant_id, "ontology.bind", {"dataset_id": str(dataset_id), "again": True}, request.state.trace_id),
+                "already_queued": False}
 
 
 @router.get("/versions", response_model=list[VersionOut])
@@ -418,6 +476,7 @@ def discard_draft(request: Request, ctx: TenantCtx = Depends(tenant)):
         transition(s, "ontology_version", v.id, "DISCARDED", expected_version=v.row_version, actor_type="user",
                    actor_id=ctx.principal.sub, reason_code="user.discarded", trace_id=request.state.trace_id)
         record(s, ctx.tenant_id, ctx.principal.sub, "ontology.draft_discarded", "ontology_version", str(v.id), None, request.state.trace_id)
+        tidy(s)
 
 
 @router.post("/extract", status_code=202, response_model=JobOut)
@@ -450,6 +509,8 @@ def list_runs(ctx: TenantCtx = Depends(tenant)):
     out = []
     for r in rows:
         code = (r["result"] or {}).get("error_code")
+        for x in (r["result"] or {}).get("skipped") or []:
+            x["error_message"] = CATALOG[x["error_code"]]["ko"]
         out.append({**r, "error_code": code, "error_message": CATALOG[code]["ko"] if code in CATALOG else None})
     return out
 
@@ -573,6 +634,20 @@ def validate_draft(request: Request, ctx: TenantCtx = Depends(tenant)):
         return {"job_id": queue(s, ctx.tenant_id, "ontology.validate", payload, request.state.trace_id), "already_queued": False}
 
 
+def most(issues: list[dict], limit: int) -> list[dict]:
+    more = len(issues) - limit
+    return issues if more <= 0 else [*issues[:limit], {"code": issues[limit]["code"], "message": f"그 밖에 {more:,}개가 더 있어요."}]
+
+
+def quality(d: Definition, o: ObjectType, found: dict) -> str:
+    """The part of a check's answer {checked_at, warnings, links} that is about one object type and the links that start
+    at it. The tail 'and N more' has no target and goes to all: some of them may be its own."""
+    links = {str(x.id) for x in d.link_types if x.from_id == o.id}
+    return json.dumps({"checked_at": found["checked_at"], "links": [x for x in found["links"] if x["link_id"] in links],
+                       "issues": most([w for w in found["warnings"] if w.get("target_id") in (None, str(o.id), *links)], QUALITY_ISSUES)},
+                      ensure_ascii=False)
+
+
 @router.post("/draft/publish", response_model=OntologyOut)
 def publish(body: RowVersion, request: Request, ctx: TenantCtx = Depends(tenant)):
     """Owners and admins, once the check passed (READY). Objects read exactly the dataset versions that were checked."""
@@ -594,12 +669,15 @@ def publish(body: RowVersion, request: Request, ctx: TenantCtx = Depends(tenant)
         if old:
             transition(s, "ontology_version", old.id, "RETIRED", expected_version=old.row_version, actor_type="user",
                        actor_id=me, reason_code="user.replaced", trace_id=trace)
+            s.execute(text("update platform.ontology_versions set validation = null where id = :i"), {"i": old.id})  # never read again
         transition(s, "ontology_version", v.id, "PUBLISHED", expected_version=v.row_version, actor_type="user",
                    actor_id=me, reason_code="user.published", trace_id=trace)
         s.execute(text("update platform.ontology_versions set published_by = :by, published_at = now() where id = :i"), {"by": me, "i": v.id})
         s.execute(text("delete from platform.ontology_bindings where tenant_id = :t"), {"t": ctx.tenant_id})
-        s.execute(text("""insert into platform.ontology_bindings (tenant_id, object_type_id, dataset_id, dataset_version_id)
-            values (:t, :o, :d, :v)"""), [{"t": ctx.tenant_id, "o": o.id, "d": o.dataset_id, "v": checked[str(o.id)]} for o in d.object_types])
+        s.execute(text("""insert into platform.ontology_bindings (tenant_id, object_type_id, dataset_id, dataset_version_id, quality)
+            values (:t, :o, :d, :v, cast(:q as jsonb))"""), [{"t": ctx.tenant_id, "o": o.id, "d": o.dataset_id, "v": checked[str(o.id)],
+                                                             "q": quality(d, o, v.validation)} for o in d.object_types])
+        tidy(s)
         for did in s.execute(text(f"select distinct dataset_id from ({BOUND}) x where newer_data")).scalars().all():
             queue(s, ctx.tenant_id, "ontology.bind", {"dataset_id": str(did)}, trace)
         record(s, ctx.tenant_id, me, "ontology.published", "ontology_version", str(v.id),
@@ -642,7 +720,24 @@ class Live:
     def open(self, o: ObjectType):
         """(connection to close, View) over the bound version."""
         v = self.bound[o.id]
-        return closing(objindex.connect(index_of(self.tid, v, index_columns(self.d, o)))), View(o, [f["name"] for f in v.fields or []])
+        return closing(objindex.connect(index_of(self.tid, v, index_columns(self.d, o)))), View(o, self.columns(o))
+
+    def columns(self, o: ObjectType) -> list[str]:
+        return [f["name"] for f in self.bound[o.id].fields or []]
+
+    def whole(self, o: ObjectType) -> bool:
+        return self.bound[o.id].truncated is False
+
+    def other_end(self, o: ObjectType, name: str, direction: str | None = None) -> tuple[ObjectType, list[str], list[str], str]:
+        """(object type at the other end of a link, o's link columns, the other's, the way taken: to | from)"""
+        x = next((x for x in self.d.link_types if x.api_name == name and o.id in (x.from_id, x.to_id)), None)
+        if x is None:
+            raise UdcpError("VAL.NOT_FOUND", "link of this object type")
+        way = direction or ("to" if x.from_id == o.id else "from")
+        if o.id != (x.from_id if way == "to" else x.to_id):
+            raise UdcpError("VAL.INVALID_INPUT", f"this link does not go {way} from here")
+        mine, theirs = [c.from_column for c in x.on], [c.to_column for c in x.on]
+        return (self.d.object(x.to_id), mine, theirs, way) if way == "to" else (self.d.object(x.from_id), theirs, mine, way)
 
     def stamp(self, o: ObjectType) -> dict:
         v = self.bound[o.id]
@@ -687,10 +782,12 @@ def _key(o: ObjectType, key: str) -> list[tuple[str, str]]:
 
 @router.get("/objects/{object_type}", response_model=ObjectPage)
 def list_objects(object_type: str, where: list[str] = Query([], max_length=10), sort: str | None = Query(None, max_length=61),
+                 issue: str | None = Query(None, max_length=70, pattern="^(rule|link):"),
                  limit: int = Query(PAGE, ge=1, le=500), cursor: str | None = Query(None, max_length=60),
                  ctx: TenantCtx = Depends(tenant)):
     """where=property:operator:value (repeatable, all must hold; operators eq ne gt gte lt lte contains empty not_empty,
-    the last two take no value). sort=property or -property."""
+    the last two take no value). sort=property or -property. issue=rule:<rule id> keeps the objects that break a rule,
+    issue=link:<name> those that name an object which is not there."""
     live = _live(ctx)
     o = live.object(object_type)
     tests = []
@@ -701,9 +798,20 @@ def list_objects(object_type: str, where: list[str] = Query([], max_length=10), 
             raise UdcpError("VAL.INVALID_INPUT", "where takes property:operator:value")
         tests.append((name, op, value))
     offset = live.offset(o, cursor)
+    kind, _, name = (issue or "").partition(":")
+    rule = next((r for r in o.rules if kind == "rule" and str(r.id) == name), None)
+    link = next((x for x in live.d.link_types if kind == "link" and x.api_name == name and x.from_id == o.id), None)
+    if issue and rule is None and link is None:
+        raise UdcpError("VAL.NOT_FOUND", "rule or link of this object type")
+    if link:
+        target = live.d.object(link.to_id)
+        there, columns = index_of(live.tid, live.bound[target.id], index_columns(live.d, target)), live.columns(target)
     opened, view = live.open(o)
     with opened as con:
-        items, total = view.fetch(con, where=tests, sort=sort, limit=limit, offset=offset)
+        if link:
+            objindex.attach(con, there)
+        only = view.violates(rule) if rule else view.unlinked(link, columns) if link else None
+        items, total = view.fetch(con, where=tests, only=only, sort=sort, limit=limit, offset=offset)
     return live.page(o, items, total, offset)
 
 
@@ -729,16 +837,7 @@ def follow_link(object_type: str, key: str, link: str, direction: Literal["to", 
     left out, it is worked out from the object type (needed only for a link inside one type)."""
     live = _live(ctx)
     o = live.object(object_type)
-    x = next((x for x in live.d.link_types if x.api_name == link and o.id in (x.from_id, x.to_id)), None)
-    if x is None:
-        raise UdcpError("VAL.NOT_FOUND", "link of this object type")
-    way = direction or ("to" if x.from_id == o.id else "from")
-    if o.id != (x.from_id if way == "to" else x.to_id):
-        raise UdcpError("VAL.INVALID_INPUT", f"this link does not go {way} from here")
-    other = live.d.object(x.to_id if way == "to" else x.from_id)
-    mine, theirs = [c.from_column for c in x.on], [c.to_column for c in x.on]
-    if way == "from":
-        mine, theirs = theirs, mine
+    other, mine, theirs, way = live.other_end(o, link, direction)
     offset = live.offset(other, cursor)
     opened, view = live.open(o)
     with opened as con:
@@ -750,8 +849,7 @@ def follow_link(object_type: str, key: str, link: str, direction: Literal["to", 
         opened, view = live.open(other)
         with opened as con:
             items, total = view.fetch(con, eq=list(zip(theirs, values)), limit=limit, offset=offset)
-    whole = live.bound[o.id].truncated is False and live.bound[other.id].truncated is False
-    return {**live.page(other, items, total, offset), "link": x.api_name, "direction": way, "verified": whole}
+    return {**live.page(other, items, total, offset), "link": link, "direction": way, "verified": live.whole(o) and live.whole(other)}
 
 
 # ---- OpenAPI for apps and scripts ----------------------------------------------------------------------------------
@@ -801,7 +899,8 @@ def ontology_openapi(ctx: TenantCtx = Depends(tenant)) -> dict[str, Any]:
             "operationId": f"list_{name}", "summary": f"{o.label} 찾기", "parameters": [
                 ref, {**q("where", "속성:연산자:값. 여러 번 쓰면 모두 맞는 것만. 연산자: " + ", ".join(OPS),
                           {"type": "array", "maxItems": 10, "items": {"type": "string"}}), "style": "form", "explode": True},
-                q("sort", "속성 또는 -속성(내림차순)", {"enum": [m + p.api_name for p in o.properties for m in ("", "-")]}), *paging],
+                q("sort", "속성 또는 -속성(내림차순)", {"enum": [m + p.api_name for p in o.properties for m in ("", "-")]}),
+                q("issue", "rule:규칙id는 그 규칙에 맞지 않는 것만, link:관계이름은 가리키는 대상이 없는 것만", {"type": "string"}), *paging],
             "responses": ok(page(name), "객체 한 쪽")}}
         paths[f"/ontology/objects/{name}/{{key}}"] = {"get": {
             "operationId": f"get_{name}", "summary": f"{o.label} 하나", "parameters": [ref, key],

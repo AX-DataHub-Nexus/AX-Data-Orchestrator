@@ -44,14 +44,14 @@ export function Security({ tenant, wsName }: { tenant: string; wsName: string })
           {sessions.map(({ d, s }, i) => (
             <li key={s.id} style={{ '--i': i } as React.CSSProperties} className="rise flex flex-wrap items-center gap-3 rounded-xl border border-grey-200 p-4">
               <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-grey-200 bg-grey-50 text-body"><Icon name={d.mobile ? 'key' : 'box'} className="size-5" /></span>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-52px)]">
                 <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
                   <span className="min-w-0 break-words">{name(d)}</span>{s.current && <Chip tone="blue">지금 이 기기</Chip>}
                 </p>
                 <p className="break-words text-[13px] tabular-nums text-sub">{browser(s.browser)} · IP {s.ip ?? '-'} · 마지막 사용 {when(s.last_access)}</p>
                 <p className="text-[13px] tabular-nums text-sub">로그인 {when(s.started)} · 만료 {when(s.expires)}</p>
               </div>
-              <button className={btn(s.current ? 'grey' : 'weak', 'sm')} onClick={() => setEnd({ id: s.id, label: name(d), current: s.current })}>로그아웃</button>
+              <button className={`${btn(s.current ? 'grey' : 'weak', 'sm')} max-sm:ml-[52px]`} onClick={() => setEnd({ id: s.id, label: name(d), current: s.current })}>로그아웃</button>
             </li>
           ))}
         </ul>

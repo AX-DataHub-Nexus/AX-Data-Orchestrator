@@ -7,14 +7,15 @@ import { Icon } from './icons'
 // never clips it or grows a scrollbar), opens upward when there is no room below, and closes on outside scroll.
 export type Option = { value: string; label: string; hint?: string; disabled?: boolean; icon?: React.ReactNode }
 const SIZE = {
-  lg: 'h-14 rounded-2xl px-4 text-[17px]',
-  md: 'h-12 rounded-[14px] px-3.5 text-base',
-  sm: 'h-10 rounded-[12px] px-3 text-[14px]',
+  lg: 'h-12 rounded-xl px-3.5 text-base',
+  md: 'h-10 rounded-xl px-3 text-[15px] max-md:h-11',
+  sm: 'h-9 rounded-lg px-2.5 text-[14px] pointer-coarse:h-11',
 }
 
-export function Select({ value, onChange, options, placeholder = '고르세요', size = 'md', id, label, required, disabled, tone = 'outline', className = '' }: {
+export function Select({ value, onChange, options, placeholder = '고르세요', size = 'md', id, label, required, disabled, tone = 'outline', className = '', ...aria }: {
   value: string; onChange: (v: string) => void; options: Option[]; placeholder?: string; size?: keyof typeof SIZE
   id?: string; label: string; required?: boolean; disabled?: boolean; tone?: 'outline' | 'filled'; className?: string
+  'aria-describedby'?: string; 'aria-invalid'?: boolean  // from Field
 }) {
   const auto = useId()
   const btnId = id ?? auto
@@ -89,7 +90,7 @@ export function Select({ value, onChange, options, placeholder = '고르세요',
 
   return (
     <div ref={root} className={`relative ${className}`}>
-      <button type="button" id={btnId} role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={listId}
+      <button type="button" {...aria} id={btnId} role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={listId}
         aria-label={label} aria-activedescendant={open && options.length ? `${listId}-${active}` : undefined} disabled={disabled}
         onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKey}
         className={`flex w-full items-center justify-between gap-2 text-left text-ink transition-[border-color,box-shadow,background-color] disabled:opacity-50 ${SIZE[size]} ${

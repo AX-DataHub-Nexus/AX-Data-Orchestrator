@@ -1,4 +1,4 @@
-import type { AiModels, Connection, ConnState, Preset } from './api'
+import type { AiModels, Connection, ConnState, DatasetSummary, Preset } from './api'
 import type { Tone } from './ui'
 
 export const STATE: Record<ConnState, [string, Tone]> = {
@@ -34,11 +34,11 @@ export const ACTION_KO: Record<string, string> = {
   'tenant.created': '워크스페이스를 만들었어요', 'tenant.deletion_scheduled': '워크스페이스 삭제를 예약했어요', 'tenant.restored': '워크스페이스를 복구했어요', 'tenant.purged': '워크스페이스 데이터를 파기했어요', 'member.account_deleted': '멤버가 계정을 삭제했어요', 'invitation.created': '팀원을 초대했어요', 'invitation.revoked': '초대를 취소했어요',
   'member.joined': '팀원이 참여했어요', 'member.role_changed': '역할을 바꿨어요', 'member.removed': '팀원을 내보냈어요',
   'member.left': '팀원이 나갔어요', 'connection.created': '서비스를 연결했어요', 'connection.updated': '연결 설정을 바꿨어요', 'connection.ssh_host_key_pinned': 'SSH 배스천 지문을 고정했어요', 'connection.ssh_host_key_replaced': 'SSH 배스천 지문을 바꿨어요',
-  'connection.deleted': '연결을 삭제했어요', 'secret.rotated': '키를 바꿨어요', 'secret.expired': '만료된 키를 폐기했어요',
+  'connection.deleted': '연결을 삭제했어요', 'webhook.paused': '계속 실패한 웹훅 전송을 멈췄어요', 'secret.rotated': '키를 바꿨어요', 'secret.expired': '만료된 키를 폐기했어요',
   'connection.catalog_refreshed': '표 목록을 새로 읽었어요', 'connection.tuning_started': '진단 항목 적용을 시작했어요', 'connection.tuning_applied': '진단 항목을 적용했어요', 'connection.sql_started': 'DB 변경 실행을 시작했어요', 'connection.sql_executed': 'DB 변경을 실행했어요', 'ai_key.saved': 'AI 키를 등록했어요', 'ai_key.deleted': 'AI 키를 삭제했어요',
   'assistant.message': '에이전트에게 물었어요', 'brief.created': '필요한 데이터를 정리했어요', 'research.fetched': 'API 문서를 분석했어요',
   'dataset.deleted': '데이터셋을 지웠어요', 'dataset.run_cancelled': '데이터 가져오기를 취소했어요', 'dataset.schedule_paused': '계속 실패해서 자동 새로고침을 멈췄어요', 'data.exported': '데이터를 내려받았어요', 'api_token.created': 'API 토큰을 만들었어요', 'api_token.revoked': 'API 토큰을 폐기했어요', 'credits.adjusted': '운영자가 크레딧을 조정했어요', 'credits.refunded': '크레딧을 환불했어요', 'account.blocked': '계정 이용이 제한됐어요', 'security.signal': '보안 정책에 어긋나는 요청이 감지됐어요', 'assistant.profanity': '대화에서 욕설이 감지됐어요',
-  'dataset.created': '데이터셋을 만들었어요', 'dataset.ingest_queued': '데이터 가져오기를 시작했어요', 'dataset.ingested': '데이터를 가져왔어요', 'dataset.schedule_changed': '자동 새로고침 주기를 바꿨어요',
+  'dataset.created': '데이터셋을 만들었어요', 'dataset.ingest_queued': '데이터 가져오기를 시작했어요', 'dataset.ingested': '데이터를 가져왔어요', 'dataset.refresh_skipped': '오늘 횟수를 다 써서 결과를 새로 계산하지 못했어요', 'dataset.schedule_changed': '자동 새로고침 주기를 바꿨어요',
   'dataset.exported': '데이터를 내보냈어요', 'pipeline.created': '가공 파이프라인을 만들었어요', 'pipeline.updated': '가공 파이프라인을 고쳤어요', 'pipeline.deleted': '가공 파이프라인을 지웠어요', 'pipeline.exported': '가공 결과를 내보냈어요', 'credits.topup_started': '크레딧 충전을 시작했어요', 'credits.topped_up': '크레딧을 충전했어요', 'credits.topup_failed': '크레딧 충전이 실패했어요',
   'ontology.extract_queued': '온톨로지 초안 만들기를 시작했어요', 'ontology.extracted': '온톨로지 초안에 제안을 넣었어요', 'ontology.draft_created': '온톨로지 초안을 열었어요', 'ontology.draft_discarded': '온톨로지 초안을 버렸어요', 'ontology.published': '온톨로지를 게시했어요', 'ontology.rebound': '온톨로지가 읽는 데이터를 새로 확인했어요',
   'ontology.item_accepted': '온톨로지 제안을 승인했어요', 'ontology.item_edited': '온톨로지 제안을 고쳐서 승인했어요', 'ontology.item_rejected': '온톨로지 제안을 거절했어요', 'ontology.item_proposed': '온톨로지 제안에 대한 결정을 되돌렸어요',
@@ -80,7 +80,7 @@ export const day = (s: string) => new Date(s).toLocaleDateString('ko-KR', { year
 
 // dataset ingest job states, and connections that cannot be read yet
 export const JOB: Record<string, [string, Tone]> = {
-  PENDING: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
+  QUEUED: ['대기 중', 'grey'], INITIALIZING: ['준비 중', 'blue'], RUNNING: ['가져오는 중', 'blue'], RETRYING: ['다시 시도 중', 'warn'],
   COMPLETED: ['완료', 'ok'], FAILED: ['실패', 'err'], CANCELLED: ['취소됨', 'grey'],
 }
 
@@ -95,4 +95,15 @@ export const toNum = (v: unknown) => {
   if (typeof v !== 'string' || !/^\s*-?[\d,]*\.?\d+\s*$/.test(v)) return null
   const n = Number(v.replace(/,/g, ''))
   return Number.isFinite(n) ? n : null
+}
+
+// How fresh the last good version is. Quiet when it is on time; a chip only when it is late.
+// shortcut: judged from version_at and the schedule only (the API has no auto-pause flag yet); add one when it does.
+export function freshness(s: DatasetSummary, now: number): string | null {
+  if (!s.version_at || s.source.upload) return null  // a file has no source to be late against
+  const hours = (now - new Date(s.version_at).getTime()) / 3_600_000
+  const late = s.sync_every_hours ? hours > s.sync_every_hours * 2 + 1 : hours > 24 * 7
+  if (!late) return null
+  const days = Math.floor(hours / 24)
+  return `${days >= 1 ? `${days}일` : `${Math.floor(hours)}시간`} 전 데이터${s.sync_every_hours ? ' · 새로고침 늦어짐' : ''}`
 }

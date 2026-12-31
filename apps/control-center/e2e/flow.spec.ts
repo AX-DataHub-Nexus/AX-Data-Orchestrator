@@ -58,7 +58,7 @@ test('a file goes up from the data page and is shown as a file', async ({ page }
   await expect(box.getByText(/\d+MB까지 올릴 수 있어요/)).toBeVisible()
   await box.locator('input[type=file]').setInputFiles({ name: '지점.csv', mimeType: 'text/csv', buffer: Buffer.from('지점,매출\n강남,100\n서초,200\n') })
   await box.getByRole('button', { name: '올리고 분석하기' }).click()
-  await expect(page.getByText(/올린 파일 · 2행/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: /올린 파일.*2행/ })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText('실행 이력')).toBeVisible()  // opened by the upload
   await expect(page.getByRole('button', { name: '새로 가져오기' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: '자동 새로고침' })).toHaveCount(0)
@@ -80,7 +80,7 @@ test('processing keeps the dataset, and storing the result again refreshes the s
   await expect.poll(async () => (await (await page.request.get(`/api/v1/datasets/${result.id}`, { headers: { 'X-Tenant-Id': tid } })).json()).latest?.row_count, { timeout: 20_000 }).toBe(200)
   await at(page, `pipelines?id=${result.source.pipeline_id}`)
   await expect(page.getByLabel('파이프라인 이름')).toHaveValue(`${from.name} 가공`)
-  await store('결과 데이터셋 새로고침')
+  await store('결과 데이터셋 다시 만들기')
   await expect(page.getByText('이미 만든 결과 데이터셋을 새로 채우고 있어요.')).toBeVisible()
   expect((await datasets(page)).filter((d) => d.source.pipeline_id)).toHaveLength(1)
   await page.getByLabel('더 보기').click()

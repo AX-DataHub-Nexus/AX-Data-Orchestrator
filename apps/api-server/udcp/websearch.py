@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from . import freechain, webtable
-from .errors import UdcpError
 
 
 def https(u) -> str | None:
@@ -88,7 +87,4 @@ def router(query: str) -> list[dict] | None:
 
 
 def data_go_kr(query: str) -> list[dict]:
-    try:
-        return webtable.search_data_go_kr(query)
-    except UdcpError:
-        return []
+    return webtable.search_data_go_kr(query)  # an outage raises: "not searched" must not read as "nothing there"

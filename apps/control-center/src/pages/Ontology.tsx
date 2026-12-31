@@ -7,13 +7,14 @@ import { Tabs } from '../lib/tabs'
 import { toast, Toaster } from '../lib/toast'
 import { btn, Card, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
 import { Explore } from '../components/ontology/Explore'
+import { History } from '../components/ontology/History'
 import { ObjectMap } from '../components/ontology/ObjectMap'
 import { PickDatasets } from '../components/ontology/PickDatasets'
 import { Review } from '../components/ontology/Review'
 import { active, go, usePlace, type Draft, type Published, type Run } from '../components/ontology/model'
 
 type All = { onto: Published; draft: Draft | null; runs: Run[]; sets: DatasetSummary[] }
-const VIEWS = [['find', '찾아보기'], ['map', '관계 지도'], ['draft', '초안']] as const
+const VIEWS = [['find', '찾아보기'], ['map', '관계 지도'], ['draft', '초안'], ['history', '이전 판']] as const
 
 // Datasets → draft → people decide → check → publish → use (docs/architecture/13 §0).
 export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
@@ -55,7 +56,7 @@ export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
   const version = onto?.version
   const making = runs.find((r) => r.kind === 'ontology.extract')
   const known = new Set([...(draft ?? onto)?.definition?.object_types ?? [], ...(draft?.items.filter((i) => i.kind === 'object').map((i) => i.proposed) ?? [])].map((o) => ('dataset_id' in o ? o.dataset_id : '')))
-  const view = place.view === 'map' || place.view === 'draft' ? place.view : 'find'
+  const view = place.view === 'map' || place.view === 'draft' || place.view === 'history' ? place.view : 'find'
   const ready = sets.some((s) => s.version_id)
   const pick = () => setPicking(true)
 
@@ -96,8 +97,9 @@ export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
       {all && onto && !version && (draft ? review : !(making && active(making)) && start)}
       {all && onto && version && (
         <Tabs label="온톨로지 보기" tabs={VIEWS} value={view} onChange={(v) => go(v === 'find' ? {} : { view: v })}>
-          {view === 'find' && <Explore key={version.id} tenant={tenant} onto={onto} place={place} />}
+          {view === 'find' && <Explore key={version.id} tenant={tenant} onto={onto} place={place} edit={edit} reload={() => load(true)} />}
           {view === 'map' && <ObjectMap definition={onto.definition!} />}
+          {view === 'history' && <History key={version.id} tenant={tenant} now={onto.definition!} edit={edit} hasDraft={!!draft} reload={load} />}
           {view === 'draft' && (review || (
             <Empty icon="layers" title="열려 있는 초안이 없어요" body={edit ? '초안에서 이름을 고치거나 객체를 더하고 뺄 수 있어요. 게시하기 전까지 지금 쓰는 내용은 바뀌지 않아요.' : '초안은 편집자, 관리자, 소유자가 만들 수 있어요.'}
               action={edit && <>
@@ -106,13 +108,11 @@ export function Ontology({ tenant, role }: { tenant: string; role: Role }) {
           ))}
         </Tabs>
       )}
-      <PickDatasets tenant={tenant} open={picking} sets={sets} known={known} onClose={() => setPicking(false)} onStarted={async () => { await load(); setPicking(false) }} />
+      {onto && <PickDatasets tenant={tenant} open={picking} sets={sets} known={known} limits={onto.limits!} onClose={() => setPicking(false)} onStarted={async () => { await load(); setPicking(false) }} />}
       <Toaster />
     </>
   )
 }
-
-const SKIPPED: Record<string, string> = { 'DATA.NO_RECORDS': '데이터가 비어 있어요', 'VAL.ONTOLOGY_DATA_TOO_BIG': '5만 행 또는 40만 칸을 넘어요. 데이터 가공에서 행이나 열을 줄여 주세요' }
 
 /** The newest run that builds a draft: its progress, why it failed, or what it left out. */
 function Making({ run, draft, edit, onAgain }: { run: Run; draft: Draft | null; edit: boolean; onAgain: () => void }) {
@@ -143,7 +143,7 @@ function Making({ run, draft, edit, onAgain }: { run: Run; draft: Draft | null; 
   if (!r || !draft || r.draft_id !== draft.id) return null  // about a draft that is gone
   const notes = [
     ...(r.proposed === 0 ? ['새로 제안할 것을 찾지 못했어요.'] : []),
-    ...(r.skipped ?? []).map((s) => `'${s.name}' 데이터셋은 뺐어요. ${SKIPPED[s.error_code] ?? '데이터를 읽지 못했어요'}.`),
+    ...(r.skipped ?? []).map((s) => `'${s.name}' 데이터셋은 뺐어요. ${s.error_message ?? '데이터를 읽지 못했어요.'}`),
     ...(r.ai?.error_code ? ['AI가 끝까지 돕지 못했어요. 그 부분은 열 이름을 그대로 썼으니 직접 고쳐 주세요.'] : []),
     ...(r.ai?.not_sent.length ? [`너무 커서 AI에 보내지 않은 데이터셋: ${r.ai.not_sent.join(', ')}`] : []),
   ]

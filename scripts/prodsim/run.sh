@@ -81,10 +81,10 @@ log "build $IMG from apps/api-server/Dockerfile"
 t0=$(date +%s); docker build -q -f "$ROOT/apps/api-server/Dockerfile" -t $IMG "$ROOT" >/dev/null || { res "build FAILED"; exit 1; }
 res "build ok in $(( $(date +%s) - t0 ))s, image $(docker image inspect -f '{{.Size}}' $IMG | awk '{printf "%.0f MB", $1/1e6}')"
 
-log "throwaway Postgres 17 / Valkey 25 MB noeviction / SeaweedFS S3 (official upstream images from compose.yaml)"
+log "throwaway Postgres 18 / Valkey 25 MB noeviction / SeaweedFS S3 (official upstream images from compose.yaml)"
 docker network create $NET >/dev/null
 docker run -d --name zz-prodsim-pg --network $NET -p 127.0.0.1:$P_PG:5432 -e POSTGRES_USER=zzadmin -e POSTGRES_PASSWORD="$ADMIN_PW" \
-  -e POSTGRES_DB=postgres postgres:17.12 -c shared_preload_libraries=pg_stat_statements -c log_connections=on \
+  -e POSTGRES_DB=postgres postgres:18.7 -c shared_preload_libraries=pg_stat_statements -c log_connections=on \
   -c pg_stat_statements.track=all >/dev/null
 docker run -d --name zz-prodsim-kv --network $NET -p 127.0.0.1:$P_KV:6379 valkey/valkey:8.1.13 \
   valkey-server --maxmemory 25mb --maxmemory-policy noeviction --save "" --appendonly no >/dev/null

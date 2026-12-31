@@ -3,7 +3,7 @@ import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { Icon } from '../../lib/icons'
 import { type Cfg, type StepData, type Step, KINDS, OPS, list } from './model'
 
-function summary(d: StepData): string {
+export function summary(d: StepData): string {
   const c = d.config
   switch (d.type) {
     case 'source.dataset': case 'source.sql': return String(c.label ?? '설정 필요')
@@ -25,11 +25,11 @@ export const StepNode = memo(function StepNode({ data, selected }: NodeProps<Ste
   const k = KINDS[data.type]
   const s = data.status
   return (
-    <div className={`w-[220px] rounded-xl border bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-shadow ${selected ? 'border-primary ring-2 ring-primary/20' : s?.state === 'error' ? 'border-err/40' : 'border-grey-200'}`}>
+    <div className={`w-[220px] rounded-2xl border bg-white px-3 py-2.5 transition-[border-color,box-shadow] ${selected ? 'border-primary ring-2 ring-primary/20' : s?.state === 'error' ? 'border-err/40' : 'border-grey-300'}`}>
       {data.type === 'join'
         ? <><Handle type="target" id="left" position={Position.Left} style={{ top: '35%' }} /><Handle type="target" id="right" position={Position.Left} style={{ top: '72%' }} /></>
         : k.inputs > 0 && <Handle type="target" position={Position.Left} />}
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-bold text-ink"><Icon name={k.icon} className="size-3.5 shrink-0 text-primary" /><span className="min-w-0 truncate">{k.label}</span></div>
+      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-bold text-ink"><Icon name={k.icon} className="size-3.5 shrink-0 text-sub" /><span className="min-w-0 truncate">{k.label}</span></div>
       <div className="mt-0.5 truncate text-[12px] text-sub" title={summary(data)}>{summary(data)}</div>
       {data.type === 'join' && <div className="mt-1 text-[12px] text-sub">위 점: 왼쪽 · 아래 점: 오른쪽</div>}
       {s && <div className="mt-1.5 border-t border-grey-100 pt-1.5 text-[12px] font-semibold">

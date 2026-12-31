@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError } from '../../lib/api'
 import { Icon } from '../../lib/icons'
-import { ago } from '../../lib/labels'
 import { appUrl } from '../../lib/nav'
 import { Select } from '../../lib/select'
 import { btn, Card, Chip, Empty, ErrorBox, inputMd, Skeleton } from '../../lib/ui'
 import { ValueCell } from '../data/ValueCell'
+import { Health } from './Health'
 import { go, num, SEVERITY, titleOf, type LinkedPage, type LinkRef, type Obj, type ObjDetail, type ObjectType, type ObjPage, type Property, type Published, type usePlace } from './model'
 
 const PAGE = 20
@@ -20,7 +20,7 @@ function Val({ p, v, id }: { p: Property; v: unknown; id: boolean }) {
 const isKey = (o: ObjectType, p: Property) => !!p.source_column && o.key.includes(p.source_column)
 
 /** Rows of the object store as things people know: pick a kind, find one, follow what it is linked to. */
-export function Explore({ tenant, onto, place }: { tenant: string; onto: Published; place: ReturnType<typeof usePlace> }) {
+export function Explore({ tenant, onto, place, edit, reload }: { tenant: string; onto: Published; place: ReturnType<typeof usePlace>; edit: boolean; reload: () => Promise<void> }) {
   const kinds = onto.definition!.object_types
   const o = kinds.find((k) => k.api_name === place.type) ?? (place.type ? undefined : kinds[0])
   const bound = onto.bindings.find((b) => b.object_type_id === o?.id)
@@ -42,10 +42,8 @@ export function Explore({ tenant, onto, place }: { tenant: string; onto: Publish
         })}
       </ul>
       {o && <>
-        {bound?.newer_data && (bound.error_code
-          ? <p role="note" className="rounded-xl border border-warn/20 bg-warn-weak px-4 py-3 text-[14px] leading-relaxed text-body"><b className="font-semibold text-warn">새 데이터가 검사를 통과하지 못했어요.</b> {bound.error_message} 그때까지 {ago(bound.data_at)} 데이터를 보여 줘요.</p>
-          : <p role="note" className="rounded-xl bg-grey-100 px-4 py-3 text-[14px] text-body">새 데이터를 확인하고 있어요. 지금은 {ago(bound.data_at)} 데이터예요.</p>)}
-        <List key={`${o.id}:${place.by}:${place.q}`} tenant={tenant} o={o} by={place.by} q={place.q ?? ''} />
+        {bound && <Health tenant={tenant} o={o} bound={bound} definition={onto.definition!} edit={edit} issue={place.issue} reload={reload} />}
+        <List key={`${o.id}:${place.by}:${place.q}:${place.issue}`} tenant={tenant} o={o} by={place.by} q={place.q ?? ''} issue={place.issue} />
       </>}
     </>
   )
@@ -69,13 +67,13 @@ function usePages<P extends ObjPage>(tenant: string, url: string) {
   return { page, busy, box: <ErrorBox error={error} onRetry={() => void load(expired || !more ? undefined : more)} />, failed: !!error, more: more && !error ? () => void load(more) : undefined }
 }
 
-function List({ tenant, o, by, q }: { tenant: string; o: ObjectType; by: string | null; q: string }) {
+function List({ tenant, o, by, q, issue }: { tenant: string; o: ObjectType; by: string | null; q: string; issue: string | null }) {
   const first = o.title_property ?? o.properties.find((p) => isKey(o, p))?.api_name ?? o.properties[0].api_name
   const [field, setField] = useState(o.properties.some((p) => p.api_name === by) ? by! : first)
   const [text, setText] = useState(q)
   const where = q ? `&where=${encodeURIComponent(`${field}:contains:${q}`)}` : ''
   // the field picked but not searched yet must not reload the list: it is read from the address (by), not the picker
-  const [url] = useState(`${path(o.api_name)}?limit=${PAGE}${where}`)
+  const [url] = useState(`${path(o.api_name)}?limit=${PAGE}${where}${issue ? `&issue=${encodeURIComponent(issue)}` : ''}`)
   const { page, busy, box, failed, more } = usePages<ObjPage>(tenant, url)
   const find = (e: FormEvent) => { e.preventDefault(); go(text.trim() ? { type: o.api_name, by: field, q: text.trim() } : { type: o.api_name }) }
   return (
@@ -87,6 +85,7 @@ function List({ tenant, o, by, q }: { tenant: string; o: ObjectType; by: string 
           <input className={inputMd} type="search" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} placeholder="일부 글자로 찾기" aria-label={`${o.label} 찾기`} />
           <button className={btn('grey')}>찾기</button>
         </form>
+        {issue && <p className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warn-weak px-4 py-2.5 text-[14px] text-body">확인할 점이 있는 {o.label}만 보고 있어요.<button className={btn('grey', 'sm')} onClick={() => go({ type: o.api_name })}>전체 보기</button></p>}
         {box}
         {!page && !failed && <div role="status" aria-label="불러오는 중이에요"><Skeleton count={4} /></div>}
         {page && <p role="status" className="text-[13px] tabular-nums text-sub">{q ? `'${q}'(으)로 찾은 ` : ''}{num(page.total)}개{page.truncated ? ' · 원본의 일부만 가져와서 빠진 것이 있어요' : page.truncated === null ? ' · 원본을 전부 가져왔는지는 확인되지 않았어요' : ''}</p>}

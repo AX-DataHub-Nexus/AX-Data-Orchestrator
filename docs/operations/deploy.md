@@ -50,7 +50,11 @@ psql "postgresql://neondb_owner@<직접 호스트>/udcp?sslmode=require" -v ON_E
 ### R6. Google OAuth · Brevo · UptimeRobot
 - Google 승인된 리디렉션 URI: `https://ax-cdp-product.pages.dev/api/v1/auth/callback`.
 - Brevo: 발신 주소(`MAIL_FROM`) 인증, API 키 → `BREVO_API_KEY`. 허용 IP에 Render Singapore 출구 대역(서비스 Connect → Outbound)을 넣는다.
-- UptimeRobot: `https://ax-cdp-product.onrender.com/api/v1/livez`, 5분.
+- 가동 확인: `infrastructure/uptime`(Cloudflare Worker cron, 5분). 무료 한도 안이다(cron 1개, 하루 288회).
+  1. GitHub → Settings → Developer settings → Fine-grained tokens에서 이 저장소만, Actions 읽기·쓰기 권한으로 토큰을 만든다. 만료일이 지나면 알림이 멈추므로 달력에 적어 둔다.
+  2. `cd infrastructure/uptime && npx wrangler deploy && npx wrangler secret put GITHUB_TOKEN` (토큰은 묻는 창에만 붙여 넣는다).
+  3. 확인: `PROBE_URL`을 없는 주소로 바꿔 한 번 배포해 GitHub `uptime` 실행이 생기는지 보고, 원래대로 다시 배포한다.
+- DB 0043 이후 배포 순서: 백업이 끝난 뒤 migration, 그다음 API. 새 API는 0043 없이 온톨로지 화면이 실패한다. 되돌릴 때는 API만 되돌리고 0043은 둔다. 잠금 시간 초과나 교착이 나면 migration을 다시 실행한다.
 
 ### R7. 백업 (GitHub Actions → R2 002)
 1. 운영자 PC에서 키 쌍을 만든다. 비밀키는 GitHub에 두지 않는다. 오프라인 사본 두 곳(암호 관리자 + 오프라인 매체).

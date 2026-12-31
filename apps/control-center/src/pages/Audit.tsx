@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AuditPage, type Member } from '../lib/api'
+import { api, type AuditPage, type Member, type Role } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { ACTION_KO } from '../lib/labels'
-import { btn, Card, Chip, Empty, ErrorBox, PageTitle, Skeleton } from '../lib/ui'
+import { btn, Card, Chip, Empty, ErrorBox, PageTitle, ROLE_KO, Skeleton } from '../lib/ui'
 
-const DETAIL_KO: Record<string, string> = { email: '이메일', role: '역할', name: '이름', preset: '서비스', version: '키 버전' }
+const DETAIL_KO: Record<string, string> = { email: '이메일', role: '역할', name: '이름', version: '키 버전' }
 const PAGE = 100
 
 // Who did it. members is null when the list could not be read: then a person is left out rather than called gone.
@@ -72,11 +72,11 @@ export function Audit({ tenant }: { tenant: string }) {
           <Card className="p-0 md:p-0">
             <ul className="divide-y divide-grey-100">
               {events.map((e) => {
-                const detail = Object.entries(e.detail).filter(([k, v]) => DETAIL_KO[k] && v != null && (k !== 'version' || typeof v === 'number'))  // a dataset's version is an id, not a key's number
+                const detail = Object.entries(e.detail).map(([k, v]) => [k, k === 'role' ? ROLE_KO[v as Role] ?? v : v] as const).filter(([k, v]) => DETAIL_KO[k] && v != null && (k !== 'version' || typeof v === 'number'))  // a dataset's version is an id, not a key's number
                 return (
                   <li key={e.seq} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 px-5 py-3">
                     <div className="min-w-0">
-                      <p className="text-[15px] font-semibold">{ACTION_KO[e.action] ?? e.action}</p>
+                      <p className="text-[15px] font-semibold">{ACTION_KO[e.action] ?? '기타 작업을 했어요'}</p>
                       <p className="break-all text-[13px] text-body">{who(e.actor_sub, members)}</p>
                       {detail.length > 0 && <p className="mt-0.5 line-clamp-2 text-[13px] text-sub">{detail.map(([k, v]) => `${DETAIL_KO[k]} ${String(v)}`).join(' · ')}</p>}
                     </div>

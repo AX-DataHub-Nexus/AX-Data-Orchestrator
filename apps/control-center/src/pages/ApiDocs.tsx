@@ -31,7 +31,7 @@ function ApiHome({ tenant, manager }: { tenant: string; manager: boolean }) {
   useEffect(() => { if (window.location.hash === '#tokens') document.getElementById('tokens')?.scrollIntoView() }, [])
   const ready = sets?.filter((d) => d.version_id) ?? []
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <PageTitle title="API" sub="데이터셋마다 읽기 전용 API가 있어요. API 토큰을 만들어 다른 서비스나 스크립트에서 불러요." />
       <ErrorBox error={error} onRetry={sets ? undefined : load} />
       {!sets ? (!error && <Skeleton className="h-16" count={3} />) : ready.length === 0
@@ -91,12 +91,12 @@ function DatasetApi({ id, tenant }: { id: string; tenant: string }) {
   }
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <PageTitle title={spec?.info.title ?? 'API 문서'} sub={spec?.info.description ?? '데이터셋을 다른 서비스에서 읽는 방법'} />
       <ErrorBox error={error} />
       {!spec ? (!error && <Skeleton className="h-64" />) : op && (
         <>
-          <Card title="엔드포인트">
+          <Card title="호출 주소 목록">
             <div className="grid gap-3 text-[14px]">
               <p className="flex flex-wrap items-center gap-2 font-mono text-[13px]"><Chip tone="grey"><span className="font-mono">GET</span></Chip><span className="break-all">{url}</span></p>
               <p className="text-sub">인증: <span className="font-mono text-[13px] text-ink">Authorization: Bearer &lt;API 토큰&gt;</span> · 버전 {spec.info.version.slice(0, 8)}</p>

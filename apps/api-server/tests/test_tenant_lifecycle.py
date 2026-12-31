@@ -103,3 +103,14 @@ def test_account_deletion_leaves_every_workspace_but_never_orphans_one(user):  #
     assert client.get("/api/v1/me", headers=h(member)).json()["memberships"] == []
     assert client.post("/api/v1/tenants/current/delete", headers=h(owner, tid), json={"confirm": _slug(owner, tid)}).status_code == 200
     assert client.delete("/api/v1/me", headers=h(owner)).status_code == 204  # a scheduled workspace no longer blocks
+
+
+def test_every_workspace_table_is_purged_or_kept_on_purpose():
+    kept = {"payments", "topups", "credit_ledger", "credit_balances", "ai_usage", "state_transitions",  # billing, evidence
+            "account_blocks", "tenants",  # security record; the tombstone
+            "notify_prefs"}  # goes with its membership (on delete cascade)
+    with system_engine().connect() as c:
+        have = set(c.execute(text("""select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id'
+            where n.nspname = 'platform' and c.relkind in ('r', 'p')""")).scalars())
+    assert have - set(worker.PURGE_TABLES) - kept == set()

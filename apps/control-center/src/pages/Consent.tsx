@@ -37,7 +37,7 @@ export function SetupSteps({ at }: { at: 0 | 1 }) {
 const box = 'grid size-6 shrink-0 place-items-center rounded-full border-2 transition-colors'
 function Check({ on }: { on: boolean }) {
   return (
-    <span aria-hidden className={`${box} ${on ? 'border-primary bg-primary text-white' : 'border-grey-300 bg-white text-transparent'}`}>
+    <span aria-hidden className={`${box} ${on ? 'border-primary bg-primary text-white' : 'border-field bg-white text-transparent'}`}>
       <Icon name="check" className="size-3.5" />
     </span>
   )
@@ -78,7 +78,7 @@ export function Consent({ version, onDone }: { version: string; onDone: () => vo
       </header>
 
       <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (all && !busy) void submit() }}>
-        <label className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-2xl border-2 px-5 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary/40 ${all ? 'border-primary bg-primary-weak' : 'border-grey-200 bg-white hover:border-grey-300'}`}>
+        <label className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-2xl border-2 px-5 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary ${all ? 'border-primary bg-primary-weak' : 'border-grey-200 bg-white hover:border-grey-300'}`}>
           <input type="checkbox" className="sr-only" checked={all}
             onChange={(e) => setOn({ terms: e.target.checked, privacy: e.target.checked, age14: e.target.checked })} />
           <Check on={all} />
@@ -89,7 +89,7 @@ export function Consent({ version, onDone }: { version: string; onDone: () => vo
           {DOCS.map((d) => (
             <li key={d.key} className="grid gap-2 px-5 py-4">
               <div className="flex items-center gap-3">
-                <label className="flex min-h-11 flex-1 cursor-pointer items-center gap-3 rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary/40">
+                <label className="flex min-h-11 flex-1 cursor-pointer items-center gap-3 rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary">
                   <input type="checkbox" className="sr-only" checked={on[d.key]}
                     onChange={(e) => setOn((o) => ({ ...o, [d.key]: e.target.checked }))} />
                   <Check on={on[d.key]} />

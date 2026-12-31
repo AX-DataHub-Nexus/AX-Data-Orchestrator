@@ -11,7 +11,7 @@ const SEVERITY: Record<Recommendation['severity'], [string, Tone]> = { high: ['�
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 }
 
 const GROUPS: [Recommendation['category'], string, string][] = [
-  ['optimize', '최적화', '공간과 통계: 정리되지 않은 행, 오래된 통계, 쓰이지 않는 인덱스'],
+  ['optimize', '최적화', '공간과 통계: 정리되지 않은 빈 공간, 오래된 통계, 쓰이지 않는 색인'],
   ['advance', '고도화', '구조: 기본키, 변경 시각 열, 큰 표 파티셔닝'],
   ['tuning', '튜닝', '조회 속도: 외래키 인덱스, 잦은 전체 스캔'],
   ['security', '보안', '권한과 개인정보: 공개 권한, 넓은 계정 권한, 암호화'],

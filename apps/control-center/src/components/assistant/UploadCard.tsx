@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from 'react'
-import { api } from '../../lib/api'
+import { useEffect, useId, useRef, useState } from 'react'
+import { api, errorCode } from '../../lib/api'
 import { Icon } from '../../lib/icons'
 import { btn, ErrorBox, input } from '../../lib/ui'
 import { TAP } from './Ext'
@@ -16,6 +16,7 @@ export function UploadCard({ tenant, edit, name, onAsk, onDone }: { tenant: stri
   const [file, setFile] = useState<File | null>(null)
   const [entry, setEntry] = useState('')
   const [sent, setSent] = useState(0)
+  const half = useRef<{ file: File; upload: string; next: number } | null>(null)  // a retry goes on where it stopped
   const [busy, setBusy] = useState(false)
   const [id, setId] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -27,22 +28,28 @@ export function UploadCard({ tenant, edit, name, onAsk, onDone }: { tenant: stri
     : file.size === 0 ? '빈 파일이에요.' : max && file.size > max ? `${mb}MB를 넘는 파일은 올릴 수 없어요. 필요한 부분만 나눠 올려 주세요.` : null
   const send = async () => {
     if (!file || problem || busy || id) return
-    setBusy(true); setError(null); setSent(0)
+    if (half.current?.file !== file) half.current = { file, upload: crypto.randomUUID(), next: 0 }
+    const at = half.current
+    setBusy(true); setError(null); setSent(Math.min(file.size, at.next * PART))
     try {
       const parts = Math.max(1, Math.ceil(file.size / PART))
-      const upload = crypto.randomUUID()
       let made: { id: string } | null = null
-      for (let n = 0; n < parts; n++) {
+      for (let n = at.next; n < parts; n++) {
         const q = new URLSearchParams({ name: (name ? `${name} · ${file.name}` : file.name).slice(0, 100), filename: file.name.slice(-200), entry: entry.trim(),
-          upload_id: upload, part: String(n), parts: String(parts) })
+          upload_id: at.upload, part: String(n), parts: String(parts) })
         const r = await api<{ id?: string }>(`/datasets/upload?${q}`, { tenant, method: 'POST', body: file.slice(n * PART, (n + 1) * PART),
           headers: { 'Content-Type': 'application/octet-stream' } })
         setSent(Math.min(file.size, (n + 1) * PART))
         if (r.id) made = { id: r.id }
+        else at.next = n + 1
       }
+      if (made) half.current = null
       if (made && onDone) onDone(made.id)
       else if (made) setId(made.id)
-    } catch (err) { setError(err) } finally { setBusy(false) }
+    } catch (err) {
+      if (/^(VAL|DATA)\./.test(errorCode(err) ?? '')) half.current = null  // the server dropped the parts: start over
+      setError(err)
+    } finally { setBusy(false) }
   }
   if (id) return <RunStatus tenant={tenant} id={id} onAsk={onAsk} />
   if (!edit) return <p className="text-[13px] text-sub">편집자 이상만 파일을 올릴 수 있어요.</p>

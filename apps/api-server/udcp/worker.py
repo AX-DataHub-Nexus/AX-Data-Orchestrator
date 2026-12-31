@@ -170,7 +170,10 @@ def _reap_one(s, r) -> None:
     to = "RETRYING" if r.attempt < r.max_attempts else "FAILED"
     _move(s, r.id, to, r.row_version, "RECOVERY.LEASE_EXPIRED", fenced=False)
     s.execute(text("update platform.jobs set lease_owner = null, lease_until = null, "
-                   "next_attempt_at = now() + make_interval(secs => :b) where id = :id"), {"b": _backoff(r.attempt), "id": r.id})
+                   "result = coalesce(cast(:r as jsonb), result), "
+                   "next_attempt_at = now() + make_interval(secs => :b) where id = :id"),
+              {"b": _backoff(r.attempt), "id": r.id,  # without a reason the console shows no line for the failure
+               "r": '{"error_code": "INTERNAL.UNEXPECTED"}' if to == "FAILED" else None})
     if to == "FAILED":  # every attempt lost its worker (crash, out of memory)
         alerts.report("INTERNAL.UNEXPECTED", f"job {r.kind}", r.trace_id)
 
@@ -313,7 +316,8 @@ PRUNE = {
     "waitlist": "created_at < now() - interval '90 days'",  # M4: refused sign-ups kept 90 days
     "outbox": "published_at < now() - interval '7 days'",
     "idempotency_keys": "expires_at < now() - interval '1 day'",
-    "state_transitions": f"created_at < now() - interval '{KEEP_AUDIT}'",
+    # a job's history goes with the job (90 days below): it is most of this table
+    "state_transitions": f"created_at < now() - interval '{KEEP_AUDIT}' or entity_type = 'job' and created_at < now() - interval '90 days'",
     # a dataset's latest ingest stays: the dataset page shows its state and error
     "jobs": """state in ('COMPLETED', 'FAILED', 'CANCELLED') and updated_at < now() - interval '90 days'
         and not exists (select 1 from platform.dataset_versions v where v.job_id = jobs.id)
@@ -365,7 +369,13 @@ def _sync_one(s, r) -> None:
             values (:t, 'dataset', :d, 'udcp.dataset.schedule_paused', cast(:p as jsonb))"""),
                   {"t": r.tenant_id, "d": r.id, "p": json.dumps({"event": "dataset.schedule_paused", "error_code": code})})
         return
-    datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
+    try:  # scheduled runs share the workspace's daily runs: thirty hourly datasets must not fill the one job slot
+        datasets._take_run_slot(r.tenant_id)
+        datasets.queue_once(s, r.tenant_id, "system:scheduler", r.id, None)
+    except UdcpError as e:
+        if not e.code.startswith("RATE."):
+            raise
+        log.warning("scheduled refresh skipped tenant=%s dataset=%s (%s)", r.tenant_id, r.id, e.code)
     # From now, not from the missed slot: a worker that was down queues one refresh, not a backlog.
     s.execute(text("update platform.datasets set next_sync_at = now() + make_interval(hours => sync_every_hours) "
                    "where id = :d"), {"d": r.id})
@@ -419,7 +429,8 @@ def next_wait() -> float:
         return min(60.0, SWEEP_EVERY)
     # shortcut: a schedule set while the sweeper sleeps is seen at the next sweep (up to SWEEP_EVERY late);
     # wake the sweeper from the dataset API if hourly schedules must start on the minute.
-    return SWEEP_EVERY if s is None else min(max(float(s), MIN_WAIT), SWEEP_EVERY)
+    waits = [float(x) for x in (s, notify.retry_at and notify.retry_at - time.time()) if x is not None]
+    return min(max(min(waits), MIN_WAIT), SWEEP_EVERY) if waits else SWEEP_EVERY
 
 
 def _loops(stopping: threading.Event, idle: Callable[[], object]) -> tuple[Callable[[], None], Callable[[], None]]:

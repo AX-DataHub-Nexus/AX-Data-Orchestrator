@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, curlExample, download, errorCode, type Dataset, type DatasetRun } from '../../lib/api'
 import { Icon } from '../../lib/icons'
-import { ago, JOB } from '../../lib/labels'
-import { navigate } from '../../lib/nav'
+import { ago, JOB, toNum } from '../../lib/labels'
+import { appUrl, navigate } from '../../lib/nav'
 import { Select } from '../../lib/select'
 import { useConfirm } from '../../lib/dialog'
-import { btn, Chip, Empty, ErrorBox, input, Skeleton } from '../../lib/ui'
+import { btn, Chip, Empty, ErrorBox, inputSm, Skeleton } from '../../lib/ui'
+import type { FlowNode } from '../../lib/flow'
 import { DatasetChart } from '../../pages/Chart'
 import { ValueCell } from './ValueCell'
 
@@ -47,6 +48,30 @@ function Runs({ tenant, id, edit, onChanged }: { tenant: string; id: string; edi
   )
 }
 
+// Where this dataset comes from and what uses it, one step each way (lib/flow.ts). unread: the pipeline list failed.
+export type Path = { nodes: FlowNode[]; unread: boolean; file?: string }
+function Lineage({ id, path }: { id: string; path: Path }) {
+  const self = path.nodes.find((n) => n.id === id)
+  const from = path.nodes.filter((n) => self?.from.includes(n.id)), to = path.nodes.filter((n) => n.from.includes(id))
+  const links = (list: FlowNode[], none: string) => list.length === 0 ? <p className="py-0.5 text-[14px] text-sub">{none}</p> : (
+    <ul>{list.map((n) => (
+      <li key={n.id}><a href={appUrl(n.to)} onClick={(e) => { e.preventDefault(); navigate(n.to) }} title={n.name}
+        className="block truncate py-0.5 text-[14px] font-semibold text-primary-text hover:underline pointer-coarse:py-2.5">{n.name}</a></li>
+    ))}</ul>
+  )
+  const box = 'min-w-0 rounded-2xl border border-grey-200 bg-white px-4 py-2.5', head = 'text-[12px] font-semibold text-sub'
+  const arrow = 'size-4 self-center justify-self-center text-grey-400'
+  return (
+    <section aria-label="데이터가 지나온 길" className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_16px_minmax(0,1fr)_16px_minmax(0,1fr)]">
+      <div className={box}><h3 className={head}>가져온 곳</h3>{links(from, path.file ? `올린 파일 ${path.file}` : '지금은 없는 연결이나 가공')}</div>
+      <Icon name="arrow" className={`${arrow} max-sm:rotate-90`} />
+      <div className={`${box} max-sm:hidden`}><h3 className={head}>이 데이터셋</h3><p className="truncate py-0.5 text-[14px] font-semibold text-ink">{self?.name}</p></div>
+      <Icon name="arrow" className={`${arrow} max-sm:hidden`} />
+      <div className={box}><h3 className={head}>쓰는 곳</h3>{links(to, path.unread ? '불러오지 못했어요' : '아직 쓰는 가공이 없어요')}</div>
+    </section>
+  )
+}
+
 const MAX_WHERE = 10
 
 // The latest version's rows, a page at a time, optionally kept to rows whose column equals a value (rows API where=).
@@ -69,11 +94,12 @@ function RowsTable({ tenant, id, version, columns, cols }: { tenant: string; id:
   }
   const drop = (c: string) => { setWhere(where.filter(([x]) => x !== c)); setOffset(0) }
   const n = page?.rows.length ?? 0
+  const numeric = new Set(cols.filter((c) => page?.rows.some((r) => r[c] != null) && page.rows.every((r) => r[c] == null || toNum(r[c]) !== null)))
   return (
     <div className="grid gap-2">
       <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); add() }} aria-label="행 거르기">
         <Select size="sm" label="거를 열" className="w-44" value={col} onChange={setCol} options={columns.map((c) => ({ value: c, label: c }))} />
-        <input className={`${input} h-10 w-48 text-[14px]`} aria-label="같은 값" placeholder="이 값과 같은 행" maxLength={1000} value={val} onChange={(e) => setVal(e.target.value)} />
+        <span className="w-48"><input className={inputSm} aria-label="같은 값" placeholder="이 값과 같은 행" maxLength={1000} value={val} onChange={(e) => setVal(e.target.value)} /></span>
         <button className={btn('grey', 'sm')} disabled={!col || where.length >= MAX_WHERE}>조건 추가</button>
         {where.length >= MAX_WHERE && <span className="text-[13px] text-sub">조건은 {MAX_WHERE}개까지예요.</span>}
       </form>
@@ -88,6 +114,7 @@ function RowsTable({ tenant, id, version, columns, cols }: { tenant: string; id:
         </ul>
       )}
       <ErrorBox error={error} />
+      {!page && !error && <Skeleton className="h-48" />}
       {page && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-sub tabular-nums">
@@ -98,12 +125,12 @@ function RowsTable({ tenant, id, version, columns, cols }: { tenant: string; id:
             </span>
           </div>
           {n === 0 ? <p className="rounded-xl bg-white px-3 py-6 text-center text-[14px] text-sub">맞는 행이 없어요.</p> : (
-            <div className="overflow-x-auto rounded-xl bg-white">
-              <table className="w-full text-left text-[13px]">
+            <div tabIndex={0} role="region" aria-label="데이터 행 표" className="overflow-x-auto overscroll-x-contain rounded-2xl border border-grey-200 bg-white">
+              <table className="data-table">
                 <caption className="sr-only">데이터 행 {(offset + 1).toLocaleString()}–{(offset + n).toLocaleString()}</caption>
-                <thead><tr>{cols.map((c) => <th key={c} scope="col" className="whitespace-nowrap border-b border-grey-100 px-3 py-2 font-semibold">{c}</th>)}</tr></thead>
+                <thead><tr>{cols.map((c) => <th key={c} scope="col" title={c} className={`max-w-[220px] truncate ${numeric.has(c) ? 'num' : ''}`}>{c}</th>)}</tr></thead>
                 {/* eslint-disable-next-line react/no-array-index-key -- rows have no id */}
-                <tbody>{page.rows.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c} className="max-w-[220px] truncate border-b border-grey-50 px-3 py-2 align-top"><ValueCell v={r[c]} /></td>)}</tr>)}</tbody>
+                <tbody>{page.rows.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c} className={`max-w-[220px] truncate ${numeric.has(c) ? 'num' : ''}`}><ValueCell v={r[c]} /></td>)}</tr>)}</tbody>
               </table>
             </div>
           )}
@@ -113,12 +140,12 @@ function RowsTable({ tenant, id, version, columns, cols }: { tenant: string; id:
   )
 }
 
-export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: string; id: string; edit: boolean; jobState: string | null; onRefreshed: () => void }) {
+export function Detail({ tenant, id, edit, jobState, onRefreshed, path }: { tenant: string; id: string; edit: boolean; jobState: string | null; onRefreshed: () => void; path: Path }) {
   const [d, setD] = useState<Dataset | null>(null)
   const [allCols, setAllCols] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [ask, confirmEl] = useConfirm()
-  // only a finished run brings a new version: in-flight state changes (PENDING -> RUNNING ...) share one key
+  // only a finished run brings a new version: in-flight state changes (QUEUED -> RUNNING ...) share one key
   const settled = jobState && !TERMINAL.has(jobState) ? 'busy' : jobState
   useEffect(() => {
     api<Dataset>(`/datasets/${id}`, { tenant }).then(setD, setError)
@@ -141,21 +168,35 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
   const upload = !!d?.source.upload  // a file has nowhere to be read from again
   const cols = allCols ? fieldNames : fieldNames.slice(0, MAX_COLS)
   return (
-    <div className="mt-3 grid gap-4 rounded-2xl bg-grey-50 p-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-grey-200 bg-grey-50 p-4">
       {confirmEl}
+      <Lineage id={id} path={path} />
+      {!d && !error && <div role="status" aria-label="불러오는 중이에요"><Skeleton className="h-24" count={2} /></div>}
       <ErrorBox error={error} action={errorCode(error) === 'VAL.EXPORT_TOO_LARGE' && <button className={btn('grey', 'sm')} onClick={csv}>CSV로 받기</button>} />
       {d && !d.latest && <Empty icon="table" title="아직 가져온 데이터가 없어요" body="가져오기를 실행하면 최신 버전과 행 수가 여기에 보여요." />}
       {d?.latest && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="flex-1 text-[15px] text-sub">{d.latest.row_count.toLocaleString()}행 · 열 {d.latest.fields.length}개 · 버전 {d.versions.length}개</p>
+            <p className="flex-1 text-[14px] tabular-nums text-body">{d.latest.row_count.toLocaleString()}행 · 열 {d.latest.fields.length}개 · 버전 {d.versions.length}개</p>
             <button className={btn('grey', 'sm')} onClick={csv}>CSV 받기</button>
             <button className={btn('grey', 'sm')} onClick={() => { setError(null); void download(`/datasets/${id}/export.xlsx`, tenant, `${d.name}.xlsx`).catch(setError) }}>Excel 받기</button>
+            <button className={btn('grey', 'sm')} title="분석 도구용 파일이에요. 엑셀로는 열 수 없어요." onClick={() => { setError(null); void download(`/datasets/${id}/export.parquet`, tenant, `${d.name}.parquet`).catch(setError) }}>Parquet 받기</button>
             {edit && !upload && <button className={btn('grey', 'sm')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" />새로 가져오기</button>}
             {edit && (!upload || d.sync_every_hours) && <Select size="sm" label="자동 새로고침" className="w-36" value={String(d.sync_every_hours ?? '')} onChange={(v) => void schedule(v)}
               options={[{ value: '', label: '자동 새로고침 끔' }, { value: '1', label: '1시간마다' }, { value: '6', label: '6시간마다' }, { value: '24', label: '매일' }]} />}
           </div>
+          {d.latest.truncated && <p className="rounded-xl border border-grey-200 bg-white px-4 py-3 text-[14px] text-body"><b className="font-semibold text-ink">원본의 일부만 가져왔어요.</b> 행 수와 합계는 전체 데이터의 값이 아닐 수 있어요.</p>}
           {d.next_sync_at && <p className="-mt-2 text-[13px] text-sub">다음 자동 새로고침: {new Date(d.next_sync_at).toLocaleString('ko-KR')}</p>}
+          {d.latest.suggestions.length > 0 && <Advice id={id} items={d.latest.suggestions} />}
+          {d.latest.row_count > 0 && (
+            <div className="grid gap-1.5">
+            {fieldNames.length > MAX_COLS && (
+              <p className="text-[13px] text-sub tabular-nums">{fieldNames.length}개 열 중 {cols.length}개 표시 <button className="font-semibold text-primary-text hover:underline" onClick={() => setAllCols((v) => !v)}>{allCols ? `${MAX_COLS}개만 보기` : '모든 열 보기'}</button></p>
+            )}
+            <RowsTable key={d.latest.id} tenant={tenant} id={id} version={d.latest.id} columns={fieldNames} cols={cols} />
+            </div>
+          )}
+          {d.latest.row_count > 0 && <ChartBox key={d.latest.id} tenant={tenant} id={id} latest={d.latest} />}
           <details className="rounded-xl border border-grey-200 bg-white px-4 py-3">
             <summary className="cursor-pointer text-[14px] font-semibold">API로 쓰기 <span className="font-normal text-sub">· OpenAPI 3.1</span></summary>
             <div className="mt-3 grid gap-2 text-[13px]">
@@ -168,16 +209,6 @@ export function Detail({ tenant, id, edit, jobState, onRefreshed }: { tenant: st
               </div>
             </div>
           </details>
-          {d.latest.suggestions.length > 0 && <Advice id={id} items={d.latest.suggestions} />}
-          {d.latest.row_count > 0 && <ChartBox key={d.latest.id} tenant={tenant} id={id} latest={d.latest} />}
-          {d.latest.row_count > 0 && (
-            <div className="grid gap-1.5">
-            {fieldNames.length > MAX_COLS && (
-              <p className="text-[13px] text-sub tabular-nums">{fieldNames.length}개 열 중 {cols.length}개 표시 <button className="font-semibold text-primary-text hover:underline" onClick={() => setAllCols((v) => !v)}>{allCols ? `${MAX_COLS}개만 보기` : '모든 열 보기'}</button></p>
-            )}
-            <RowsTable key={d.latest.id} tenant={tenant} id={id} version={d.latest.id} columns={fieldNames} cols={cols} />
-            </div>
-          )}
         </>
       )}
       <Runs key={jobState ?? ''} tenant={tenant} id={id} edit={edit} onChanged={onRefreshed} />

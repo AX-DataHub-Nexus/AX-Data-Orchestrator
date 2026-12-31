@@ -11,7 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import ratelimit
+from . import freetier, ratelimit
 from .audit import record, require_role
 from .auth import Principal, TenantCtx, memberships_of, principal, tenant, tenant_any
 from .config import LEGAL_VERSION, WORKSPACE_EXPORT_MAX_BYTES
@@ -259,6 +259,7 @@ def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(princ
             with engine.begin() as c:
                 c.execute(text("select platform.waitlist_join(:e)"), {"e": p.email.strip()})
         raise UdcpError("TENANT.SIGNUP_CLOSED", "invite-only sign-up: email not on the allowlist (waitlisted)")
+    freetier.check_db()
     with engine.begin() as c:  # duplicate slug -> 23505 -> CONFLICT.ALREADY_EXISTS (main.on_db_error)
         # one creation per person at a time, so parallel requests cannot all pass the count below
         c.execute(text("select pg_advisory_xact_lock(hashtextextended(:s, 0))"), {"s": "tenant_create:" + p.sub})
@@ -267,10 +268,11 @@ def create_tenant(body: TenantIn, request: Request, p: Principal = Depends(princ
         made = c.execute(text("select platform.created_count(:s)"), {"s": p.sub}).scalar_one()  # stepping down frees nothing
         if max(owned, made) >= MAX_OWNED_TENANTS:
             raise UdcpError("PERM.DENIED", "workspace limit reached")
-        if not ratelimit.take("service", "tenant_create", TENANTS_SERVICE_PER_DAY, 86400):  # open sign-up: all of Nexus
-            raise UdcpError("RATE.DAILY_WORKSPACES", "service-wide workspace creation cap reached today")
         tid = c.execute(text("select platform.provision_tenant(:slug, :name, :sub, :email)"),
                         {"slug": body.slug, "name": body.name, "sub": p.sub, "email": p.email}).scalar_one()
+        # last, and a refusal rolls the workspace back: a taken slug must not use up the day for everyone
+        if not ratelimit.take("service", "tenant_create", TENANTS_SERVICE_PER_DAY, 86400):  # open sign-up: all of Nexus
+            raise UdcpError("RATE.DAILY_WORKSPACES", "service-wide workspace creation cap reached today")
     with tenant_session(tid) as s:
         record(s, tid, p.sub, "tenant.created", "tenant", str(tid), {"slug": body.slug}, request.state.trace_id)
     return {"id": tid, "slug": body.slug, "name": body.name, "role": "owner"}

@@ -31,7 +31,7 @@ for (const width of [1440, 360]) {
     await shot(page, `pick-${width}`)
     w.runs = [run('extract', 'RUNNING')]
     await see('running')
-    w.draft = draft(); w.runs = [run('extract', 'COMPLETED', { result: { draft_id: w.draft.id, proposed: 5, skipped: [{ name: '로그 전체', error_code: 'VAL.ONTOLOGY_DATA_TOO_BIG' }], ai: { calls: 1, error_code: 'AI.NOT_CONFIGURED', not_sent: [] } } })]
+    w.draft = draft(); w.runs = [run('extract', 'COMPLETED', { result: { draft_id: w.draft.id, proposed: 5, skipped: [{ name: '로그 전체', error_code: 'VAL.ONTOLOGY_DATA_TOO_BIG', error_message: '데이터가 너무 커요.' }], ai: { calls: 1, error_code: 'AI.NOT_CONFIGURED', not_sent: [] } } })]
     await see('draft-objects')
     await card(page, '고객').getByRole('button', { name: '고객 고치기' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -44,12 +44,12 @@ for (const width of [1440, 360]) {
     expect(await wide(page)).toBeLessThanOrEqual(0)
     await shot(page, `check-${width}`)
     w.onto = PUBLISHED; w.draft = null; w.runs = []
-    await see('find'); await see('find-order', `${HOME}?type=order`); await see('object', `${HOME}?type=customer&key=C-1`); await see('map', `${HOME}?view=map`); await see('no-draft', `${HOME}?view=draft`)
-    // every button and link inside the page can be hit with a finger
+    await see('find'); await see('find-order', `${HOME}?type=order`); await see('object', `${HOME}?type=customer&key=C-1`); await see('map', `${HOME}?view=map`); await see('history', `${HOME}?view=history`); await see('no-draft', `${HOME}?view=draft`)
+    // every button and link inside the page can be hit with a finger (a link inside a sentence is exempt, WCAG 2.5.8)
     if (width === 360) for (const path of [HOME, `${HOME}?view=map`]) {
       await page.goto(path)
       await expect(page.getByRole('status', { name: '불러오는 중이에요' })).toHaveCount(0)
-      const small = await page.locator('main button, main a').evaluateAll((els) => els.filter((e) => { const h = (e as HTMLElement).offsetHeight; return h > 0 && h < 36 }).map((e) => e.textContent))
+      const small = await page.locator('main button, main a:not(p a)').evaluateAll((els) => els.filter((e) => { const h = (e as HTMLElement).offsetHeight; return h > 0 && h < 36 }).map((e) => e.textContent))
       expect(small).toEqual([])
     }
     expect(errors).toEqual([])
@@ -262,4 +262,42 @@ test('finding an object: search, more, details, links, back', async ({ page }) =
   await expect(page.getByText('맞는 것이 없어요')).toBeVisible()
   await page.getByRole('button', { name: /^주문/ }).click()
   await expect(page.getByText('새 데이터가 검사를 통과하지 못했어요.')).toBeVisible()
+})
+
+test('refused data says why, can be checked again, and opens the objects with a problem', async ({ page }) => {
+  const { calls } = await mockOntology(page, { onto: structuredClone(PUBLISHED) })
+  await page.goto(`${HOME}?type=order`)
+  await expect(page.getByText('주문번호: 같은 값을 쓰는 행이 12개 있어요')).toBeVisible()
+  await page.getByText('확인할 점 2가지').click()
+  await expect(page.getByText('주문한 고객: 10개는 상대를 찾지 못했어요')).toBeVisible()
+  await page.getByRole('button', { name: /주문한 고객: 10개는/ }).click()
+  await expect(page.getByText('확인할 점이 있는 주문만 보고 있어요.')).toBeVisible()
+  expect(calls.findLast((c) => c.path === '/ontology/objects/order')?.query.get('issue')).toBe('link:order_customer')
+  await page.getByRole('button', { name: '다시 확인' }).click()
+  await expect(page.getByText('새 데이터를 확인하고 있어요.')).toBeVisible()
+})
+
+test('earlier versions: compare, then a draft from one; a viewer only compares', async ({ page }) => {
+  const { calls } = await mockOntology(page, { onto: structuredClone(PUBLISHED) })
+  await page.goto(`${HOME}?view=history`)
+  await page.getByRole('button', { name: '1번째 판과 비교' }).click()
+  await expect(page.getByText("객체 '주문' 빠져요")).toBeVisible()
+  await page.getByRole('button', { name: '1번째 판으로 되돌리기' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '초안 만들기' }).click()
+  await expect(page).toHaveURL(/view=draft/)
+  expect(calls.find((c) => c.method === 'POST' && c.path === '/ontology/draft')?.body).toEqual({ from_version_id: '00000000-0000-4000-8000-000000000401' })
+  await page.unrouteAll()
+  await mockOntology(page, { role: 'viewer', onto: structuredClone(PUBLISHED) })
+  await page.goto(`${HOME}?view=history`)
+  await expect(page.getByRole('button', { name: '1번째 판과 비교' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /되돌리기/ })).toHaveCount(0)
+})
+
+test('a phone draws the links when asked', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await mockOntology(page, { onto: PUBLISHED })
+  await page.goto(`${HOME}?view=map`)
+  await page.getByRole('button', { name: '관계를 그림으로 보기' }).click()
+  await expect(page.getByRole('group', { name: '관계 그림' })).toBeVisible()
+  expect(await wide(page)).toBeLessThanOrEqual(0)
 })

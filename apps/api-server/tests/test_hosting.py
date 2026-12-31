@@ -80,9 +80,14 @@ class _Rows:
     def execute(self, *_a, **_k):
         return self
 
-    def mappings(self):
-        return self
+    def one_or_none(self):  # no version of this job yet
+        return None
 
+    def mappings(self):
+        return _Dataset()
+
+
+class _Dataset:
     def one_or_none(self):
         return {"source": {"pipeline_id": "p"}, "brief_id": None}
 
@@ -95,7 +100,7 @@ def test_ingest_waits_for_the_heavy_slot_that_xlsx_export_shares(monkeypatch):
     monkeypatch.setattr(datasets, "brief_fields", lambda *_: None)
     monkeypatch.setattr(datasets, "_from_pipeline", lambda *_: ([], b"", False))
     monkeypatch.setattr(datasets, "_store", lambda *_: {"ok": True})
-    job = type("J", (), {"payload": {"dataset_id": "00000000-0000-0000-0000-000000000001"}, "tenant_id": None})()
+    job = type("J", (), {"payload": {"dataset_id": "00000000-0000-0000-0000-000000000001"}, "tenant_id": None, "id": None})()
     assert datasets._XLSX_SLOT is datasets.HEAVY
     done = threading.Event()
     assert datasets.HEAVY.acquire(blocking=False)  # an xlsx export is being built

@@ -9,7 +9,7 @@ x-restart: &restart
 services:
   postgres:
     <<: *restart
-    image: postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+    image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     profiles: [core]
     environment:
       POSTGRES_USER: ${PG_ADMIN_USER}
@@ -26,7 +26,7 @@ services:
               "-c", "log_parameter_max_length=0"]  # slow-query log without bound values (review M6)
     ports: ["127.0.0.1:${PG_PORT}:5432"]
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pg18data:/var/lib/postgresql  # 18+ keeps its data in a folder per version; the 17 volume (pgdata) is left alone
       - ../postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${PG_ADMIN_USER} -d ${PG_DATABASE}"]
@@ -242,7 +242,7 @@ services:
     deploy: {resources: {limits: {memory: 256m}}}
 
 volumes:
-  pgdata: {}
+  pg18data: {}
   valkeydata: {}
   s3data: {}
   promdata: {}

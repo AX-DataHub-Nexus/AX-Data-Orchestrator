@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -33,7 +34,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from . import egress, filerows, freetier, profile, ratelimit, research, sample, storage, vault, xlsx
+from . import egress, filerows, freetier, parquet, profile, ratelimit, research, sample, storage, vault, xlsx
 from .audit import record, require_role
 from .browse import QUERY_KINDS, readonly_query
 from .auth import TenantCtx, tenant
@@ -176,6 +177,7 @@ def _active_job(s, dataset_id) -> uuid.UUID | None:
 
 
 def _take_run_slot(tenant_id) -> None:
+    freetier.check_db()
     if not ratelimit.take(tenant_id, "dataset_run", RUNS_PER_DAY, 86400):
         raise UdcpError("RATE.DAILY_RUNS", f"{RUNS_PER_DAY} dataset runs a day per workspace")
 
@@ -210,9 +212,18 @@ def _queue_dependents(s, tid, did, upstream: list[str]) -> list[str]:
                       where n->>'type' = 'source.dataset' and n->'config'->>'dataset_id' = :d)"""), {"d": str(did)}).scalars().all()
     queued = []
     for dep in deps:
-        if str(dep) in chain or not ratelimit.take(tid, "dataset_run", RUNS_PER_DAY, 86400):
+        if str(dep) in chain:
             continue
-        queue_once(s, tid, "system:worker", dep, None, {"upstream": chain})
+        s.execute(text("select pg_advisory_xact_lock(hashtext('dataset.ingest:' || :d))"), {"d": str(dep)})
+        # a running ingest may have read the old version, so only a waiting one covers this change
+        if not s.execute(text("""select 1 from platform.jobs where kind = 'dataset.ingest' and dataset_id = :d
+                and state in ('QUEUED', 'RETRYING')"""), {"d": str(dep)}).first():
+            if not ratelimit.take(tid, "dataset_run", RUNS_PER_DAY, 86400):
+                log.warning("dependent refresh skipped, daily runs used up tenant=%s dataset=%s", tid, dep)
+                record(s, tid, "system:worker", "dataset.refresh_skipped", "dataset", str(dep),
+                       {"reason": "RATE.DAILY_RUNS", "upstream_dataset": str(did)})
+                continue
+            _queue(s, tid, "system:worker", dep, None, {"upstream": chain})
         queued.append(str(dep))
     return queued
 
@@ -327,6 +338,8 @@ async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
         if len(buf) > UPLOAD_PART:
             raise UdcpError("VAL.FILE_TOO_LARGE", f"a part is at most {UPLOAD_PART} bytes")
     tid = ctx.tenant_id
+    if part == 0 and parts > 1:  # refuse before the rest is sent, not after
+        await run_in_threadpool(_check_room, tid, (parts - 1) * UPLOAD_PART)
     # Every part is a PUT to R2 before any quota check runs on the assembled file: cap parts per person and for the
     # whole service each day. shortcut: fixed daily counts (40 parts ~ 60 MB a person), tune with real sign-up numbers.
     if not (ratelimit.take(tid, f"upload_part:{ctx.principal.sub}", UPLOAD_PARTS_PER_DAY, 86_400)
@@ -334,19 +347,26 @@ async def upload_dataset(request: Request, ctx: TenantCtx = Depends(tenant),
         raise UdcpError("RATE.DAILY_UPLOADS", "upload parts per day reached")
     if part < parts - 1:
         await run_in_threadpool(freetier.check_storage, tid, len(buf))
-        await run_in_threadpool(storage.put, _staging(tid, upload_id, part), bytes(buf))
+        await run_in_threadpool(_stage, _staging(tid, upload_id, part), bytes(buf))
         return JSONResponse({"part": part, "received": len(buf)}, status_code=202)
-    data = await run_in_threadpool(_assemble, tid, upload_id, parts, bytes(buf))
-    if not data:
-        raise UdcpError("DATA.NO_RECORDS", "empty file")
-    if filename.lower().endswith(".zip"):  # refuse a bomb or an empty archive now; the full read happens in the worker
-        found = filerows.entries(data, MAX_RAW)
-        if not found:
-            raise UdcpError("VAL.UNSUPPORTED_FILE", "no table file in zip")
-        if entry and entry not in found:
-            raise UdcpError("VAL.NOT_FOUND", "entry not in zip")
-    return await run_in_threadpool(_create_upload, ctx, data, name, filename.rsplit("/", 1)[-1], entry, records_path,
-                                   request.state.trace_id)
+    try:
+        data = await run_in_threadpool(_assemble, tid, upload_id, parts, bytes(buf))
+        if not data:
+            raise UdcpError("DATA.NO_RECORDS", "empty file")
+        if filename.lower().endswith(".zip"):  # refuse a bomb or an empty archive now; the full read happens in the worker
+            found = filerows.entries(data, MAX_RAW)
+            if not found:
+                raise UdcpError("VAL.UNSUPPORTED_FILE", "no table file in zip")
+            if entry and entry not in found:
+                raise UdcpError("VAL.NOT_FOUND", "entry not in zip")
+        out = await run_in_threadpool(_create_upload, ctx, data, name, filename.rsplit("/", 1)[-1], entry, records_path,
+                                      request.state.trace_id)
+    except UdcpError as e:
+        if e.code.startswith(("VAL.", "DATA.")):  # the file itself is refused; otherwise the last part can be sent again
+            await run_in_threadpool(_drop_staged, tid, upload_id, parts)
+        raise
+    await run_in_threadpool(_drop_staged, tid, upload_id, parts)
+    return out
 
 
 def _staging(tid, upload_id, part: int) -> str:
@@ -354,34 +374,49 @@ def _staging(tid, upload_id, part: int) -> str:
     return f"staging/{tid}/{upload_id}/{part}"
 
 
-def _assemble(tid, upload_id, parts: int, last: bytes) -> bytes:
-    """Staged parts in order, then the last; the parts are deleted. shortcut: parts of an abandoned upload stay until
-    the workspace purge (staging/<tenant>/ prefix); add a sweep of staging/ older than a day if they pile up."""
-    keys = [_staging(tid, upload_id, n) for n in range(parts - 1)]
+def _stage(key: str, body: bytes) -> None:
+    """A part sent again after a dropped reply is fine when it is the same bytes."""
     try:
-        data = b"".join(storage.get(k) for k in keys) + last
+        storage.put(key, body)
+    except UdcpError as e:
+        if e.code != "CONFLICT.ALREADY_EXISTS" or storage.get(key) != body:
+            raise
+
+
+def _assemble(tid, upload_id, parts: int, last: bytes) -> bytes:
+    """Staged parts in order, then the last."""
+    try:
+        data = b"".join(storage.get(_staging(tid, upload_id, n)) for n in range(parts - 1)) + last
     except UdcpError as e:
         raise UdcpError("VAL.INVALID_INPUT", "a part is missing; send the file again") if e.code == "VAL.NOT_FOUND" else e from None
-    finally:
-        for k in keys:
-            try:
-                storage.delete(k)
-            except UdcpError:
-                log.warning("staged part delete failed tenant=%s", tid)
     if len(data) > MAX_RAW:
         raise UdcpError("VAL.FILE_TOO_LARGE", f"over {_MB}")
     return data
 
 
-def _create_upload(ctx: TenantCtx, data: bytes, name: str, filename: str, entry: str, records_path: str, trace) -> dict:
-    tid, did = ctx.tenant_id, uuid.uuid4()
+def _drop_staged(tid, upload_id, parts: int) -> None:
+    """shortcut: parts of an abandoned upload stay until the workspace purge (staging/<tenant>/ prefix); add a sweep of
+    staging/ older than a day if they pile up."""
+    for n in range(parts - 1):
+        try:
+            storage.delete(_staging(tid, upload_id, n))
+        except UdcpError:
+            log.warning("staged part delete failed tenant=%s", tid)
+
+
+def _check_room(tid, size: int) -> None:
     with tenant_session(tid) as s:
         if s.execute(text("select count(*) from platform.datasets")).scalar_one() >= MAX_DATASETS:
             raise UdcpError("RATE.DATASET_LIMIT", f"at most {MAX_DATASETS} datasets per workspace; delete one first")
         used = s.execute(text("select coalesce(sum(bytes), 0) from platform.dataset_versions")).scalar()
-    if used + len(data) > STORAGE_QUOTA:
-        raise UdcpError("RATE.STORAGE_FULL", f"storage quota: {used + len(data)} of {STORAGE_QUOTA} bytes")
-    freetier.check_storage(tid, len(data))
+    if used + size > STORAGE_QUOTA:
+        raise UdcpError("RATE.STORAGE_FULL", f"storage quota: {used + size} of {STORAGE_QUOTA} bytes")
+    freetier.check_storage(tid, size)
+
+
+def _create_upload(ctx: TenantCtx, data: bytes, name: str, filename: str, entry: str, records_path: str, trace) -> dict:
+    tid, did = ctx.tenant_id, uuid.uuid4()
+    _check_room(tid, len(data))
     _take_run_slot(tid)
     key = storage.put(_staged(tid, did), data)
     source = {"upload": {"filename": filename, "entry": entry, "bytes": len(data)}, "records_path": records_path}
@@ -473,14 +508,14 @@ def list_datasets(ctx: TenantCtx = Depends(tenant)):
 def get_dataset(ctx: TenantCtx, did) -> dict:
     with tenant_session(ctx.tenant_id) as s:
         # the latest version's detail rides on the same query: the console polls this, one round trip less
-        r = s.execute(text(LIST.replace("v.suggestions,", "v.suggestions, v.fields, v.profile,") + " where d.id = :d"),
+        r = s.execute(text(LIST.replace("v.suggestions,", "v.suggestions, v.fields, v.profile, v.truncated,") + " where d.id = :d"),
                       {"d": did}).mappings().one_or_none()
         if r is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         history = s.execute(text("select id, row_count, created_at from platform.dataset_versions where dataset_id = :d "
                                  "order by created_at desc limit 20"), {"d": did}).mappings().all()
     latest = {"id": r["version_id"], "created_at": r["version_at"]} | \
-        {k: r[k] for k in ("row_count", "fields", "profile", "suggestions")} if r["version_id"] else None
+        {k: r[k] for k in ("row_count", "fields", "profile", "suggestions", "truncated")} if r["version_id"] else None
     return _summary(r) | {"latest": latest, "versions": [dict(h) for h in history]}
 
 
@@ -784,12 +819,20 @@ def _table(cols: list[str], data: Iterable[dict], fmt: str, name: str) -> Respon
     if fmt == "xlsx":
         return Response(xlsx.build(cols, data), media_type=XLSX,
                         headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
+    if fmt == "parquet":
+        return _parquet(cols, lambda: data, name)
     return StreamingResponse(_csv_lines(cols, data), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
 
 
+def _parquet(cols: list[str], open_rows, name: str) -> Response:
+    """Streamed row group by row group: no row cap and no slot, like CSV."""
+    return StreamingResponse(parquet.stream(cols, open_rows), media_type="application/vnd.apache.parquet",
+                             headers={"Content-Disposition": f'attachment; filename="{name}.parquet"'})
+
+
 def table_file(cols: list[str], data: list[dict], fmt: str, name: str) -> Response:
-    """CSV (UTF-8 BOM, formula-safe cells) or a one-sheet xlsx."""
+    """CSV (UTF-8 BOM, formula-safe cells), a one-sheet xlsx or Parquet."""
     if fmt == "xlsx":
         _xlsx_cap(len(data))
     with _xlsx_slot() if fmt == "xlsx" else nullcontext():
@@ -813,7 +856,7 @@ def _csv_lines(cols: list[str], data):
 
 
 @router.get("/datasets/{did}/export.{fmt}")
-def export(did: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: TenantCtx = Depends(tenant)):
+def export(did: uuid.UUID, fmt: Literal["csv", "xlsx", "parquet"], request: Request, ctx: TenantCtx = Depends(tenant)):
     v = _version(ctx, did)
     if fmt == "xlsx":
         _xlsx_cap(v.row_count)
@@ -826,7 +869,14 @@ def export(did: uuid.UUID, fmt: Literal["csv", "xlsx"], request: Request, ctx: T
         if not cols or len(cols) >= profile.MAX_FIELDS:  # the profile stops there: read the names from the rows
             cols = column_names(map(json.loads, f))
             f.seek(0)
-        return _table(cols, map(json.loads, f), fmt, f"dataset-{did}")
+
+        def rows():  # from the start again: parquet reads the file twice
+            f.seek(0)
+            return map(json.loads, f)
+
+        if fmt == "parquet":
+            return _parquet(cols, rows, f"dataset-{did}")
+        return _table(cols, rows(), fmt, f"dataset-{did}")
 
 
 # ---- ingest (worker) ---------------------------------------------------------------------------------------------
@@ -935,8 +985,8 @@ def _fetch_http(preset: dict, req: tuple[str, dict] | None, ds, scrub: Sequence[
             try:
                 body, link_next = (research.data_go_kr_file(url, MAX_RAW), None) if portal_file else \
                     _get(preset, page_url, headers, MAX_RAW - used)
-            except UdcpError:
-                if not bodies:
+            except UdcpError as e:
+                if not bodies or e.entry["retryable"]:  # a timeout or 429 is not the end: retry, never store a fragment
                     raise
                 capped = True  # a later page failed (e.g. a provider's page limit): keep the pages already read
                 break
@@ -1004,15 +1054,21 @@ def ingest(job) -> dict:
         if ds is None:
             raise UdcpError("VAL.NOT_FOUND", "dataset not found")
         wanted = brief_fields(s, ds["brief_id"])
-    with HEAVY:  # waits for a running xlsx export or ingest; the lease heartbeat keeps going meanwhile
-        if "pipeline_id" in ds["source"]:
-            rows_, body, truncated = _from_pipeline(tid, ds)
-            doc = None
-        elif "upload" in ds["source"]:
-            rows_, doc, body, truncated = _from_upload(tid, ds)
-        else:
-            rows_, doc, body, truncated = _from_source(tid, ds)
-        out = _store(job, tid, did, rows_, doc, body, truncated, wanted, ds["source"])
+        # a retry of a job that already landed (process or database lost before COMPLETED): appending again doubles rows
+        done = s.execute(text("select id, row_count, truncated from platform.dataset_versions where job_id = :j"),
+                         {"j": job.id}).one_or_none()
+    if done:
+        out = {"version_id": str(done.id), "rows": done.row_count, "truncated": done.truncated}
+    else:
+        with HEAVY:  # waits for a running xlsx export or ingest; the lease heartbeat keeps going meanwhile
+            if "pipeline_id" in ds["source"]:
+                rows_, body, truncated = _from_pipeline(tid, ds)
+                doc = None
+            elif "upload" in ds["source"]:
+                rows_, doc, body, truncated = _from_upload(tid, ds)
+            else:
+                rows_, doc, body, truncated = _from_source(tid, ds)
+            out = _store(job, tid, did, rows_, doc, body, truncated, wanted, ds["source"])
     if "upload" in ds["source"]:  # the version's RAW now holds the file: drop the staged copy (a failed delete is retried next read)
         try:
             storage.delete(_staged(tid, did))
@@ -1087,10 +1143,27 @@ def _upstream(job) -> list[str]:
     return [str(x) for x in (getattr(job, "payload", None) or {}).get("upstream") or []][:UPSTREAM_DEPTH]
 
 
+def _clean(v, depth: int = 0):
+    """The value as Postgres and JSON can hold it: no NaN/Infinity, NUL or lone surrogates. shortcut: nesting past
+    20 levels is kept as its JSON text, raise it if a source really nests deeper."""
+    if isinstance(v, str):
+        return v if v.isascii() and "\x00" not in v else v.replace("\x00", "").encode("utf-8", "replace").decode()
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, (list, dict)):
+        if depth > 20:
+            return json.dumps(v, default=str).replace("\\u0000", "")
+        if isinstance(v, list):
+            return [_clean(x, depth + 1) for x in v]
+        return {_clean(k, depth): _clean(x, depth + 1) for k, x in v.items()}
+    return v
+
+
 def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool | None, wanted, source: dict | None = None) -> dict:
     """Profile the rows and land a version (RAW + JSONL), fenced by the job's lease; prune old versions.
     RAW always keeps what this read returned; the version holds the rows after the dataset's write mode."""
     source = source or {}
+    rows_, doc = _clean(rows_), _clean(doc)
     with tenant_session(tid) as s:
         last = s.execute(text("select id, content_sha256, fields, row_count, data_key, truncated from platform.dataset_versions "
                               "where dataset_id = :d order by created_at desc limit 1"), {"d": did}).one_or_none()
@@ -1126,7 +1199,11 @@ def _store(job, tid, did, rows_: list[dict], doc, body: bytes, truncated: bool |
     suggestions += profile.drift(last.fields if last else None, fields)
     version = uuid.uuid4()
     raw_key = storage.put(f"raw/{tid}/{did}/{version}.json", body)
-    data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl.gz", stored)
+    try:
+        data_key = storage.put(f"data/{tid}/{did}/{version}.jsonl.gz", stored)
+    except UdcpError:  # the retry writes under a new version id: do not leave the raw copy behind
+        _drop_objects(tid, [(raw_key,)])
+        raise
     with tenant_session(tid) as s:
         # before the insert, whose FK locks the dataset row (delete_dataset), and before pruning: a publish may be
         # binding the oldest version right now

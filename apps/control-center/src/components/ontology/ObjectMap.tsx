@@ -1,19 +1,21 @@
-import { Suspense } from 'react'
+import { Suspense, useState } from 'react'
 import { page } from '../../lib/lazy'
 import { Icon } from '../../lib/icons'
 import { useWide } from '../../lib/media'
 import { btn, Skeleton } from '../../lib/ui'
 import { go, swipe, type Definition } from './model'
 
-const Graph = page(() => import('./Graph').then((m) => m.Graph))  // React Flow: never loaded on a phone
+const Graph = page(() => import('./Graph').then((m) => m.Graph))  // React Flow: on a phone only when asked for
 
 /** Kinds and how they are linked: a drawing where there is room for one, and always as cards (phones, keyboard, screen readers). */
 export function ObjectMap({ definition: d }: { definition: Definition }) {
   const wide = useWide()
+  const [drawn, setDrawn] = useState(false)
   const name = (id: string) => d.object_types.find((o) => o.id === id)?.label
   return (
     <>
-      {wide && d.link_types.length > 0 && <Suspense fallback={<Skeleton className="h-[420px]" />}><Graph definition={d} /></Suspense>}
+      {!wide && !drawn && d.link_types.length > 0 && <div><button className={btn('grey')} onClick={() => setDrawn(true)}>관계를 그림으로 보기</button></div>}
+      {(wide || drawn) && d.link_types.length > 0 && <Suspense fallback={<Skeleton className="h-[420px]" />}><Graph definition={d} /></Suspense>}
       <ul aria-label="객체 종류와 관계" className={`${swipe} sm:grid-cols-2`}>
         {d.object_types.map((o) => {
           const links = d.link_types.flatMap((l) => [

@@ -21,6 +21,7 @@ MAX_ALLOWED = 5000  # values of `allowed` rules per object type: each takes up t
 MAX_OBJECT_RULES = 400
 MAX_DERIVED, MAX_TEXT = 20, 200  # per object type; characters in a derived property's own text
 MAX_INDEXES = 20  # column groups per object type
+AI_CALLS = 4  # per extraction
 
 
 class Strict(BaseModel):

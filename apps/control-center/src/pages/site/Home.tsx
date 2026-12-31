@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Icon, type IconName } from '../../lib/icons'
 import { btn, Chip } from '../../lib/ui'
 import { WorldMap } from '../WorldMap'
@@ -13,14 +13,12 @@ const Arrow = () => <Icon name="arrow" className="size-4 transition-transform gr
 
 // Every claim on this page is something the running product does (sources.py, profile.py, vault, audit chain, billing).
 export function Home(p: SiteProps) {
+  const [held, setHeld] = useState(false)
   const cta = p.signedIn ? '콘솔로 가기' : '무료로 시작하기'
   return (
     <SiteShell {...p}>
       <section className="relative overflow-hidden text-center md:min-h-[calc(100svh-64px)]">
         <div className="relative z-10 mx-auto max-w-[1200px] px-6 pt-14 md:pt-24">
-          <p data-reveal className="mb-6 inline-flex items-center gap-2.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[14px] font-semibold text-primary-text ring-1 ring-primary-weak backdrop-blur">
-            <span className="hub-dot" aria-hidden="true" />무료 베타 · 카드 등록 없이 시작해요
-          </p>
           <h1 data-reveal className="mx-auto max-w-3xl text-[36px] font-bold leading-[1.2] tracking-[-0.04em] text-balance md:text-[64px] md:leading-[1.16]">
             원하는 데이터를 말하면,<br />키 하나로 연결돼요
           </h1>
@@ -36,6 +34,24 @@ export function Home(p: SiteProps) {
         <figure id="hero-globe" className="relative z-0 mt-8 px-4 md:absolute md:inset-0 md:m-0 md:p-0 md:[mask-image:radial-gradient(ellipse_24%_27%_at_50%_42%,transparent_55%,black_100%)]">
           <WorldMap />
         </figure>
+      </section>
+
+      <section aria-labelledby="flow-title" className="border-t border-grey-100">
+        <div className="mx-auto max-w-[1200px] px-6 py-16 md:py-32">
+          <h2 id="flow-title" data-reveal className="max-w-2xl text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[44px]">모은 데이터는<br />표 하나로 정리해요</h2>
+          <p data-reveal style={i(1)} className="mt-5 max-w-xl text-[17px] leading-[1.75] text-body">여러 곳의 데이터를 블록으로 잇고, 원하는 결과는 말로 적어요. 아래는 결제 데이터를 고객별로 정리하는 예시예요.</p>
+          <div className="mt-12 md:mt-16"><FlowCanvas /></div>
+          <SnapRow label="서비스 세 가지" className="mt-10 grid md:mt-16 md:grid-cols-3 md:gap-12">
+            {PRODUCTS.map((s, n) => (
+              <li key={s.to} data-reveal style={i(n)} className="relative border-t-2 border-grey-200 pt-6">
+                <span className="step-rule -top-0.5" />
+                <h3 className="flex flex-wrap items-center gap-2.5 text-[21px] font-bold tracking-[-0.02em]">{s.title}{!s.live && <Chip>곧 열려요</Chip>}</h3>
+                <p className="mt-3 text-[16px] leading-[1.75] text-body">{STEP[n]}</p>
+                <Link to={s.to} className={`${more} mt-4 text-[15px]`}>자세히 보기<Arrow /></Link>
+              </li>
+            ))}
+          </SnapRow>
+        </div>
       </section>
 
       <Film />
@@ -109,11 +125,14 @@ export function Home(p: SiteProps) {
               {TOTAL}가지를 골라 연결하고, API와 PostgreSQL·MySQL 방식 데이터는 표로 가져와요. 저장하는 순간 실제로 접속해 보고 결과를 그대로 알려 드려요.
             </p>
           </div>
-          <Link to="/integrations" className={more}>연결 서비스 전체 보기<Arrow /></Link>
+          <div className="flex items-center gap-3">
+            <button type="button" className={`${btn('grey', 'sm')} motion-reduce:hidden`} onClick={() => setHeld(!held)}>{held ? '다시 움직이기' : '움직임 멈추기'}</button>
+            <Link to="/integrations" className={more}>연결 서비스 전체 보기<Arrow /></Link>
+          </div>
         </div>
         <div className="mt-12 grid gap-3">
           {[DATA, APIS].map((row, r) => (
-            <div key={r} className="marquee">
+            <div key={r} className={`marquee${held ? ' marquee-held' : ''}`}>
               {/* duration per tile, so both rows move at the same speed whatever their length */}
               <div className={`marquee-track${r ? ' marquee-track--rev' : ''}`} style={{ '--marquee-dur': `${row.length * 2.4}s` } as CSSProperties}>
                 {[0, 1].map((copy) => (
@@ -124,24 +143,6 @@ export function Home(p: SiteProps) {
               </div>
             </div>
           ))}
-        </div>
-      </section>
-
-      <section aria-labelledby="flow-title" className="border-t border-grey-100">
-        <div className="mx-auto max-w-[1200px] px-6 py-16 md:py-32">
-          <h2 id="flow-title" data-reveal className="max-w-2xl text-[30px] font-bold leading-[1.25] tracking-[-0.03em] md:text-[44px]">모은 데이터는<br />표 하나로 정리해요</h2>
-          <p data-reveal style={i(1)} className="mt-5 max-w-xl text-[17px] leading-[1.75] text-body">여러 곳의 데이터를 블록으로 잇고, 원하는 결과는 말로 적어요. 아래는 결제 데이터를 고객별로 정리하는 예시예요.</p>
-          <div className="mt-12 md:mt-16"><FlowCanvas /></div>
-          <SnapRow label="서비스 세 가지" className="mt-10 grid md:mt-16 md:grid-cols-3 md:gap-12">
-            {PRODUCTS.map((s, n) => (
-              <li key={s.to} data-reveal style={i(n)} className="relative border-t-2 border-grey-200 pt-6">
-                <span className="step-rule -top-0.5" />
-                <h3 className="flex flex-wrap items-center gap-2.5 text-[21px] font-bold tracking-[-0.02em]">{s.title}{!s.live && <Chip>곧 열려요</Chip>}</h3>
-                <p className="mt-3 text-[16px] leading-[1.75] text-body">{STEP[n]}</p>
-                <Link to={s.to} className={`${more} mt-4 text-[15px]`}>자세히 보기<Arrow /></Link>
-              </li>
-            ))}
-          </SnapRow>
         </div>
       </section>
 

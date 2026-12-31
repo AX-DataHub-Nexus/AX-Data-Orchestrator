@@ -40,8 +40,13 @@
   --color-series-3: #8250df;
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --radius-card: 16px;
-  --radius-panel: 20px;
+  /* One tight corner scale for the whole product: small controls 8, buttons and inputs 10, cards 12, large panels 16. */
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --radius-3xl: 16px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
 }
 
 @layer base {
@@ -56,6 +61,17 @@
   :focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   button:not(:disabled), a, select, summary, [role="button"] { cursor: pointer; }
   ::selection { @apply bg-primary-weak; }
+}
+
+/* Rows of data, the same everywhere: a quiet header that stays put, hairline rows, figures (.num) on the right. */
+@layer components {
+  .data-table { width: 100%; text-align: left; font-size: 13px; }
+  .data-table th { position: sticky; top: 0; z-index: 1; padding: 8px 12px; font-size: 12px; color: var(--color-body); white-space: nowrap;
+    background: var(--color-grey-50); box-shadow: inset 0 -1px 0 var(--color-grey-200); }
+  .data-table td { padding: 7px 12px; vertical-align: top; border-bottom: 1px solid var(--color-grey-100); }
+  .data-table tbody tr:last-child td { border-bottom: 0; }
+  .data-table tbody tr:hover { background: var(--color-grey-50); }
+  .data-table .num { text-align: right; }
 }
 
 /* Reduced motion everywhere is html[data-motion="reduce"], set by lib/motion.ts from the device setting and the visitor's choice. */
@@ -143,6 +159,7 @@ html[data-motion="reduce"] { .flow-dot, .join-dot { display: none; } }
 .marquee-track { display: flex; gap: 8px; width: max-content; animation: marquee var(--marquee-dur, 42s) linear infinite; }
 /* hover: hover only — a tap on a phone leaves :hover stuck, which froze the rows until the next tap elsewhere. */
 @media (hover: hover) { .marquee:hover .marquee-track { animation-play-state: paused; } }
+.marquee-held .marquee-track { animation-play-state: paused; }
 @keyframes marquee { to { transform: translateX(calc(-50% - 4px)); } }
 
 html[data-motion="reduce"] {
@@ -173,7 +190,7 @@ html[data-motion="reduce"] {
 .menu-panel[data-open] { visibility: visible; opacity: 1; translate: 0 0; transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out); }
 
 /* Inner pages: a faint blue morning light behind the statement, the product shown in a window. */
-.hero-wash { background: radial-gradient(56% 70% at 50% 0%, #ebf3fe 0%, rgb(235 243 254 / 0.55) 38%, rgb(255 255 255 / 0) 100%); }
+.hero-wash { background: var(--color-grey-50); border-bottom: 1px solid var(--color-grey-100); }
 .window { box-shadow: 0 1px 2px rgb(0 23 51 / 0.04), 0 12px 24px -8px rgb(0 23 51 / 0.06), 0 40px 80px -24px rgb(0 23 51 / 0.16); }
 .canvas-dots { background-image: radial-gradient(circle, #d9dee4 1px, transparent 1.3px); background-size: 20px 20px; background-position: 10px 10px; }
 .brand-panel { background: var(--color-primary); }
@@ -259,5 +276,7 @@ html[data-motion="reduce"] {
 }
 
 /* Pipeline canvas: connection points large enough to hit (WCAG 2.5.8). */
-.react-flow .react-flow__handle { width: 12px; height: 12px; }
+.react-flow .react-flow__handle { width: 12px; height: 12px; background: #fff; border: 2px solid var(--color-field); }
+.react-flow .react-flow__handle:hover { border-color: var(--color-primary); }
+.react-flow { --xy-edge-stroke: var(--color-field); --xy-edge-stroke-width: 1.5; --xy-edge-stroke-selected: var(--color-primary); }
 .react-flow .react-flow__handle::after { content: ""; position: absolute; inset: -6px; border-radius: 999px; }

@@ -116,9 +116,9 @@ def test_odd_markup(body, want):
 @pytest.mark.parametrize("body", [b"<main>" * 20_000 + b"</main>" * 20_000, b"</main>" * 20_000, b"<article></article>" * 20_000])
 def test_many_open_or_closing_regions_take_linear_time(body):
     """Was quadratic: 20,000 pairs took 18.7 s here (2026-12-30), far longer on 0.1 CPU."""
-    start = time.monotonic()
+    start = time.process_time()  # not the wall clock: a busy machine is not a slow parser
     webtable.markdown(body, SITE)
-    assert time.monotonic() - start < 3
+    assert time.process_time() - start < 3
 
 
 def test_the_only_main_is_the_text_even_with_stray_closing_tags():

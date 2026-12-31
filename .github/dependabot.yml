@@ -104,6 +104,14 @@ updates:
       applies-to: security-updates
       patterns:
       - '*'
+  # Majors follow production (Neon 18, Render Valkey 8), not the newest image; mongo is a test fixture.
+  ignore:
+  - dependency-name: postgres
+    update-types: [version-update:semver-major]
+  - dependency-name: valkey/valkey
+    update-types: [version-update:semver-major]
+  - dependency-name: mongo
+    update-types: [version-update:semver-major]
   open-pull-requests-limit: 3
   labels:
   - dependencies

@@ -4,7 +4,7 @@ import { useId, type KeyboardEvent, type ReactNode } from 'react'
 const LOOK = {
   segment: {
     list: 'no-scrollbar inline-flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-2xl bg-grey-100 p-1',
-    tab: 'shrink-0 rounded-xl px-4 py-2 text-[15px] font-semibold transition-[background-color,color,box-shadow] duration-200',
+    tab: 'h-8 shrink-0 rounded-lg px-3.5 text-[14px] max-md:h-10 font-semibold transition-[background-color,color,box-shadow] duration-200',
     on: 'bg-white text-ink ring-1 ring-grey-200', off: 'text-sub hover:text-ink',
   },
   pill: {

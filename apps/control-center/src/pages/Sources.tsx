@@ -16,7 +16,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [presets, setPresets] = useState<Preset[]>([])
   const [error, setError] = useState<unknown>(null)
   const [adding, setAdding] = useState(false)
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(() => new URLSearchParams(window.location.search).get('connection'))  // ?connection=: opened from the home map
   const [rotating, setRotating] = useState<Connection | null>(null)
   const [editing, setEditing] = useState<Connection | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
@@ -28,10 +28,8 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
   const [now] = useState(() => Date.now())
 
   const load = useCallback(() => api<Connection[]>('/connections', { tenant }).then(setList, setError), [tenant])
-  useEffect(() => {
-    void load()
-    api<Preset[]>('/connection-presets').then(setPresets, setError)
-  }, [load])
+  const loadPresets = useCallback(() => api<Preset[]>('/connection-presets').then(setPresets, setError), [])
+  useEffect(() => { void load(); void loadPresets() }, [load, loadPresets])
 
   const preset = (k: string) => presets.find((p) => p.key === k)
   const presetName = (k: string) => preset(k)?.name ?? k
@@ -54,7 +52,7 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
     <>
       <PageTitle title="데이터 연결" sub={<>연결에 쓴 키는 암호화해서 보관하고, 다시 보여 주지 않아요. <a href="/docs" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">연결 방법 보기</a></>}
         action={canEdit && <button className={btn('primary', 'md')} onClick={() => setAdding(true)}><Icon name="plus" className="size-5" />데이터 연결</button>} />
-      <ErrorBox error={error} onRetry={list ? undefined : () => { setError(null); void load() }} />
+      <ErrorBox error={error} onRetry={list && presets.length ? undefined : () => { setError(null); void load(); void loadPresets() }} />
 
       {!list ? (!error && <Card className="p-4 md:p-4"><Skeleton className="h-[72px]" count={3} /></Card>)
       : list.length === 0 ? (
@@ -71,23 +69,24 @@ export function Sources({ tenant, role }: { tenant: string; role: Role }) {
               const r = results[c.id]
               return (
                 <li key={c.id} className="transition-colors first:rounded-t-[var(--radius-card)] last:rounded-b-[var(--radius-card)] hover:bg-grey-50/70">
-                  <button className="flex min-h-16 w-full items-center gap-4 rounded-[inherit] px-5 py-3.5 text-left" aria-expanded={expanded}
+                  <button className="flex min-h-16 w-full items-center gap-4 rounded-[inherit] px-5 py-3 text-left max-sm:gap-3 max-sm:px-4" aria-expanded={expanded}
                     onClick={() => setOpen(expanded ? null : c.id)}>
                     <Mark name={presetName(c.preset)} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-semibold">{c.name}</span>
-                      <span className="block truncate text-[13px] tabular-nums text-sub">
+                      <span className="line-clamp-2 text-[15px] font-semibold" title={c.name}>{c.name}</span>
+                      <span className="block truncate text-[13px] tabular-nums text-sub max-sm:whitespace-normal">
                         {[usage(preset(c.preset)), presetName(c.preset)].filter(Boolean).join(' · ')}{c.secret_hint && ` · ${c.secret_hint}`}
                         {c.secret_expires_at && ` · ${expiryText(c.secret_expires_at, now)}`}
                         {c.last_test && ` · ${ago(c.last_test.at)} 확인`}
                       </span>
                     </span>
-                    <Chip tone={tone}>{label}</Chip>
-                    <Icon name="chevron" className={`size-5 text-grey-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+                    <span className="shrink-0"><Chip tone={tone}>{label}</Chip></span>
+                    <Icon name="chevron" className={`size-5 shrink-0 text-grey-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
                   </button>
                   {!expanded && tone === 'err' && (
                     <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-3.5 md:pl-[76px]">
-                      <span className="text-[14px] text-err">{resultText(c.state, c.last_test?.error_code)}</span>
+                      <span className="text-[14px] text-err">{c.preset === 'webhook_out' && c.state === 'CONNECTION_FAILED' && !c.last_test?.error_code  // its last test passed: notify.py paused it
+                        ? '전송이 계속 실패해 멈췄어요. 받는 주소를 확인하고 다시 확인을 눌러 주세요.' : resultText(c.state, c.last_test?.error_code)}</span>
                       {canEdit && <button className={btn('grey', 'sm')} disabled={testing === c.id} onClick={() => void check(c)}>
                         {testing === c.id ? '확인하는 중…' : '다시 확인'}</button>}
                     </div>

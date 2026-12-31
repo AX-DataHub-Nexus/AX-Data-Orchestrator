@@ -117,7 +117,7 @@ def live(shop):
 
 def test_extract_approve_check_publish_and_read(shop):
     u, tid = shop.u, shop.tid
-    assert ok(client.get(API, headers=h(u, tid))) == {"version": None, "definition": None, "bindings": []}
+    assert ok(client.get(API, headers=h(u, tid))) | {"limits": 0} == {"version": None, "definition": None, "bindings": [], "limits": 0}
     assert ok(client.get(f"{API}/draft", headers=h(u, tid))) is None
     assert client.get(f"{API}/objects/order", headers=h(u, tid)).status_code == 404
     d = extracted(u, tid)  # ai defaults to true; no key is set anywhere

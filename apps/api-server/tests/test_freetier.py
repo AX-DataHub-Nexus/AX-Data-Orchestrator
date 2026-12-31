@@ -33,10 +33,10 @@ def used(fake: str, counter: str) -> int:
     return freetier._db("select platform.free_used(:m, :c) as v", m=fake, c=counter).v
 
 
-def refused(fn, *a, **kw) -> str:
+def refused(fn, *a, code="RATE.FREE_TIER_REACHED", **kw) -> str:
     with pytest.raises(UdcpError) as e:
         fn(*a, **kw)
-    assert e.value.code == "RATE.FREE_TIER_REACHED"
+    assert e.value.code == code
     return e.value.detail
 
 
@@ -57,8 +57,8 @@ def test_database_down_fails_closed(guard, monkeypatch):
     def down(*a, **kw):
         raise OperationalError("select", {}, Exception("connection refused"))
     monkeypatch.setattr(freetier, "_db", down)
-    assert "unavailable" in refused(freetier.charge, "r2_class_b")
-    assert "unavailable" in refused(freetier.check_storage, uuid.uuid4(), 1)
+    assert "unavailable" in refused(freetier.charge, "r2_class_b", code="DB.CONNECTION_FAILED")  # retryable, not "next month"
+    assert "unavailable" in refused(freetier.check_storage, uuid.uuid4(), 1, code="DB.CONNECTION_FAILED")
 
 
 def test_guard_off_counts_nothing(monkeypatch):
@@ -99,13 +99,28 @@ def test_outbound_requests_are_charged_and_stop_at_the_cap(guard, monkeypatch):
         freetier.reserve.set(False)
 
 
+def test_a_full_database_refuses_new_data_and_reads_the_size_once_a_minute(guard, monkeypatch, tenant):
+    from udcp import datasets
+    monkeypatch.setattr(freetier, "_db_size", {"v": 0, "at": -1e9})
+    freetier.check_db()
+    size = freetier._db_size["v"]
+    assert size > 1_000_000  # the real size of the real database
+    monkeypatch.setattr(freetier, "DB_CAP", size)
+    assert "database" in refused(freetier.check_db, code=freetier.FULL)
+    assert "database" in refused(datasets._take_run_slot, tenant, code=freetier.FULL)
+    monkeypatch.setattr(freetier, "_db", lambda *a, **k: 1 / 0)
+    assert "database" in refused(freetier.check_db, code=freetier.FULL)  # the cached size, no second read
+    freetier._db_size["at"] = -1e9
+    refused(freetier.check_db, code=freetier.STORE_DOWN)
+
+
 def test_storage_cap_counts_the_creator_and_the_platform(guard, monkeypatch, tenant):
     total = freetier._db("select total from platform.stored_bytes_of(null)").total
     monkeypatch.setattr(freetier, "STORAGE_CAP", total + 100)
     freetier.check_storage(tenant, 100)
-    assert "r2 storage" in refused(freetier.check_storage, tenant, 101)
+    assert "r2 storage" in refused(freetier.check_storage, tenant, 101, code=freetier.FULL)
     monkeypatch.setattr(freetier, "STORAGE_PERSON", 10)
-    assert "person" in refused(freetier.check_storage, tenant, 11)
+    assert "person" in refused(freetier.check_storage, tenant, 11, code="RATE.STORAGE_FULL")
 
 
 def test_api_responses_are_counted_and_stop_at_soft_and_hard_caps(guard):
@@ -154,7 +169,7 @@ def test_backup_stops_before_an_upload_that_does_not_fit(guard, monkeypatch):
          "secret": "s", "region": "auto"}
     total = freetier._db("select total from platform.stored_bytes_of(null)").total
     monkeypatch.setattr(freetier, "STORAGE_CAP", total + 10)
-    assert "r2 storage" in refused(backup.s3, t, "PUT", "pg/udcp/x.dump.enc", b"y" * 11)  # size check first
+    assert "r2 storage" in refused(backup.s3, t, "PUT", "pg/udcp/x.dump.enc", b"y" * 11, code=freetier.FULL)  # size check first
     freetier._level["r2_class_b"] = (guard, freetier.CLASS_B)
     refused(backup.s3, t, "GET", "pg/udcp/x.dump.enc")
 
@@ -222,7 +237,7 @@ def test_a_restarted_process_reads_the_level_and_refuses_if_it_cannot(guard, mon
         raise OperationalError("select", {}, Exception("down"))
     monkeypatch.setattr(freetier, "_db", down)
     monkeypatch.setattr(freetier, "_level_at", {})
-    assert client.get("/api/v1/meta/egress").status_code == 503  # level unreadable: refuse
+    assert client.get("/api/v1/meta/egress").status_code == 502  # level unreadable: refuse, "try again", not "next month"
 
 
 def test_anonymous_cheap_calls_are_limited_per_ip(guard, monkeypatch):

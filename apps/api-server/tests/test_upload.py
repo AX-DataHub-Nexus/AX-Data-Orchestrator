@@ -5,11 +5,13 @@ import uuid
 import zipfile
 
 import pytest
+from sqlalchemy import text
 
 import idp
 from test_datasets import client, drain
 from test_members import h, workspace
-from udcp import datasets, filerows, storage
+from udcp import datasets, filerows, storage, worker
+from udcp.provisioning import system_engine
 from udcp.errors import UdcpError
 from udcp import xlsx
 
@@ -138,3 +140,37 @@ def test_upload_errors_are_catalog_codes(ws, monkeypatch):
     viewer_err = client.post("/api/v1/datasets/upload", headers={"Content-Type": "application/octet-stream"},
                              params={"name": "x", "filename": "a.csv"}, content=b"a\n1\n")
     assert viewer_err.status_code in (401, 403)
+
+
+@pytest.mark.parametrize("line", [b'{"k":1,"v":NaN}', b'{"k":1,"v":1e999}', b'{"k":1,"v":"a\\u0000b"}', b'{"k":1,"v\\u0000":"ab"}',
+                                  b'{"k":1,"v":"\\ud800"}', b'{"k":1,"v":{"a":[{"b":NaN}]}}', b'{"k":1,"v":' + b"[" * 900 + b"]" * 900 + b"}"],
+                         ids=["nan", "infinity", "nul", "nul-name", "surrogate", "nested-nan", "deep"])
+def test_values_postgres_or_json_cannot_hold_do_not_fail_the_import(ws, line):
+    u, tid = ws
+    r = _post(u, tid, line + b'\n{"k":2,"v":1}\n', filename="a.jsonl")
+    assert r.status_code == 201 and drain(r.json()["job_id"])["state"] == "COMPLETED"
+    rows = client.get(f"/api/v1/datasets/{r.json()['id']}/rows", headers=h(u, tid))
+    assert rows.status_code == 200 and [x["k"] for x in rows.json()["rows"]] == [1, 2]
+
+
+def test_a_storage_outage_loses_no_part_and_leaves_no_orphan(ws, monkeypatch):
+    u, tid = ws
+    uid, get, put = str(uuid.uuid4()), storage.get, storage.put
+
+    def down(*_a, **_k):
+        raise UdcpError("STORAGE.UNAVAILABLE")
+    assert _post(u, tid, b"a\n1\n", filename="x.csv", upload_id=uid, part=0, parts=2).status_code == 202
+    monkeypatch.setattr(storage, "get", down)
+    assert _post(u, tid, b"2\n", filename="x.csv", upload_id=uid, part=1, parts=2).status_code == 503
+    monkeypatch.setattr(storage, "get", get)
+    r = _post(u, tid, b"2\n", filename="x.csv", upload_id=uid, part=1, parts=2)
+    assert r.status_code == 201, r.text  # the last part alone is enough
+    did = r.json()["id"]
+    monkeypatch.setattr(storage, "put", lambda k, b: down() if k.startswith("data/") else put(k, b))
+    j = drain(r.json()["job_id"])
+    assert j["state"] == "RETRYING" and not [k for k in storage.keys(f"raw/{tid}/{did}/") if "upload" not in k]
+    monkeypatch.setattr(storage, "put", put)
+    with system_engine().begin() as c:  # the wait before a retry is over
+        c.execute(text("update platform.jobs set next_attempt_at = now() where id = :i"), {"i": r.json()["job_id"]})
+    worker.promote()
+    assert drain(r.json()["job_id"])["state"] == "COMPLETED"

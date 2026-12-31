@@ -18,15 +18,16 @@ from .auth import Principal, TenantCtx
 from .db import tenant_session
 from .errors import UdcpError
 from .objindex import budget, connect
-from .ontology import index_columns, index_of, lock, new_draft, open_draft, published_row
+from .ontology import index_columns, index_of, lock, most, new_draft, open_draft, published_row, quality, tidy
 from .ontology_extract import Source, by_rules, with_ai
-from .ontology_model import MAX_DEFINITION, Definition, ObjectType
+from .ontology_model import MAX_DEFINITION, Definition, LinkType, ObjectType
 from .ontology_sql import View, inclusion, key_problems
 from .state_machine import transition
 
 BUDGET = 600  # seconds of index builds and scans per job; the worker's deadline is 900 and counts as a crash
 AI_UNTIL = 660  # seconds into an extraction after which no AI call (up to 180 s) starts
 ISSUES = 200  # errors, and warnings, kept in a check's answer
+PROPOSED = 2 * MAX_DEFINITION  # bytes of proposals one draft holds, decided ones included
 NEWEST = """select distinct on (v.dataset_id) v.dataset_id, v.id, v.data_key, v.row_count, v.fields, v.truncated,
                    d.name, d.connection_id, d.source
             from platform.dataset_versions v join platform.datasets d on d.id = v.dataset_id
@@ -100,9 +101,9 @@ def _sources(tid, versions: dict, wanted: set, known: set, fks: dict) -> tuple[l
     return sources, skipped
 
 
-def _fitting(items: list[dict], skipped: list[dict]) -> list[dict]:
+def _fitting(items: list[dict], skipped: list[dict], room: int) -> list[dict]:
     """Proposals that together fit in one definition; an object that does not is reported with its links and rules left out."""
-    keep, out, room = [], set(), MAX_DEFINITION
+    keep, out = [], set()
     for i in items:
         p = i["proposed"]
         size = len(json.dumps(p, ensure_ascii=False).encode())
@@ -169,7 +170,9 @@ def extract(job) -> dict:
         keep = [i for i in items if not (i["kind"] == "object" and i["proposed"]["id"] in gone
                                          or i["kind"] == "link" and _same_link(i["proposed"]) in links
                                          or i["kind"] == "rule" and i["proposed"]["object_type_id"] in gone)]
-        keep = _fitting(keep, skipped)
+        held = sum(len(json.dumps(o.proposed, ensure_ascii=False).encode()) for o in decided)
+        keep = _fitting(keep, skipped, min(MAX_DEFINITION, PROPOSED - held))
+        tidy(s)
         if keep:
             s.execute(text("""insert into platform.ontology_proposal_items (tenant_id, ontology_version_id, kind, origin, proposed, evidence)
                 values (:t, :v, :k, :o, cast(:p as jsonb), cast(:e as jsonb))"""),
@@ -187,6 +190,10 @@ def _open(tid, v, columns: list) -> str:
 
 def _issue(code: str, message: str, target, prop: str | None = None, count: int | None = None) -> dict:
     return {"code": code, "message": message, "target_id": str(target.id), "property": prop, "count": count}
+
+
+def _cols(v) -> list[str]:
+    return [f["name"] for f in v.fields or []]
 
 
 def _check_object(tid, d: Definition, o: ObjectType, v) -> tuple[list[dict], list[dict]]:
@@ -219,16 +226,24 @@ def _check_object(tid, d: Definition, o: ObjectType, v) -> tuple[list[dict], lis
                 errors.append(_issue("DATA.DUPLICATE", f"{o.label}: 관계에 쓰는 '{', '.join(group)}' 값이 겹쳐요({n:,}개). 한 객체만 가리킬 수 있어야 해요.", o, None, n))
         for r in o.rules:
             if n := view.count_violations(con, r):
-                warnings.append(_issue("DATA.INTEGRITY_VIOLATION", f"{o.label}: '{r.label}' 규칙에 맞지 않는 객체가 {n:,}개 있어요.", o, r.property, n))
+                warnings.append(_issue("DATA.INTEGRITY_VIOLATION", f"{o.label}: '{r.label}' 규칙에 맞지 않는 객체가 {n:,}개 있어요.", o, r.property, n)
+                                | {"rule_id": str(r.id)})
     if v.truncated is not False:
         warnings.append(_issue("DATA.TRUNCATED", f"{o.label}: " + ("원본의 일부 행만 가져왔어요. 빠진 객체가 있어요." if v.truncated else
                                                                 "원본을 전부 가져왔는지 알 수 없어요. 데이터를 새로고침하면 확인돼요."), o))
     return errors, warnings
 
 
-def _most(issues: list[dict]) -> list[dict]:
-    more = len(issues) - ISSUES
-    return issues if more <= 0 else [*issues[:ISSUES], {"code": issues[ISSUES]["code"], "message": f"그 밖에 {more:,}개가 더 있어요."}]
+def _check_link(tid, d: Definition, x: LinkType, va, vb) -> tuple[dict, list[dict]]:
+    """(LinkCheck, warnings): how many rows of version va find their object in vb."""
+    a, b = d.object(x.from_id), d.object(x.to_id)
+    ca, cb = _cols(va), _cols(vb)
+    paths = [_open(tid, v, list(index_columns(d, o))) for v, o in ((va, a), (vb, b))]
+    filled, hit = inclusion(*paths, [ca.index(c.from_column) for c in x.on], [cb.index(c.to_column) for c in x.on], connect)
+    whole = va.truncated is False and vb.truncated is False
+    return ({"link_id": str(x.id), "rows": filled, "matched": hit, "verified": whole},
+            [_issue("DATA.INTEGRITY_VIOLATION", f"{x.label}: {a.label} {filled - hit:,}개가 가리키는 {b.label}을(를) 찾지 못했어요."
+                    + ("" if whole else " 데이터가 잘려서 생긴 것일 수 있어요(미검증)."), x, None, filled - hit)] if filled > hit else [])
 
 
 def _checked(tid, d: Definition) -> dict:
@@ -251,18 +266,11 @@ def _checked(tid, d: Definition) -> dict:
         warnings += w
         bindings[str(o.id)] = str(v.id)
     for x in d.link_types if not errors else []:
-        a, b = d.object(x.from_id), d.object(x.to_id)
-        va, vb = versions[a.dataset_id], versions[b.dataset_id]
-        ca, cb = [[f["name"] for f in v.fields] for v in (va, vb)]
-        paths = [_open(tid, v, list(index_columns(d, o))) for v, o in ((va, a), (vb, b))]
-        filled, hit = inclusion(*paths, [ca.index(c.from_column) for c in x.on], [cb.index(c.to_column) for c in x.on], connect)
-        whole = va.truncated is False and vb.truncated is False
-        links.append({"link_id": str(x.id), "rows": filled, "matched": hit, "verified": whole})
-        if filled > hit:
-            warnings.append(_issue("DATA.INTEGRITY_VIOLATION", f"{x.label}: {a.label} {filled - hit:,}개가 가리키는 {b.label}을(를) 찾지 못했어요."
-                                   + ("" if whole else " 데이터가 잘려서 생긴 것일 수 있어요(미검증)."), x, None, filled - hit))
-    return {"checked_at": datetime.now(timezone.utc).isoformat(), "ok": not errors, "bindings": bindings, "errors": _most(errors),
-            "warnings": _most(warnings), "links": links}
+        found, w = _check_link(tid, d, x, *(versions[d.object(i).dataset_id] for i in (x.from_id, x.to_id)))
+        links.append(found)
+        warnings += w
+    return {"checked_at": datetime.now(timezone.utc).isoformat(), "ok": not errors, "bindings": bindings, "errors": most(errors, ISSUES),
+            "warnings": most(warnings, ISSUES), "links": links}
 
 
 def validate(job) -> dict:
@@ -291,45 +299,84 @@ def validate(job) -> dict:
     return {"ok": out["ok"], "errors": len(out["errors"]), "warnings": len(out["warnings"])}
 
 
+BOUND = """select b.object_type_id, b.quality, v.id, v.data_key, v.row_count, v.fields, v.truncated
+           from platform.ontology_bindings b join platform.dataset_versions v on v.id = b.dataset_version_id"""
+
+
+def _quality(tid, end: float, d: Definition, moved: dict[uuid.UUID, list[dict]], serves: dict, held: dict) -> dict[uuid.UUID, str]:
+    """What to store as `quality`: of the object types that move (with their warnings) and of those with a link into one.
+    serves: object type id -> the version it will read. held: the quality stored now."""
+    now, links = datetime.now(timezone.utc).isoformat(), {}
+    for x in d.link_types:
+        if x.from_id in moved or x.to_id in moved:
+            try:
+                with budget(end):
+                    links[str(x.id)] = _check_link(tid, d, x, serves[x.from_id], serves[x.to_id])
+            except UdcpError as e:
+                if e.entry["retryable"]:
+                    raise
+                links[str(x.id)] = None, [_issue(e.code, f"{x.label}: 이어지는지 확인하지 못했어요. {e.entry['ko']}", x)]
+    out = {}
+    for o in d.object_types:
+        mine = {i for i in links if next(x for x in d.link_types if str(x.id) == i).from_id == o.id}
+        old = held.get(o.id) or {"checked_at": now, "issues": [], "links": []}
+        if o.id not in moved and (not mine or not held.get(o.id)):
+            continue
+        kept = [i for i in old["issues"] if i.get("target_id") not in mine] if o.id not in moved else moved[o.id]
+        out[o.id] = quality(d, o, {
+            "checked_at": now if o.id in moved else old["checked_at"],
+            "warnings": [*kept, *(w for i in mine for w in links[i][1])],
+            "links": [*(x for x in old["links"] if o.id not in moved and x["link_id"] not in mine), *(links[i][0] for i in mine if links[i][0])]})
+    return out
+
+
 def bind(job) -> dict:
-    """payload: dataset_id. The newest version of a dataset that published object types read: checked against the
-    published definition, and served only if that is still the published one (ADR-0019 §5). Otherwise the version that
-    passed before stays, with the reason."""
+    """payload: dataset_id, again (also count the problems of a version that is served already). The newest version of a
+    dataset that published object types read: checked against the published definition, and served only if that is still
+    the published one (ADR-0019 §5). Otherwise the version that passed before stays, with the reasons."""
     tid, did = job.tenant_id, uuid.UUID(job.payload["dataset_id"])
     end = time.monotonic() + BUDGET
     for _ in range(3):
         with tenant_session(tid) as s:
             pub = published_row(s)
-            old = dict(s.execute(text("select object_type_id, dataset_version_id from platform.ontology_bindings where dataset_id = :d"),
-                                 {"d": did}).all())
+            bound = {b.object_type_id: b for b in s.execute(text(BOUND))}
         v = _newest(tid).get(did)
         if pub is None or v is None:
             return {"moved": 0}
         d = Definition.model_validate(pub.definition)
-        found = {}
+        if set(bound) != {o.id for o in d.object_types}:
+            continue  # published between the two reads
+        found: dict[uuid.UUID, tuple[list[dict], list[dict]]] = {}
         for o in d.object_types:
-            if o.dataset_id == did and old.get(o.id) != v.id:
+            if o.dataset_id == did and (job.payload.get("again") or bound[o.id].id != v.id):
                 try:
                     with budget(end):
-                        errors, _ = _check_object(tid, d, o, v)
-                    found[o.id] = errors[0]["code"] if errors else None
+                        found[o.id] = _check_object(tid, d, o, v)
                 except UdcpError as e:
                     if e.entry["retryable"]:
                         raise
-                    found[o.id] = e.code
+                    found[o.id] = [_issue(e.code, f"{o.label}: {e.entry['ko']}", o)], []
+        moved = {oid: w for oid, (e, w) in found.items() if not e}
+        stored = _quality(tid, end, d, moved, {oid: v if oid in moved else b for oid, b in bound.items()},
+                          {oid: b.quality for oid, b in bound.items()})
         with tenant_session(tid) as s:
             _fence(s, job)
             now = published_row(s)
             newest = s.execute(text("select id from platform.dataset_versions where dataset_id = :d order by created_at desc limit 1"),
                                {"d": did}).scalar()
-            if now is None or now.id != pub.id or newest != v.id:
+            still = {b.object_type_id: b.id for b in s.execute(text(BOUND))}
+            if now is None or now.id != pub.id or newest != v.id or still != {oid: b.id for oid, b in bound.items()}:
                 continue  # published or refreshed meanwhile: that answer was about the old definition or data
-            for oid, code in found.items():
-                s.execute(text("""update platform.ontology_bindings set last_error_code = :c, checked_at = now(),
+            for oid, (errors, _w) in found.items():
+                s.execute(text("""update platform.ontology_bindings set last_error_code = :c, checked_at = now(), issues = cast(:i as jsonb),
                     dataset_version_id = case when cast(:c as text) is null then :v else dataset_version_id end
-                    where object_type_id = :o and dataset_id = :d"""), {"c": code, "v": v.id, "o": oid, "d": did})
+                    where object_type_id = :o and dataset_id = :d"""),
+                    {"c": errors[0]["code"] if errors else None, "i": json.dumps(most(errors, 20), ensure_ascii=False) if errors else None,
+                     "v": v.id, "o": oid, "d": did})
+            for oid, q in stored.items():
+                s.execute(text("update platform.ontology_bindings set quality = cast(:q as jsonb) where object_type_id = :o"), {"q": q, "o": oid})
+            out = {"moved": len(moved), "refused": sorted({e[0]["code"] for e, _w in found.values() if e})}
             if found:
-                record(s, tid, "system:worker", "ontology.rebound", "dataset", str(did),
-                       {"moved": sum(c is None for c in found.values()), "refused": sorted({c for c in found.values() if c})}, job.trace_id)
-        return {"moved": sum(c is None for c in found.values()), "refused": sorted({c for c in found.values() if c})}
+                record(s, tid, "system:worker", "ontology.rebound", "dataset", str(did), out, job.trace_id)
+        return out
     raise UdcpError("CONFLICT.STATE_CHANGED", "the ontology was published again during every check")

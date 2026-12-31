@@ -38,7 +38,7 @@ typography:
     letterSpacing: "-0.025em"
   page-title:
     fontFamily: "Pretendard Variable, Pretendard, system-ui, sans-serif"
-    fontSize: "26px"
+    fontSize: "24px"
     fontWeight: 700
     lineHeight: 1.25
     letterSpacing: "-0.025em"
@@ -77,15 +77,11 @@ typography:
     letterSpacing: "-0.01em"
 rounded:
   sm: "8px"
-  btn-sm: "10px"
-  md: "12px"
-  btn-md: "14px"
-  lg: "16px"
-  row: "18px"
-  panel: "20px"
-  card: "16px"
-  dialog: "28px"
-  canvas: "32px"
+  btn-sm: "8px"
+  btn: "10px"
+  card: "12px"
+  panel: "16px"
+  dialog: "16px"
   pill: "999px"
 spacing:
   xs: "8px"
@@ -98,15 +94,15 @@ components:
   button-primary-lg:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.white}"
-    rounded: "{rounded.lg}"
-    height: "56px"
-    padding: "0 24px"
+    rounded: "{rounded.btn}"
+    height: "48px"
+    padding: "0 20px"
   button-primary-md:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.white}"
-    rounded: "{rounded.btn-md}"
-    height: "48px"
-    padding: "0 20px"
+    rounded: "{rounded.btn}"
+    height: "40px"
+    padding: "0 16px"
   button-primary-sm:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.white}"
@@ -119,19 +115,19 @@ components:
     backgroundColor: "{colors.primary-weak}"
     textColor: "{colors.primary-text}"
   button-grey:
-    backgroundColor: "{colors.grey-100}"
-    textColor: "{colors.body}"
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.grey-800}"
   button-grey-hover:
-    backgroundColor: "{colors.grey-200}"
+    backgroundColor: "{colors.grey-50}"
   button-danger:
     backgroundColor: "{colors.err-weak}"
     textColor: "{colors.err}"
   input:
     backgroundColor: "{colors.white}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.lg}"
-    height: "56px"
-    padding: "0 16px"
+    rounded: "{rounded.btn}"
+    height: "48px"
+    padding: "0 14px"
   card:
     backgroundColor: "{colors.white}"
     rounded: "{rounded.card}"
@@ -152,12 +148,12 @@ components:
   nav-item-active:
     backgroundColor: "{colors.grey-100}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.md}"
-    height: "44px"
+    rounded: "{rounded.sm}"
+    height: "36px"
   dialog:
     backgroundColor: "{colors.white}"
     rounded: "{rounded.dialog}"
-    padding: "28px"
+    padding: "24px"
 ---
 
 # Design System: UDCP
@@ -166,16 +162,16 @@ components:
 
 **Creative North Star: "The Quiet Control Room"**
 
-UDCP is a white room with one blue signal. Data from APIs, databases and file stores all over the world travels into one platform, and the interface stays calm while it does: white ground, cool grey fields, near-black ink, and a single blue that only ever means data in motion or the next action. The restraint is Toss-like: large confident buttons, soft generous corners, Korean set tight in Pretendard, short 해요체 sentences.
+UDCP is a white room with one blue signal. Data from APIs, databases and file stores all over the world travels into one platform, and the interface stays calm while it does: white ground, cool grey fields, near-black ink, and a single blue that only ever means data in motion or the next action. The restraint is Toss-like: compact, exact controls on tight corners, Korean set tight in Pretendard, short 해요체 sentences.
 
-The system has two modes on one palette. **Persuade** (the public landing) carries one authored moment, a flat dotted world map behind the hero with blue pulses running great-circle arcs into the 내 데이터 플랫폼 hub in Seoul, plus an n8n-style flow diagram of rounded nodes joined by right-angle connectors that explains the product. Everything below the hero arrives once, as you scroll: blocks rise into view and flow connectors draw in. **Operate** (the console) is the same world with the spectacle removed: a white sidebar on a grey-50 canvas, white 16px cards, chips that report real state.
+The system has two modes on one palette. **Persuade** (the public landing) carries one authored moment, a flat dotted world map behind the hero with blue pulses running great-circle arcs into the 내 데이터 플랫폼 hub in Seoul, plus an n8n-style flow diagram of rounded nodes joined by right-angle connectors that explains the product. Everything below the hero arrives once, as you scroll: blocks rise into view and flow connectors draw in. **Operate** (the console) reads like a data cloud (2026-12-30): a grey-50 sidebar beside a white canvas, hairline tables with fixed-width figures, and the path of the data (연결 → 데이터 → 가공 → 결과) drawn from real records, with state, row counts and freshness on every stop.
 
 Everything that is sample content is labelled 예시, and everything not yet built is labelled 곧 열려요. Those labels are part of the visual language: grey chips, dashed outlines, sub-grey text.
 
 **Key Characteristics:**
 - White and grey-50 grounds, ink text, one blue accent
 - Pretendard Variable, bold headings with negative tracking
-- Three button sizes (56 / 48 / 36px) with radius scaling to size
+- Three button sizes (48 / 40 / 36px; 44px touch area on phones) on one tight radius scale (8 / 10 / 12 / 16px)
 - Flat surfaces; soft navy-tinted shadows only on floating things
 - One authored motion moment (the hero map's arc pulses); everything else is a one-shot scroll reveal, the service marquee, the flow dots, or a 150-240ms state change
 - Reduced motion fully honoured
@@ -214,7 +210,7 @@ A cool, near-neutral light palette with one saturated blue and three muted statu
 ### Hierarchy
 - **Display** (700, 64px desktop / 38px mobile, 1.18, -0.04em): the landing hero H1 only, two lines, centred.
 - **Headline** (700, 44px desktop / 32px mobile, 1.25): landing section headings.
-- **Page Title** (700, 26px): console page headings.
+- **Page Title** (700, 24px): console page headings.
 - **Title** (700, 22px): step headings, dialog titles. Security items run at 20px.
 - **Card Title** (700, 19px): card headers and empty-state headlines.
 - **Body Lead** (400, 17px, 1.7; 19px in the hero): supporting lines under headlines, max ~34rem.
@@ -228,7 +224,7 @@ A cool, near-neutral light palette with one saturated blue and three muted statu
 
 The landing runs in a 1200px container with 24px gutters; sections breathe at 96px vertical padding (128px from md). Sections alternate white and grey-50 bands separated by grey-100 hairlines. The hero is centred; the rest is left-aligned, with the security section on a 5:7 split whose heading sticks at 112px from the top.
 
-The header is a 64px sticky bar, white at 90% with backdrop blur and a grey-100 bottom border. The console is a 264px white sidebar beside a grey-50 canvas, content capped at 960px; below md the sidebar becomes a 56px header with a horizontally scrolling nav row.
+The header is a 64px sticky bar, white at 90% with backdrop blur and a grey-100 bottom border. The console is a 240px grey-50 sidebar beside a white canvas, content capped at 1200px (settings and chat 960px, 데이터 가공 1440px); below md the sidebar becomes a 56px header with a menu drawer.
 
 From md the hero fills the viewport below the header and the world map sits behind the copy as a bottom-aligned backdrop capped at 1680px. Below md the map is a band under the copy, drawn at 160% width and cropped at both sides, and the 1000-unit flow diagram is replaced by a vertical stack of real-size boxes rather than shrinking its text.
 
@@ -245,16 +241,16 @@ Flat by default. Depth comes from tonal layering (white on grey-50) and grey-100
 
 ## Shapes
 
-Soft, generous corners that scale with the element: 8px chips, 10/14/16px buttons by size, 12px nav items, 16px inputs, cards and flow nodes, 18px list rows, 20px panels (pipeline panels, site figures, brand panels), 28px dialogs, 32px for the flow canvas, full pills for map labels. Connectors in the flow diagram run orthogonally (horizontal, vertical, horizontal), turn their 90° elbows on a 14px radius with round caps and joins, and start and end on round port rings, so even the wiring stays soft.
+Tight corners on one scale (`--radius-*` in index.css; the Tailwind names `lg/xl/2xl/3xl` map to it): 6px chips, 8px small controls and nav items, 10px buttons and inputs, 12px cards and flow nodes, 16px large panels and dialogs, full pills for map labels. Connectors in the flow diagram run orthogonally (horizontal, vertical, horizontal), turn their 90° elbows on a 14px radius with round caps and joins, and start and end on round port rings, so even the wiring stays soft.
 
-**The Radius Follows Size Rule.** Larger elements get larger corners; never put a 24px radius on a 36px button or a 10px radius on a card.
+**The Radius Follows Size Rule.** Larger elements get larger corners, and nothing exceeds 16px. Use the scale, not a raw px radius.
 
 ## Components
 
 ### Buttons
-Confident, chunky, Toss-sized.
-- **Shape and sizes:** lg 56px tall, 16px radius, 17px text (hero and dialog actions); md 48px, 14px radius, 16px (page actions); sm 36px, 10px radius, 14px (header, inline row actions). All 600 weight.
-- **Kinds:** primary (Signal Blue, white text), weak (Blue Wash, Blue Ink), grey (grey-100, Slate Body), danger (Fault Red wash). Hover darkens one step.
+Compact and exact.
+- **Shape and sizes:** lg 48px tall, 10px radius, 16px text (hero and dialog actions); md 40px (44px on phones), 10px radius, 15px (page actions); sm 36px (44px touch area), 8px radius, 14px (header, inline row actions). All 600 weight.
+- **Kinds:** primary (Signal Blue, white text), weak (Blue Wash, Blue Ink), grey (white with a grey-300 hairline, so it shows on white and on grey), danger (Fault Red wash). Hover darkens one step.
 - **Press / Focus / Disabled:** 150ms background transition, press scales to 0.98, 2px blue focus outline offset 2px, disabled at 40% opacity.
 
 ### Chips
@@ -262,18 +258,20 @@ Confident, chunky, Toss-sized.
 - **Service tags (landing):** live services are white with a grey-200 ring and drift past in a 42s linear marquee with 6% edge fades that pauses on hover; planned ones sit still with a dashed grey-300 border and Sub Grey text.
 
 ### Cards / Containers
-- **Corner Style:** 24px.
-- **Background:** white on the grey-50 console canvas, no border, no shadow.
-- **Internal Padding:** 24px (28px from md); list cards use 8px with 18px-radius rows that tint grey-50 on hover.
+- **Corner Style:** 12px, grey-200 hairline, no shadow.
+- **Internal Padding:** 20px (24px from md); a caller's `p-*` replaces it (tables and lists use `p-0`).
+
+### Tables
+`.data-table`: 13px, grey-50 sticky header, grey-100 row hairlines, figures right-aligned (`.num`) in fixed-width digits. Every table scrolls inside its own box, never the page.
 
 ### Inputs / Fields
-- **Style:** 56px tall (48px md, 36px in dense rows), 16px radius, Field Grey (`field`, #848e9a, 3.3:1 on white) border, white fill, 17px text; selects 48px with 14px radius. Invalid fields turn the border Fault Red and show a Korean message under the field.
+- **Style:** 48px tall (40px md, 36px in dense rows), 10px radius, Field Grey (`field`, #848e9a, 3.3:1 on white) border, white fill, 16px text on phones; selects follow the same three sizes. Invalid fields turn the border Fault Red and show a Korean message under the field.
 - **Focus:** border turns Signal Blue with a 4px blue ring at 15%.
 - **Field:** 15px semibold label above, 13px Sub Grey hint below.
 
 ### Navigation
 - **Landing header:** wordmark left, 15px links with 10px-radius grey-100 hover in the middle, grey sm 로그인 and primary sm CTA right.
-- **Console sidebar:** 44px items, 12px radius, 20px stroke icons; active item on grey-100 with ink text and a blue icon; unbuilt items in grey-400 with a 곧 열려요 tag.
+- **Console sidebar:** 36px items (44px on phones), 8px radius, 18px stroke icons; active item on white with a hairline with ink text and a blue icon; unbuilt items in grey-400 with a 곧 열려요 tag.
 
 ### Icons
 Inline SVG on a 24 grid, 1.75 stroke, round caps and joins, currentColor. Decorative unless labelled.
@@ -292,7 +290,7 @@ Blocks marked `data-reveal` start hidden only after script adds `reveal-ready` t
 ## Do's and Don'ts
 
 ### Do:
-- **Do** use the three button sizes exactly (56 / 48 / 36px) with their paired radii.
+- **Do** use the three button sizes exactly (48 / 40 / 36px) with their paired radii.
 - **Do** keep Signal Blue for the primary action and moving data only.
 - **Do** keep map pin notes qualitative (what the data is, or 곧 열려요 for planned sources), never numeric.
 - **Do** label sample content 예시 and unbuilt features 곧 열려요 with grey chips or dashed outlines.

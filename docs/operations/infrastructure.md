@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   subgraph core["profile: core ✅ 구축·검증 완료"]
-    PG[(postgres:17<br/>wal_level=logical<br/>127.0.0.1:15432)]
+    PG[(postgres:18<br/>wal_level=logical<br/>127.0.0.1:15432)]
     VK[(valkey:8<br/>requirepass, AOF<br/>:16379)]
     S3[(seaweedfs S3<br/>:18333)]
   end

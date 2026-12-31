@@ -97,6 +97,9 @@ def test_pipeline_joins_a_dataset_with_a_live_query(base, monkeypatch):  # noqa:
         assert len(table) == 3 and "tier" in table[0]
         xlsx_r = client.get(f"/api/v1/pipelines/{pid}/export.xlsx", headers=h(u, tid))
         assert xlsx_r.status_code == 200 and xlsx_r.content[:2] == b"PK"  # the build slot is free again before the xlsx takes it
+        pq_r = client.get(f"/api/v1/pipelines/{pid}/export.parquet", headers=h(u, tid))
+        import pyarrow.parquet as pq
+        assert pq.read_table(io.BytesIO(pq_r.content)).to_pylist()[0]["tier"] == "gold"
 
         cyc = client.post("/api/v1/pipelines", headers=h(u, tid), json={"name": "x", "graph": {
             "nodes": [{"id": "a", "type": "filter"}, {"id": "b", "type": "filter"}],
@@ -228,3 +231,10 @@ def test_tidy_never_guesses_codes_months_units_or_times_and_keeps_odd_columns_as
     assert "ym_연" not in out[0]  # 202411 is not 2024-01-01
     assert tidy([{"d": "20261201"}, {"d": "2026.12.02"}])[0]["d_월"] == "2026-12"
     assert {b"myid12345", b"secret-key-1"} <= set(_scrub({"username": "myid12345", "password": "secret-key-1"}))
+
+
+def test_numbers_too_big_for_a_float_are_text_not_a_crash():
+    rows = [{"v": 10 ** 400, "t": "9" * 400}, {"v": 1, "t": "1"}]
+    got = _transform(Node(id="n", type="aggregate", config={"metrics": [{"op": "sum", "column": c} for c in "vt"]}), [rows], [None])
+    assert got == [{"sum_v": 1.0, "sum_t": 1.0}]
+    assert _transform(Node(id="n", type="tidy"), [rows], [None])[1]["t"] in ("1", "9" * 400)

@@ -3,21 +3,23 @@ import { addEdge, Background, Controls, ReactFlow, useEdgesState, useNodesState,
 import { api, download, errorCode, type AiModels, type Connection, type DatasetSummary, type Preset, type Role } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { appUrl, navigate } from '../lib/nav'
-import { Dialog, useConfirm } from '../lib/dialog'
-import { toNum } from '../lib/labels'
+import { Dialog, dialogFooter, useConfirm } from '../lib/dialog'
+import { ago, toNum } from '../lib/labels'
 import { useWide } from '../lib/media'
 import { Select } from '../lib/select'
 import { btn, Chip, Empty, ErrorBox, inputSm, PageTitle } from '../lib/ui'
-import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, toB64, readRecipe, planError, invalid } from '../components/pipelines/model'
-import { StepNode } from '../components/pipelines/StepNode'
+import { type StepType, type Cfg, type Step, type Pipeline, type RunResult, KINDS, toGraph, fromGraph, RECIPE, RECIPE_MAX, toB64, readRecipe, typedIn, withoutTyped, planError, invalid } from '../components/pipelines/model'
+import { StepNode, summary } from '../components/pipelines/StepNode'
 import { Config } from '../components/pipelines/StepConfig'
 import { ValueCell } from '../components/data/ValueCell'
 import '@xyflow/react/dist/style.css'
 
 const MANUAL: StepType[] = ['tidy', 'filter', 'select', 'rename', 'join', 'union', 'aggregate', 'sort', 'limit']
 
+const LOW = 10  // AI uses left this month from which the page says so; above it the number is on the usage page
 const nodeTypes = { step: StepNode }
-const FIT = { maxZoom: 1 }
+const FIT = { maxZoom: 1, padding: 0.04 }
+const EDGE = { type: 'smoothstep', pathOptions: { borderRadius: 14 } }
 const PRO = { hideAttribution: true }
 const DELETE_KEYS = ['Backspace', 'Delete']
 const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]'
@@ -36,11 +38,13 @@ const ARIA = {
 function Menu({ label, icon, children }: { label: string; icon: 'download' | 'menu'; children: React.ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null)
   return (
-    <details ref={ref} className="relative" onClick={(e) => { if ((e.target as Element).closest('[data-item]')) ref.current!.open = false }}>
+    <details ref={ref} className="relative" onClick={(e) => { if ((e.target as Element).closest('[data-item]')) ref.current!.open = false }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && ref.current!.open) { ref.current!.open = false; ref.current!.querySelector('summary')!.focus() } }}
+      onBlur={(e) => { if (e.relatedTarget && !ref.current!.contains(e.relatedTarget)) ref.current!.open = false }}>
       <summary aria-label={icon === 'menu' ? label : undefined} className={`${btn('grey', 'sm')} list-none [&::-webkit-details-marker]:hidden`}>
         <Icon name={icon} />{icon !== 'menu' && <>{label}<Icon name="chevron" className="size-3.5 rotate-90" /></>}
       </summary>
-      <div className="absolute right-0 z-20 mt-1.5 grid w-max min-w-44 gap-0.5 rounded-2xl bg-white p-1.5 shadow-[0_12px_32px_rgba(0,23,51,0.14)] ring-1 ring-grey-200">{children}</div>
+      <div className="absolute left-0 z-20 mt-1.5 grid w-max min-w-44 gap-0.5 rounded-2xl sm:left-auto sm:right-0 bg-white p-1.5 shadow-[0_12px_32px_rgba(0,23,51,0.14)] ring-1 ring-grey-200">{children}</div>
     </details>
   )
 }
@@ -60,12 +64,16 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const [result, setResult] = useState<RunResult | null>(null)
   const [columns, setColumns] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)  // the editor is inert meanwhile: an edit would be marked as saved
+  const doc = useRef(0)  // which pipeline is on screen: a reply for an earlier one must not attach to this one
   const [error, setError] = useState<unknown>(null)
   const [saved, setSaved] = useState(true)
   const [models, setModels] = useState<AiModels | null>(null)
   const [recipe, setRecipe] = useState<'opened' | 'bad' | 'copied' | null>(null)
   const [apiDocs, setApiDocs] = useState<string | null>(null)  // the saved result's API reference, given with a copied recipe
   const [ask, confirmEl] = useConfirm()
+  const [sharing, setSharing] = useState(false)  // the question before a recipe link carries what was typed into the blocks
+  const [foreign, setForeign] = useState<ReturnType<typeof typedIn>>([])  // SQL and AI instructions of an opened link, until its first run
   const wide = useWide()
   const [closedFor, setClosedFor] = useState<string | null>(null)  // below lg the block panel is a dialog; closed only for this block
 
@@ -89,8 +97,9 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const open = async (p: Pipeline | null, force = false) => {
     if (!force && !saved && nodes.length > 0 && !(await ask({ ...DISCARD, body: '버리고 다른 파이프라인을 열까요?' }))) return
     const [n, e] = p ? fromGraph(p.graph) : [[], []]
+    doc.current++
     setNodes(n); setEdges(e); setCurrent(p?.id ?? null); setName(p?.name ?? '새 파이프라인'); version.current = p?.row_version ?? null
-    setPicked(null); setResult(null); setSaved(true)
+    setPicked(null); setResult(null); setSaved(true); setForeign([])
   }
 
   const dirty = useRef(false)
@@ -113,7 +122,9 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
       if (!r) { setRecipe('bad'); return }
       if (dirty.current && !(await ask({ ...DISCARD, body: '버리고 받은 레시피를 열까요?' }))) return
       const [n, e] = fromGraph(r.graph)
+      doc.current++
       setNodes(n); setEdges(e); setCurrent(null); version.current = null; setName(r.name || '새 파이프라인'); setPicked(null); setResult(null); setSaved(false); setRecipe('opened')
+      setForeign(typedIn(r.graph).filter((x) => x.label !== '조건 값'))
     }
     const onHash = () => void take()
     onHash()
@@ -121,9 +132,15 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     return () => window.removeEventListener('hashchange', onHash)
   }, [setNodes, setEdges, ask])
   const out = current ? datasets.find((d) => d.source.pipeline_id === current) : undefined  // this pipeline's stored result
-  const copyRecipe = async () => {
-    // The recipe carries no workspace data, so it opens in the reader's own workspace; the API docs belong to this one.
-    const url = `${window.location.origin}/app/pipelines${RECIPE}${toB64(JSON.stringify({ name, graph: toGraph(nodes, edges) }))}`
+  const typed = sharing ? typedIn(toGraph(nodes, edges)) : []
+  const copyRecipe = async (blank = false) => {
+    setSharing(false)
+    // No rows, but dataset and connection ids, column names and everything typed into the blocks (unless blanked) go with
+    // the link. It opens in the reader's own workspace; the API docs belong to this one.
+    const graph = toGraph(nodes, edges)
+    const hash = RECIPE + toB64(JSON.stringify({ name, graph: blank ? withoutTyped(graph) : graph }))
+    if (hash.length > RECIPE_MAX) { setError(invalid('레시피가 너무 길어 링크로 만들 수 없어요. 블록이나 쿼리를 줄여 주세요.')); return }
+    const url = `${window.location.origin}/app/pipelines${hash}`
     const docs = out ? `${window.location.origin}${appUrl(`/app/api-docs?dataset=${out.id}`)}` : null
     setApiDocs(docs)
     try { await navigator.clipboard.writeText(docs ? `레시피: ${url}\nAPI 문서: ${docs}` : url); setRecipe('copied') } catch (err) { setError(err) }
@@ -193,10 +210,21 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const edgesChange = useCallback((c: EdgeChange[]) => { onEdgesChange(c); if (c.some((x) => x.type === 'remove')) setSaved(false) }, [onEdgesChange])
   const selectionChange = useCallback(({ nodes: s }: OnSelectionChangeParams) => setPicked(s[0]?.id ?? null), [])
 
+  // SQL and AI instructions that came with a link run only after the reader says so
+  const trusted = async () => {
+    if (!foreign.length) return true
+    if (!(await ask({ title: '링크에서 온 레시피를 실행할까요?', tone: 'primary', ok: '실행',
+      body: '화면에 보이는 SQL과 AI 요청이 내 권한으로 실행돼요. 내용을 확인했을 때만 실행해 주세요.' }))) return false
+    setForeign([])
+    return true
+  }
   const run = async (nodeId?: string) => {
+    if (!(await trusted())) return
     setBusy(true); setError(null)
+    const at = doc.current
     try {
       const r = await api<RunResult>('/pipelines/run', { tenant, method: 'POST', body: JSON.stringify({ graph: toGraph(nodes, edges), node_id: nodeId ?? null }) })
+      if (at !== doc.current) return
       // an AI plan is untrusted output: one that doesn't fit the step schema is neither shown nor kept
       const bad = Object.values(r.nodes).map((x) => (x.plan ? planError(x.plan) : null)).find(Boolean)
       if (bad) { setError(invalid(bad)); setResult(null); return }
@@ -208,16 +236,18 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const save = async (): Promise<string | null> => {
-    setBusy(true); setError(null)
+    setBusy(true); setSaving(true); setError(null)
+    const at = doc.current
     try {
       const body = JSON.stringify({ name: name.trim() || '새 파이프라인', graph: toGraph(nodes, edges), row_version: current ? version.current : null })
       const p = current ? await api<Pipeline>(`/pipelines/${current}`, { tenant, method: 'PUT', body })
         : await api<Pipeline>('/pipelines', { tenant, method: 'POST', body })
-      setCurrent(p.id); version.current = p.row_version; setSaved(true); void load()
+      if (at === doc.current) { setCurrent(p.id); version.current = p.row_version; setSaved(true) }  // else another was opened by a link
+      void load()
       return p.id
-    } catch (err) { setError(err); return null } finally { setBusy(false) }
+    } catch (err) { setError(err); return null } finally { setBusy(false); setSaving(false) }
   }
-  const exportAs = async (fmt: 'csv' | 'xlsx') => {
+  const exportAs = async (fmt: 'csv' | 'xlsx' | 'parquet') => {
     const id = saved && current ? current : canEdit ? await save() : null
     if (!id) return
     try { await download(`/pipelines/${id}/export.${fmt}`, tenant, `${name.trim() || 'pipeline'}.${fmt}`) } catch (err) { setError(err) }
@@ -226,6 +256,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   const resultsOf = async (id: string) => (await api<DatasetSummary[]>('/datasets', { tenant })).filter((d) => d.source.pipeline_id === id)
   const [stored, setStored] = useState<{ pipeline: string; dataset: string; again: boolean } | null>(null)
   const saveAsDataset = async () => {  // the worker runs it and keeps the result: refresh, schedule, API like any dataset
+    if (!(await trusted())) return
     const id = saved && current ? current : await save()
     if (!id) return
     setBusy(true); setError(null)
@@ -241,7 +272,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     if (!current) return
     try {
       const made = (await resultsOf(current)).map((d) => `'${d.name}'`).join(', ')
-      const body = made ? `이 파이프라인으로 만든 ${made} 데이터셋은 남지만, 더 이상 새로고침되지 않아요. 원본 데이터는 그대로예요.` : '원본 데이터는 그대로예요.'
+      const body = made ? `이 파이프라인으로 만든 ${made} 데이터셋은 남지만, 더 이상 자동으로 갱신되지 않아요. 원본 데이터는 그대로예요.` : '원본 데이터는 그대로예요.'
       if (!(await ask({ title: `'${name}' 파이프라인을 지울까요?`, body, ok: '삭제', tone: 'danger' }))) return
       await api(`/pipelines/${current}`, { tenant, method: 'DELETE' }); void open(null, true); void load()
     } catch (err) { setError(err) }
@@ -251,6 +282,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
     setNodes((ns) => ns.filter((n) => n.id !== id)); setEdges((es) => es.filter((e) => e.source !== id && e.target !== id))
     setPicked(null); setSaved(false)
   }
+  const pickBlock = (id: string) => { setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id }))); setPicked(id); setClosedFor(null) }
   const nodeName = (id: string) => {
     const n = nodes.find((x) => x.id === id)
     if (!n) return '?'
@@ -289,7 +321,8 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   }
   const rowBtn = 'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] text-body transition-colors hover:bg-grey-100 disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11'
   const rows = result?.result
-  const ariaEdges = edges.map((e) => ({ ...e, ariaLabel: `${nodeName(e.source)}에서 ${nodeName(e.target)}(으)로 연결` }))
+  const ariaEdges = edges.map((e) => ({ ...e, ...EDGE, ariaLabel: `${nodeName(e.source)}에서 ${nodeName(e.target)}(으)로 연결` }))
+  const ariaNodes = nodes.map((n) => ({ ...n, ariaLabel: `${nodeName(n.id)}, ${summary(n.data)}` }))
 
   const inputs = (st: Step): ('left' | 'right' | null)[] => KINDS[st.data.type].inputs === 0 ? [] : st.data.type === 'join' ? ['left', 'right'] : [null]
   const others = (st: Step) => nodes.filter((n) => n.id !== st.id && n.data.type !== 'output').map((n) => ({ value: n.id, label: nodeName(n.id) }))
@@ -324,7 +357,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
             )
           })}
         <Config key={st.id} id={st.id} data={st.data} tenant={tenant} columns={columns} disabled={!canEdit} onSet={setConfig} source={upstream(st.id)} />
-        <button className={`${btn('grey', 'sm')} w-full`} disabled={busy} onClick={() => void run(st.id)}>{busy ? '실행 중…' : '이 단계까지 미리보기'}</button>
+        <button className={`${btn('grey', 'sm')} w-full`} disabled={busy} onClick={() => void run(st.id)}>{busy ? '실행 중…' : '이 블록까지 미리보기'}</button>
         {canEdit && <button className={`${btn('danger', 'sm')} w-full`} onClick={() => removeBlock(st.id)}><Icon name="trash" />블록 삭제</button>}
       </div>
     </>
@@ -333,9 +366,18 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
   return (
     <div className="grid min-w-0 gap-6">
       {confirmEl}
+      <Dialog open={sharing} onClose={() => setSharing(false)} title="직접 쓴 내용도 링크에 담겨요">
+        <p className="text-[16px] leading-relaxed text-body">링크를 받은 사람은 아래 내용을 그대로 볼 수 있어요. 이름이나 전화번호가 있으면 비우고 복사해 주세요.</p>
+        <TypedList items={typed} />
+        <div className={dialogFooter}>
+          <button className={`${btn('primary', 'lg')} col-span-2`} onClick={() => void copyRecipe(true)}>값을 비우고 복사</button>
+          <button className={btn('grey', 'lg')} onClick={() => setSharing(false)}>취소</button>
+          <button className={btn('grey', 'lg')} onClick={() => void copyRecipe()}>그대로 복사</button>
+        </div>
+      </Dialog>
       <PageTitle title="데이터 가공" sub="연결된 DB와 데이터셋을 블록으로 이어, 목적에 맞는 결과 데이터로 뽑아내요." />
       <ErrorBox error={error} action={errorCode(error) === 'VAL.EXPORT_TOO_LARGE' && <button className={btn('grey', 'sm')} onClick={() => { setError(null); void exportAs('csv') }}>CSV로 받기</button>} />
-      {models && models.credits === 0 && !models.providers.some((p) => p.source === 'workspace') && (
+      {models && models.credits === 0 && models.free.left <= LOW && !models.providers.some((p) => p.source === 'workspace') && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-primary/15 bg-primary/5 px-4 py-3">
           <p className="min-w-0 flex-1 text-[14px] text-body">이번 달 AI 사용 횟수가 <b className="font-semibold tabular-nums text-ink">{models.free.left.toLocaleString('ko-KR')}</b>회 남았어요. 다 쓰면 다음 달 1일에 다시 채워지고, AI 키를 넣으면 이어서 쓸 수 있어요.</p>
           <button className={btn('grey', 'sm')} onClick={() => navigate('/app/billing')}>사용량 보기</button>
@@ -344,22 +386,24 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
 
       <div role="toolbar" aria-label="파이프라인" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-card)] border border-grey-200 bg-white p-2.5">
         <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center gap-2">
-          <Select label="저장된 파이프라인" size="sm" className="w-full min-w-0 sm:w-52" value={current ?? ''} disabled={items === null}
+          <Select label="저장된 파이프라인" size="sm" className="w-full min-w-0 sm:w-52" value={current ?? ''} disabled={busy || items === null}
             placeholder={items === null ? '불러오는 중…' : items.length ? '저장된 파이프라인' : '저장된 파이프라인 없음'}
             options={(items ?? []).map((p) => ({ value: p.id, label: p.name }))}
             onChange={(v) => void open(items?.find((p) => p.id === v) ?? null)} />
-          <input aria-label="파이프라인 이름" className={`${inputSm} min-w-0 flex-1 font-semibold sm:max-w-72`} value={name} maxLength={80} disabled={!canEdit}
+          <input aria-label="파이프라인 이름" className={`${inputSm} min-w-0 flex-1 font-semibold sm:max-w-72`} value={name} maxLength={80} disabled={busy || !canEdit}
             onChange={(e) => { setName(e.target.value); setSaved(false) }} />
           {!saved && canEdit && nodes.length > 0 && <Chip tone="warn">저장 안 됨</Chip>}
-          <button className={btn('grey', 'sm')} onClick={() => void open(null)}><Icon name="plus" />새로 만들기</button>
+          <button className={btn('grey', 'sm')} disabled={busy} onClick={() => void open(null)}><Icon name="plus" />새로 만들기</button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Menu label="내보내기" icon="download">
-            <button data-item className={item} disabled={nodes.length === 0} onClick={() => void copyRecipe()}
-              title="블록 구성만 링크에 담겨요. 데이터는 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
+            <button data-item className={item} disabled={nodes.length === 0} onClick={() => { if (typedIn(toGraph(nodes, edges)).length) setSharing(true); else void copyRecipe() }}
+              title="블록 구성과 블록에 쓴 내용이 링크에 담겨요. 데이터 행은 담기지 않아요."><Icon name="link" />레시피 링크 복사</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('csv')}><Icon name="download" />CSV로 받기</button>
             <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('xlsx')}><Icon name="download" />Excel로 받기</button>
-            {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 새로고침' : '데이터셋으로 저장'}</button>}
+            <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void exportAs('parquet')}
+              title="분석 도구용 파일이에요. 엑셀로는 열 수 없어요."><Icon name="download" />Parquet로 받기</button>
+            {canEdit && <button data-item className={item} disabled={busy || !hasOutput} onClick={() => void saveAsDataset()}><Icon name="table" />{out ? '결과 데이터셋 다시 만들기' : '데이터셋으로 저장'}</button>}
           </Menu>
           {current && canEdit && <Menu label="더 보기" icon="menu">
             <button data-item className={`${item} text-err`} onClick={() => void remove()}><Icon name="trash" />파이프라인 삭제</button>
@@ -380,16 +424,43 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
         <p className="rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] leading-relaxed text-body">
           {recipe === 'opened' ? '링크로 받은 레시피를 열었어요. 아직 저장되지 않았어요. 블록과 SQL을 확인한 뒤 실행하거나 저장해 주세요. 이 워크스페이스에 없는 데이터를 쓰는 블록은 실행할 때 찾을 수 없다고 나와요.'
             : recipe === 'bad' ? '레시피 링크를 읽지 못했어요. 링크가 잘렸는지 확인해 주세요.'
-            : '레시피 링크를 복사했어요. 블록 구성만 담기고 데이터는 담기지 않아요. 받는 사람은 자기 권한으로만 실행할 수 있어요.'}
+            : '레시피 링크를 복사했어요. 블록 구성만 담기고 데이터 행은 담기지 않아요. 받는 사람은 자기 권한으로만 실행할 수 있어요.'}
           {recipe === 'copied' && (apiDocs
             ? <span className="mt-2 flex flex-wrap items-center gap-2">결과 데이터의 API 문서 주소도 함께 복사했어요.
                 <button className={btn('grey', 'sm')} onClick={() => navigate(apiDocs.slice(window.location.origin.length))}>API 문서 열기</button></span>
             : <span className="mt-2 block">결과를 '데이터셋으로 저장'하면 API 문서(Swagger) 주소도 함께 드려요.</span>)}
         </p>
+      )}{foreign.length > 0 && (
+        <div className="mt-2 rounded-[var(--radius-card)] border border-grey-200 bg-white px-4 py-3">
+          <p className="text-[14px] font-semibold">링크에서 온 내용이에요. 실행하기 전에 확인해 주세요.</p>
+          <TypedList items={foreign} />
+        </div>
       )}</div>
 
+      {nodes.length === 0 && !current && items && items.length > 0 && (
+        <section inert={saving} aria-labelledby="saved-pipelines" className="overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-white">
+          <h2 id="saved-pipelines" className="border-b border-grey-200 bg-grey-50 px-4 py-2 text-[13px] font-semibold text-body">저장한 파이프라인 <span className="tabular-nums text-sub">{items.length}</span></h2>
+          <ul className="max-h-[300px] divide-y divide-grey-100 overflow-y-auto">
+            {items.map((p) => {
+              const made = datasets.find((d) => d.source.pipeline_id === p.id)
+              return (
+                <li key={p.id}><button className="flex min-h-14 w-full items-center gap-4 px-4 py-2 text-left transition-colors hover:bg-grey-50" onClick={() => void open(p)}>
+                  <Icon name="layers" className="size-[18px] shrink-0 text-sub" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-semibold text-ink" title={p.name}>{p.name}</span>
+                    <span className="block truncate text-[13px] tabular-nums text-sub">{made ? `결과 '${made.name}'${made.row_count != null ? ` ${made.row_count.toLocaleString('ko-KR')}행` : ''}` : '저장한 결과 없음'}</span>
+                  </span>
+                  <span className="shrink-0 text-[13px] text-sub max-sm:hidden">{ago(p.updated_at)} 고침</span>
+                  <Icon name="chevron" className="size-4 shrink-0 text-grey-400" />
+                </button></li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
       {/* 3 columns only from xl: next to the 256px app sidebar, lg leaves too little room for the canvas */}
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_300px]">
+      <div inert={saving} className="grid min-w-0 gap-3 lg:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_300px]">
         <aside aria-label="블록" className="grid min-w-0 content-start divide-y divide-grey-100 rounded-[var(--radius-card)] border border-grey-200 bg-white">
           <div className="grid min-w-0 gap-1 p-3">
             <StepHead n={1}>데이터 고르기</StepHead>
@@ -426,14 +497,14 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
           </div>
         </aside>
 
-        <div className="h-[420px] min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 sm:h-[520px] xl:h-[600px]">
+        <div className="h-[420px] min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-grey-200 bg-grey-50 sm:h-[520px]">
           {nodes.length === 0 ? (
             <div className="grid h-full place-items-center overflow-auto p-4">
               <Empty icon="layers" title="왼쪽에서 쓸 데이터를 하나 고르세요"
                 body="데이터를 고르면 'AI 가공'과 '최종 결과'가 자동으로 이어져요. 원하는 결과를 말로 적고 실행만 누르면 돼요. 휴대폰에서는 끌어서 잇는 대신 블록 설정에서 입력 블록을 골라요." />
             </div>
           ) : (
-            <ReactFlow nodes={nodes} edges={ariaEdges} nodeTypes={nodeTypes} ariaLabelConfig={ARIA} fitView fitViewOptions={FIT} proOptions={PRO}
+            <ReactFlow nodes={ariaNodes} edges={ariaEdges} nodeTypes={nodeTypes} ariaLabelConfig={ARIA} fitView fitViewOptions={FIT} proOptions={PRO}
               onNodesChange={nodesChange} onEdgesChange={edgesChange}
               onConnect={onConnect} nodesConnectable={canEdit} nodesDraggable={canEdit}
               onSelectionChange={selectionChange} deleteKeyCode={canEdit && active && !typing ? DELETE_KEYS : null}>
@@ -443,10 +514,24 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
           )}
         </div>
 
-        <aside aria-label="블록 설정" className="grid min-w-0 content-start rounded-[var(--radius-card)] border border-grey-200 bg-white lg:col-span-2 xl:col-span-1 xl:max-h-[600px] xl:overflow-y-auto">
+        <aside aria-label="블록 설정" className="grid min-w-0 content-start rounded-[var(--radius-card)] border border-grey-200 bg-white lg:col-span-2 xl:col-span-1 xl:max-h-[520px] xl:overflow-y-auto">
           {!sel || !wide ? (
             <div className="grid gap-2 p-4">
-              <p className="text-[12px] font-semibold text-sub">블록 설정</p>
+              <h2 className="text-[13px] font-semibold text-ink">{nodes.length ? '데이터가 지나는 순서' : '블록 설정'}</h2>
+              {nodes.length > 0 && (
+                <ol className="-mx-2">
+                  {[...nodes].sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y).map((n) => {
+                    const st = n.data.status
+                    return (
+                      <li key={n.id}><button className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-grey-50" onClick={() => pickBlock(n.id)}>
+                        <Icon name={KINDS[n.data.type].icon} className="size-4 shrink-0 text-sub" />
+                        <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold text-ink">{nodeName(n.id)}</span><span className="block truncate text-[12px] text-sub">{summary(n.data)}</span></span>
+                        {st && <span className={`shrink-0 text-[12px] font-semibold tabular-nums ${st.state === 'ok' ? 'text-ok' : st.state === 'error' ? 'text-err' : 'text-sub'}`}>{st.state === 'ok' ? `${(st.rows ?? 0).toLocaleString('ko-KR')}행` : st.state === 'error' ? '오류' : '건너뜀'}</span>}
+                      </button></li>
+                    )
+                  })}
+                </ol>
+              )}
               <p className="text-[13px] leading-relaxed text-sub">블록을 누르면 {wide ? '여기서' : '창이 열려'} 설정해요. 블록끼리는 오른쪽 점을 다음 블록 왼쪽 점으로 끌어 잇거나, 블록 설정의 '입력 블록'에서 골라요.</p>
               {sel && !wide && <button className={btn('grey', 'sm')} onClick={() => setClosedFor(null)}>{KINDS[sel.data.type].label} 설정 열기</button>}
             </div>
@@ -463,6 +548,7 @@ export function Pipelines({ tenant, role, active = true }: { tenant: string; rol
             {canEdit && (saved && current ? <Chip tone="grey">저장됨</Chip> : <Chip tone="warn">저장되지 않은 변경</Chip>)}
             {rows && <span className="ml-auto text-[13px] tabular-nums text-sub">전체 {rows.total.toLocaleString('ko-KR')}행 중 {rows.rows.length.toLocaleString('ko-KR')}행 · 열 {rows.columns.length}개</span>}
           </header>
+          {rows?.truncated && <p className="mb-3 rounded-xl border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] text-body"><b className="font-semibold text-ink">원본의 일부만 계산했어요.</b> 행 수와 합계, CSV·Excel 파일은 전체 데이터의 값이 아닐 수 있어요.</p>}
           {!rows ? <p className="rounded-xl bg-err-weak px-4 py-3 text-[14px] text-err">앞 단계에서 오류가 나서 결과가 없어요. '오류'가 표시된 블록을 눌러 설정을 확인하세요.</p>
             : rows.rows.length === 0 ? <Empty icon="search" title="조건에 맞는 행이 없어요" body="필터 조건을 넓히거나 앞 단계의 설정을 확인해 보세요." /> : <Preview rows={rows} />}
         </section>
@@ -477,20 +563,29 @@ const Preview = memo(function Preview({ rows }: { rows: NonNullable<RunResult['r
   const numCols = new Set(rows.columns.filter((c) => rows.rows.some((r) => r[c] != null) && rows.rows.every((r) => r[c] == null || toNum(r[c]) !== null)))
   return (
     <div tabIndex={0} role="region" aria-label="미리보기 표" className="max-h-[440px] max-w-full overflow-auto overscroll-x-contain rounded-xl border border-grey-200">
-      <table className="min-w-full text-left text-[13px]">
+      <table className="data-table">
         <caption className="sr-only">실행 결과 미리보기</caption>
-        <thead className="sticky top-0 z-[1] bg-grey-50 shadow-[inset_0_-1px_0_var(--color-grey-200)]">
-          <tr>{rows.columns.map((c) => <th key={c} scope="col" title={c} className={`max-w-[240px] truncate whitespace-nowrap px-3 py-2 text-[12px] font-semibold text-body ${numCols.has(c) ? 'text-right' : ''}`}>{c}</th>)}</tr>
+        <thead>
+          <tr>{rows.columns.map((c) => <th key={c} scope="col" title={c} className={`max-w-[240px] truncate ${numCols.has(c) ? 'num' : ''}`}>{c}</th>)}</tr>
         </thead>
-        <tbody className="divide-y divide-grey-100">{rows.rows.map((r, i) => (
-          <tr key={i} className="hover:bg-grey-50">{rows.columns.map((c) => (
-            <td key={c} className={`max-w-[240px] truncate whitespace-nowrap px-3 py-1.5 align-top ${numCols.has(c) ? 'text-right tabular-nums' : ''}`}><ValueCell v={r[c]} num /></td>
+        <tbody>{rows.rows.map((r, i) => (
+          <tr key={i}>{rows.columns.map((c) => (
+            <td key={c} className={`max-w-[240px] truncate ${numCols.has(c) ? 'num' : ''}`}><ValueCell v={r[c]} num /></td>
           ))}</tr>
         ))}</tbody>
       </table>
     </div>
   )
 })
+
+function TypedList({ items }: { items: { label: string; text: string }[] }) {
+  return (
+    <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto" tabIndex={0} aria-label="블록에 쓴 내용">
+      {items.map((x, i) => <li key={i} className="text-[14px]"><span className="text-sub">{x.label}</span>
+        <pre className="mt-0.5 whitespace-pre-wrap break-words rounded-lg bg-grey-50 px-3 py-2 font-mono text-[13px]">{x.text}</pre></li>)}
+    </ul>
+  )
+}
 
 function StepHead({ n, children }: { n: number; children: string }) {
   return (

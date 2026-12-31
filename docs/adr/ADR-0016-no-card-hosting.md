@@ -86,7 +86,7 @@ UptimeRobot (5분) ──> ax-cdp-product.onrender.com/api/v1/livez
 
 ## 3. 잠들기 방지와 예약 작업 (결정 3)
 - 750시간이면 31일 달(744시간)에도 **상시 켜 둔 무료 서비스 하나**가 들어간다. 워크스페이스 단위라 **무료 웹 서비스를 둘 이상 깨워 두면 안 된다**(스테이징 금지). 넘으면 모든 무료 서비스가 다음 달까지 정지된다.
-- UptimeRobot 무료 HTTP 모니터를 `https://ax-cdp-product.onrender.com/api/v1/livez`에 5분 간격으로 건다. Render의 15분 기준보다 짧다.
+- UptimeRobot 무료 HTTP 모니터를 `https://ax-cdp-product.onrender.com/api/v1/livez`에 5분 간격으로 건다. (2026-12-31 변경: UptimeRobot 대신 Cloudflare Worker cron `infrastructure/uptime`이 5분마다 확인하고, 두 번 실패하면 GitHub `uptime` 워크플로를 실행해 메일로 알린다. 아직 배포 전이다.) Render의 15분 기준보다 짧다.
   - 새 `/api/v1/livez`는 `{"status":"UP"}`만 돌려준다. DB와 KV를 건드리지 않는다. 그래야 Neon이 잔다.
   - 지금 `/api/v1/health`는 DB를 조회하므로 UptimeRobot에 쓰지 않는다.
   - 송신은 5분마다 약 1KB, 월 약 9MB다.

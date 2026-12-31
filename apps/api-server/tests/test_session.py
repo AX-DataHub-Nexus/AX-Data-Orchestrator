@@ -153,6 +153,14 @@ def test_id_token_negatives_sign_nobody_in(issuer, bad):
     assert session.SID_COOKIE not in c.cookies
 
 
+def test_a_failed_sign_in_shows_the_login_page_not_json(issuer):
+    issuer.claims = {"aud": "someone-else"}
+    c = TestClient(app, headers={"Accept": "text/html,*/*"})  # a browser opening the page
+    _, done, _ = sign_in(issuer, c)
+    assert done.status_code == 302 and done.headers["location"].endswith("/login?failed=1")
+    assert session.SID_COOKIE not in c.cookies
+
+
 def test_callback_from_another_browser_is_refused(issuer):
     import httpx
     c = TestClient(app)

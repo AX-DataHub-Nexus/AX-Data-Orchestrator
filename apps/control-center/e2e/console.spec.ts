@@ -151,9 +151,9 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
   await expect(async () => {
     await page.reload()
     await page.getByRole('tab', { name: /내 데이터셋/ }).click()
-    await expect(page.getByText(/SQL 조회 · \d+행/)).toBeVisible({ timeout: 2000 })
+    await expect(page.getByRole('button', { name: /SQL 조회.*\d+행/ })).toBeVisible({ timeout: 2000 })
   }).toPass({ timeout: 25_000 })
-  await page.getByText(/SQL 조회 · \d+행/).click()
+  await page.getByRole('button', { name: /SQL 조회.*\d+행/ }).click()
   await expect(page.getByText('실행 이력')).toBeVisible()
   await page.getByText('차트로 보기').click()  // the 500 chart rows load when it is opened
   const chart = page.getByRole('group', { name: /별 .*차트/ })  // the dataset chart draws from the imported rows
@@ -162,7 +162,7 @@ test('a Postgres table imports as a dataset', async ({ page }) => {
   await expect(page.getByRole('listitem').filter({ hasText: /\d+행$/, hasNot: page.getByRole('button') }).getByText('완료')).toBeVisible()  // a run row, not the dataset row around it
   await page.getByRole('button', { name: '데이터셋 삭제' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '삭제', exact: true }).click()
-  await expect(page.getByText(/SQL 조회 · \d+행/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /SQL 조회.*\d+행/ })).toHaveCount(0)
 })
 
 test('a recipe link opens as an unsaved pipeline', async ({ page }) => {

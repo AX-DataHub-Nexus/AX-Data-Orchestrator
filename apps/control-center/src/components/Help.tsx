@@ -40,8 +40,8 @@ export function NoticeBanner() {
   const n = NOTICE
   if (gone || !n) return null
   return (
-    <div role="region" aria-label="공지" className="flex items-start gap-3 rounded-2xl bg-primary-weak px-4 py-3 text-[14px] text-body">
-      <p className="min-w-0 flex-1 py-1">{n.text}{n.href && <> <a href={n.href} target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">{n.link ?? '자세히'}</a></>}</p>
+    <div role="region" aria-label="공지" className="flex items-center gap-3 rounded-2xl border border-grey-200 bg-grey-50 py-1.5 pl-4 pr-1.5 text-[13px] text-body">
+      <p className="min-w-0 flex-1">{n.text}{n.href && <> <a href={n.href} target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">{n.link ?? '자세히'}</a></>}</p>
       <button type="button" className={btn('grey', 'sm')} onClick={() => { localStorage.setItem(NOTICE_KEY, n.version); setGone(true) }}>닫기</button>
     </div>
   )
@@ -58,7 +58,7 @@ export function LegalNotice({ version, onDone }: { version: string; onDone: () =
   }
   const link = 'font-semibold text-primary-text underline underline-offset-2'
   return (
-    <div role="region" aria-label="약관 변경 안내" className="grid gap-3 rounded-2xl bg-primary-weak px-4 py-3 text-[14px] text-body">
+    <div role="region" aria-label="약관 변경 안내" className="grid gap-3 rounded-2xl border border-grey-200 bg-grey-50 px-4 py-3 text-[14px] text-body">
       <div className="flex flex-wrap items-center gap-3">
         <p className="min-w-[220px] flex-1">약관이 바뀌었어요({version} 시행). <a href="/terms" target="_blank" rel="noreferrer" className={link}>이용약관</a>과 <a href="/privacy" target="_blank" rel="noreferrer" className={link}>개인정보 처리방침</a>을 확인해 주세요.</p>
         <button type="button" className={btn('grey', 'sm')} disabled={busy} onClick={() => void accept()}>{busy ? '저장하는 중…' : '동의하고 닫기'}</button>

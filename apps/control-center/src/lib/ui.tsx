@@ -45,10 +45,11 @@ export function Empty({ icon = 'box', title, body, action }: { icon?: IconName; 
 
 export function Card({ title, children, action, className = '' }:
   { title?: string; children: ReactNode; action?: ReactNode; className?: string }) {
+  const pad = /(^|\s)p-/.test(className) ? '' : 'p-5 md:p-6'  // a caller's own padding replaces the default instead of losing to it
   return (
-    <section className={`rounded-[var(--radius-card)] border border-grey-200 bg-white p-5 md:p-6 ${className}`}>
+    <section className={`rounded-[var(--radius-card)] border border-grey-200 bg-white ${pad} ${className}`}>
       {(title || action) && (
-        <header className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <header className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           {title && <h2 className="text-[16px] font-semibold tracking-tight text-ink">{title}</h2>}
           {action}
         </header>
@@ -69,21 +70,22 @@ export function Chip({ tone = 'grey', children }: { tone?: Tone; children: React
 
 const base = 'relative inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-[background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40'
 // sm stays 36px tall but reaches 44px for fingers: the ::before extends the hit area on touch screens.
-const SIZES = { lg: 'h-14 rounded-2xl px-6 text-[17px]', md: 'h-12 rounded-[14px] px-5 text-base', sm: 'h-9 rounded-[10px] px-3.5 text-[14px] pointer-coarse:before:absolute pointer-coarse:before:-inset-y-1 pointer-coarse:before:inset-x-0' }
+const SIZES = { lg: 'h-12 rounded-xl px-5 text-base', md: 'h-10 rounded-xl px-4 text-[15px] max-md:h-11', sm: 'h-9 rounded-lg px-3.5 text-[14px] pointer-coarse:before:absolute pointer-coarse:before:-inset-y-1 pointer-coarse:before:inset-x-0' }
 const KINDS = {
   primary: 'bg-primary text-white hover:bg-primary-press',
   weak: 'bg-primary-weak text-primary-text hover:bg-primary-weak-hover',
-  grey: 'bg-grey-100 text-grey-800 hover:bg-grey-200',
+  grey: 'bg-white text-grey-800 ring-1 ring-inset ring-grey-300 hover:bg-grey-50 hover:ring-grey-400',
   danger: 'bg-err-weak text-err hover:bg-err-weak-hover',
 }
 export const btn = (kind: keyof typeof KINDS = 'primary', size: keyof typeof SIZES = 'md') => `${base} ${SIZES[size]} ${KINDS[kind]}`
 
-// Inputs pair with button heights: input 56px (lg), inputMd 48px (md), inputSm 36px (sm, toolbars and inline forms).
+// Inputs pair with button heights: input 48px (lg), inputMd 40px (md, 44px on phones), inputSm 36px (sm, toolbars and inline
+// forms). Text is 16px on phones, or iOS zooms the page in on focus.
 const field = 'w-full border border-field bg-white text-ink placeholder:text-sub transition-[border-color,box-shadow] hover:border-body ' +
   'focus:border-primary focus:outline-hidden focus:ring-4 focus:ring-primary/15 aria-invalid:border-err'
-export const input = `${field} h-14 rounded-2xl px-4 text-[17px]`
-export const inputMd = `${field} h-12 rounded-[14px] px-3.5 text-base`
-export const inputSm = `${field} h-9 rounded-[10px] px-3 text-[14px]`
+export const input = `${field} h-12 rounded-xl px-3.5 text-base`
+export const inputMd = `${field} h-10 rounded-xl px-3 text-[15px] max-md:h-11 max-md:text-base`
+export const inputSm = `${field} h-9 rounded-lg px-2.5 text-[14px] max-md:text-base`
 
 // The label points at the control (not wrapping it), so its name stays short; hint and Korean error are linked as descriptions.
 // Forms using error should set noValidate so the browser's own bubbles (in the browser's language) never show.
@@ -93,7 +95,7 @@ export function Field({ label, hint, error, children }:
   const describedBy = [hint && `${id}-hint`, error && `${id}-err`].filter(Boolean).join(' ') || undefined
   return (
     <div className="grid gap-2">
-      <label htmlFor={id} className="text-[15px] font-semibold text-body">{label}</label>
+      <label htmlFor={id} className="text-[14px] font-semibold text-body">{label}</label>
       {cloneElement(children, { id, 'aria-describedby': describedBy, 'aria-invalid': error ? true : undefined })}
       {hint && <span id={`${id}-hint`} className="text-[13px] leading-relaxed text-sub">{hint}</span>}
       {error && <span id={`${id}-err`} className="text-[13px] text-err">{error}</span>}
@@ -106,10 +108,10 @@ export const skip = 'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:to
 
 export function PageTitle({ title, sub, action }: { title: string; sub?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-grey-200 pb-5">
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-grey-200 pb-4">
       <div className="min-w-0">
-        <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink md:text-[26px]">{title}</h1>
-        {sub && <p className="mt-1.5 max-w-[64ch] text-[14px] leading-relaxed text-sub md:text-[15px]">{sub}</p>}
+        <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink md:text-[24px]">{title}</h1>
+        {sub && <p className="mt-1.5 max-w-[64ch] text-[14px] leading-relaxed text-sub">{sub}</p>}
       </div>
       {action && <div className="flex min-w-0 flex-wrap items-center gap-2">{action}</div>}
     </div>

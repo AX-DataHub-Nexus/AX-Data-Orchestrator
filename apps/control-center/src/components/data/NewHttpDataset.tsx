@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, type Connection, type Preset } from '../../lib/api'
 import { importData } from '../../lib/connect'
 import { Select } from '../../lib/select'
-import { btn, Card, ErrorBox, Field, input } from '../../lib/ui'
+import { btn, ErrorBox, Field, input } from '../../lib/ui'
 import { WriteModeField } from './WriteMode'
 import { WRITE_REPLACE, writeModeBody, writeModeError } from './writeRules'
 
@@ -58,8 +58,7 @@ export function NewHttpDataset({ tenant, conns, presets, onCreated }: { tenant: 
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <Card title="API에서 데이터셋 만들기" className="rise">
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <ErrorBox error={error} />
       {conns.length > 1 && <Select label="연결" value={conn} onChange={(v) => setF({ ...f, conn: v })} options={conns.map((c) => ({ value: c.id, label: c.name }))} />}
       {samples.length > 0 && (
@@ -86,14 +85,14 @@ export function NewHttpDataset({ tenant, conns, presets, onCreated }: { tenant: 
         <details className="rounded-2xl border border-grey-100 px-4 py-3" open={!!(bad.size || bad.page || bad.next || bad.pages) || undefined}>
           <summary className="cursor-pointer text-[15px] font-semibold text-body">페이지 처리 (선택)</summary>
           <div className="mt-4 grid gap-4">
-            <p className="text-[13px] text-sub">경로에 행 번호가 들어가는 API(예: /1/100/)는 그 자리에 <code className="font-mono">{'{start}'}</code>와 <code className="font-mono">{'{end}'}</code>를 쓰면 페이지당 행 수만큼 넘겨요. 다음 페이지 주소 전체를 돌려주는 API는 그 위치를 '다음 커서 위치'에 적어요(같은 주소만 따라가요). 응답 헤더(Link)로 알려 주는 API는 <code className="font-mono">@link</code>라고 적어요.</p>
+            <p className="text-[13px] text-sub">경로에 행 번호가 들어가는 API(예: /1/100/)는 그 자리에 <code className="font-mono">{'{start}'}</code>와 <code className="font-mono">{'{end}'}</code>를 쓰면 페이지당 행 수만큼 넘겨요. 다음 페이지 주소 전체를 돌려주는 API는 그 위치를 '다음 페이지 위치'에 적어요(같은 주소만 따라가요). 응답 헤더(Link)로 알려 주는 API는 <code className="font-mono">@link</code>라고 적어요.</p>
             {ranged && <Field label="페이지당 행 수" hint="1~1000. API가 한 번에 주는 최대 행 수에 맞춰요." error={bad.size || undefined}>
               <input className={input} type="number" inputMode="numeric" min={1} max={1000} step={1} value={f.size} onChange={set('size')} />
             </Field>}
             <Field label="페이지 파라미터 이름" hint="다음 페이지를 요청할 때 쓰는 쿼리 이름이에요. 비우면 한 페이지만 가져와요." error={bad.page || undefined}>
               <input className={input} maxLength={40} value={f.page} onChange={set('page')} placeholder="예: page, cursor" />
             </Field>
-            <Field label="다음 커서 위치" hint="응답에서 다음 커서 값이 있는 곳이에요. 비우면 페이지 번호 방식(1, 2, 3…)으로 넘겨요." error={bad.next || undefined}>
+            <Field label="다음 페이지 위치" hint="응답에서 다음 커서 값이 있는 곳이에요. 비우면 페이지 번호 방식(1, 2, 3…)으로 넘겨요." error={bad.next || undefined}>
               <input className={input} maxLength={100} value={f.next} onChange={set('next')} placeholder="예: meta.next_cursor" />
             </Field>
             <Field label="최대 페이지 수" hint="1~50. 1이면 페이지를 넘기지 않아요." error={bad.pages || undefined}>
@@ -109,6 +108,5 @@ export function NewHttpDataset({ tenant, conns, presets, onCreated }: { tenant: 
       </form>
       </details>
       </div>
-    </Card>
   )
 }

@@ -11,7 +11,7 @@ Nexus (codename UDCP) is an AI-assisted data platform. You connect data sources 
 | Area | Technology |
 |---|---|
 | Backend (API) | Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, psycopg 3 |
-| Database | PostgreSQL 17 with RLS (`FORCE`, `app.tenant_id`), separate DB roles (migrator, app, system) |
+| Database | PostgreSQL 18 with RLS (`FORCE`, `app.tenant_id`), separate DB roles (migrator, app, system) |
 | Cache / sessions | Valkey 8 |
 | Worker | `udcp.worker` (same codebase): job dispatch, leases, reaper, scheduled refreshes, outbox relay |
 | Console | React 19, Vite 8, TypeScript 7, Tailwind CSS 4, Three.js 0.188, React Flow (`@xyflow/react`), Playwright |
@@ -29,7 +29,7 @@ flowchart LR
   U[Browser] --> C[Console<br/>React + Vite]
   C -- /api --> A[API<br/>FastAPI]
   A --> G[Google OIDC]
-  A --> P[(Postgres 17<br/>RLS + schema per tenant)]
+  A --> P[(Postgres 18<br/>RLS + schema per tenant)]
   A --> V[(Valkey<br/>sessions, rate limits)]
   A --> AI[AI providers<br/>free:auto / BYOK]
   W[Worker] --> P
