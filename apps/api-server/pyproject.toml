@@ -3,7 +3,7 @@ name = "udcp"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi>=0.169.1",
+  "fastapi>=0.170.1",
   "uvicorn[standard]>=0.58.0",
   "sqlalchemy>=2.0",
   "psycopg[binary]>=3.3.11",
